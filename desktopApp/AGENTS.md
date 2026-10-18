@@ -9,6 +9,7 @@ Before changing this module, read the relevant pain-point topics below.
 - Keep screens, ViewModels, UI host-port contracts, and UI tests in `:sharedUI`; keep portable runtime logic in `:sharedLogic`.
 - Keep the desktop composition root and lifecycle ownership here. Platform services may implement shared contracts, but shared modules must not depend on desktop implementations.
 - OS-bound browser, mail, calendar, automation, audio, native-key, indexing, and Telegram integrations belong here.
+- Bind an OS-bound integration only on the host OS it supports. A tool category without an implementation for the current OS stays out of the desktop tool catalog instead of failing at call time.
 - Desktop-only persistence belongs here when shared layers depend only on its contracts.
 - Preserve the build's native-resource preparation, signing, and distribution boundaries when changing packaged resources.
 
