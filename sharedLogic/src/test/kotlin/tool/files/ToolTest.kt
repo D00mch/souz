@@ -279,6 +279,8 @@ class ToolTest {
                 ),
                 resourceFiles
             )
+            assertEquals(resources, listFiles(ToolListFiles.Input(tempDir.absolutePath, depth = 0)))
+            assertEquals(resources, listFiles(ToolListFiles.Input(tempDir.absolutePath, depth = -1)))
             val l = LoggerFactory.getLogger(ToolTest::class.java)
             l.info(resources)
         } finally {
