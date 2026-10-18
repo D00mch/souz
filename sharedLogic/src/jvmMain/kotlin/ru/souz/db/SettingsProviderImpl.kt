@@ -397,8 +397,9 @@ class SettingsProviderImpl(
         private const val MCP_SERVERS_FILE = "MCP_SERVERS_FILE"
         const val REGION_RU = ru.souz.db.REGION_RU
         const val REGION_EN = ru.souz.db.REGION_EN
-        private val DEFAULT_FORBIDDEN_FOLDERS = listOf(
-            "~/Library/",
+        internal val DEFAULT_FORBIDDEN_FOLDERS = listOf(
+            // App-private data: browser profiles with saved passwords, tokens, caches.
+            if (System.getProperty("os.name").startsWith("Windows")) "~/AppData/" else "~/Library/",
             "~/.bash_history",
             "~/.zsh_history",
             "~/.zprofile",
