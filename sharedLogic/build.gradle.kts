@@ -60,6 +60,7 @@ kotlin {
             dependencies {
                 implementation(projects.native)
                 implementation(libs.mcp.client)
+                implementation(libs.jna)
                 implementation(libs.commons.csv)
                 implementation(libs.tika.core)
                 implementation(libs.tika.parsersStandardPackage)
