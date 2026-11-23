@@ -339,8 +339,12 @@ val mainDiModule = DI.Module(DiTags.MODULE_MAIN) {
     bindSingleton { ToolFindFolders(instance()) }
     bindSingleton { ToolUploadFile(instance()) }
     bindSingleton { ToolDownloadFile(instance()) }
-    bindSingleton { ToolTakeScreenshot(instance()) }
-    bindSingleton { ToolStartScreenRecording(instance()) }
+    if (MacAppEnvironment.isMac || windowsDesktop) {
+        bindSingleton {
+            ToolTakeScreenshot(instance(), captureOnWindows = if (windowsDesktop) ::captureWindowsDesktop else null)
+        }
+    }
+    if (MacAppEnvironment.isMac) bindSingleton { ToolStartScreenRecording(instance()) }
     bindSingleton { ToolCalculator() }
     bindSingleton { ExcelRead(instance()) }
     bindSingleton { ExcelReport(instance()) }
@@ -513,7 +517,12 @@ val mainDiModule = DI.Module(DiTags.MODULE_MAIN) {
         } else {
             emptyMap()
         }
-        AgentToolCatalog(portableTools + macOsTools + applications)
+        val windowsTools = if (windowsDesktop) {
+            mapOf(ToolCategory.DESKTOP to listOf(instance<ToolTakeScreenshot>().toGiga()))
+        } else {
+            emptyMap()
+        }
+        AgentToolCatalog(portableTools + macOsTools + applications + windowsTools)
     }
     bindSingleton {
         ToolsFactory(
