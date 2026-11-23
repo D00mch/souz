@@ -12,6 +12,23 @@ import kotlin.test.assertTrue
 class AppThemeTest {
 
     @Test
+    fun `Windows main surfaces are opaque and navigation remains readable`() {
+        for (dark in listOf(false, true)) {
+            val scheme = windowsColorScheme(dark)
+            val palette = windowsSouzColors(dark, scheme)
+            assertEquals(listOf(scheme.background, scheme.background), palette.glass.heroBackground)
+            assertEquals(1f, palette.settings.sidebarBackground.alpha)
+            assertTrue(contrast(palette.settings.content, palette.settings.contentBackground, scheme.background) >= 4.5f)
+            assertTrue(contrast(palette.settings.navigationContent, palette.settings.sidebarBackground, scheme.background) >= 4.5f)
+            assertTrue(contrast(
+                palette.settings.selectedNavigationContent,
+                palette.settings.selectedNavigationBackground,
+                scheme.background,
+            ) >= 4.5f)
+        }
+    }
+
+    @Test
     fun `semantic palette stays readable and light surfaces stay neutral`() {
         listOf(false, true).forEach { isDark ->
             val colors = souzColors(isDark)

@@ -3,6 +3,7 @@ package ru.souz.ui
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -11,6 +12,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -36,17 +38,25 @@ internal fun souzAssets(isDark: Boolean): SouzAssets =
 fun AppTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
     systemDark: Boolean = isSystemInDarkTheme(),
+    windowsStyle: WindowsUiStyle? = null,
     content: @Composable () -> Unit
 ) {
-    val isDark = themeMode.resolve(systemDark)
+    val isDark = windowsStyle?.highContrast?.let { it.background.luminance() < 0.5f } ?: themeMode.resolve(systemDark)
+    val windows = windowsStyle != null
+    val scheme = if (windows) {
+        windowsStyle.highContrast ?: windowsColorScheme(isDark)
+    } else if (isDark) DarkColors else LightColors
+    val palette = if (windows) windowsSouzColors(isDark, scheme) else souzColors(isDark)
     CompositionLocalProvider(
-        LocalSouzColors provides souzColors(isDark),
+        LocalSouzColors provides palette,
         LocalSouzAssets provides souzAssets(isDark),
-        LocalGlassShape provides RoundedCornerShape(22.dp)
+        LocalWindowsSurface provides windows,
+        LocalGlassShape provides RoundedCornerShape(if (windows) 8.dp else 22.dp),
     ) {
         MaterialTheme(
-            colorScheme = if (isDark) DarkColors else LightColors,
-            typography = AppTypography()
+            colorScheme = scheme,
+            typography = AppTypography(windowsStyle?.font ?: FontFamily.SansSerif),
+            shapes = if (windows) WindowsShapes else Shapes(),
         ) {
             content()
         }
@@ -54,10 +64,21 @@ fun AppTheme(
 }
 
 @Composable
-fun AppTypography(): Typography {
-    val appFontFamily = FontFamily.SansSerif
-
-    return Typography(
+fun AppTypography(appFontFamily: FontFamily = FontFamily.SansSerif): Typography {
+    val defaults = Typography()
+    return defaults.copy(
+        displayLarge = defaults.displayLarge.copy(fontFamily = appFontFamily),
+        displayMedium = defaults.displayMedium.copy(fontFamily = appFontFamily),
+        headlineMedium = defaults.headlineMedium.copy(fontFamily = appFontFamily),
+        headlineSmall = defaults.headlineSmall.copy(fontFamily = appFontFamily),
+        titleLarge = defaults.titleLarge.copy(fontFamily = appFontFamily),
+        titleMedium = defaults.titleMedium.copy(fontFamily = appFontFamily),
+        titleSmall = defaults.titleSmall.copy(fontFamily = appFontFamily),
+        bodyLarge = defaults.bodyLarge.copy(fontFamily = appFontFamily),
+        bodySmall = defaults.bodySmall.copy(fontFamily = appFontFamily),
+        labelLarge = defaults.labelLarge.copy(fontFamily = appFontFamily),
+        labelMedium = defaults.labelMedium.copy(fontFamily = appFontFamily),
+        labelSmall = defaults.labelSmall.copy(fontFamily = appFontFamily),
         headlineLarge = TextStyle(
             fontFamily = appFontFamily,
             fontWeight = FontWeight.Bold,
@@ -75,6 +96,12 @@ fun AppTypography(): Typography {
         )
     )
 }
+
+private val WindowsShapes = Shapes(small = RoundedCornerShape(4.dp), medium = RoundedCornerShape(6.dp), large = RoundedCornerShape(8.dp))
+private val LocalWindowsSurface = staticCompositionLocalOf { false }
+
+val MaterialTheme.usesWindowsSurface: Boolean
+    @Composable get() = LocalWindowsSurface.current
 
 private val LocalGlassShape = staticCompositionLocalOf { RoundedCornerShape(22.dp) }
 private val LocalSouzAssets = staticCompositionLocalOf<SouzAssets> {

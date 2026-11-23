@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -31,6 +32,7 @@ import ru.souz.db.SettingsProvider
 import ru.souz.ui.host.SettingsHostPreferences
 import ru.souz.tool.ToolCategory
 import ru.souz.ui.AppTheme
+import ru.souz.ui.rememberWindowsUiStyle
 import ru.souz.ui.main.MainScreen
 import ru.souz.ui.memory.MemoryScreen
 import ru.souz.ui.setup.SetupScreen
@@ -54,6 +56,7 @@ fun App(
     val settingsProvider: SettingsProvider by di.instance()
     val settingsHostPreferences: SettingsHostPreferences by di.instance()
     val themeMode by settingsHostPreferences.themeMode.collectAsState()
+    val windowsStyle = rememberWindowsUiStyle()
     var currentScreen: Screen by remember {
         mutableStateOf(if (settingsProvider.onboardingCompleted) Main else Setup)
     }
@@ -75,6 +78,7 @@ fun App(
     AppTheme(
         themeMode = themeMode,
         systemDark = isSystemInDarkMode(),
+        windowsStyle = windowsStyle,
     ) {
         Surface(
             modifier = Modifier.fillMaxSize(),
@@ -85,7 +89,8 @@ fun App(
                     modifier = Modifier
                         .fillMaxSize()
                         .onPreviewKeyEvent { event ->
-                            if (event.type == KeyEventType.KeyDown && event.isMetaPressed && event.key == Key.Comma) {
+                            val shortcutModifier = if (windowsStyle != null) event.isCtrlPressed else event.isMetaPressed
+                            if (event.type == KeyEventType.KeyDown && shortcutModifier && event.key == Key.Comma) {
                                 currentScreen = Settings
                                 true
                             } else {
