@@ -39,6 +39,7 @@ val distributionPackageName = "Souz AI"
 val distributionBundleId = "ru.souz"
 val distributionDockName = "Souz AI"
 val isMacHost = System.getProperty("os.name", "").lowercase().contains("mac")
+val isWindowsHost = System.getProperty("os.name", "").startsWith("Windows", ignoreCase = true)
 val macSigningEnabled = providers.gradleProperty("mac.signing.enabled").orElse("false").map(String::toBoolean)
 val macSigningIdentity = providers.gradleProperty("mac.signing.identity").orNull?.trim().orEmpty().ifBlank { null }
 val macNotarizationEnabled = providers.gradleProperty("mac.notarization.enabled").orElse("false").map(String::toBoolean)
@@ -193,14 +194,23 @@ compose.desktop {
         }
 
         nativeDistributions {
-            targetFormats(TargetFormat.Dmg, TargetFormat.Pkg)
+            if (isWindowsHost) targetFormats(TargetFormat.Msi) else targetFormats(TargetFormat.Dmg, TargetFormat.Pkg)
             packageName = distributionPackageName
             packageVersion = "1.0.8"
             // Compose copies app resources from <root>/common + OS/target subfolders.
-            appResourcesRootDir.set(preparedAppResourcesDir)
+            if (!isWindowsHost) appResourcesRootDir.set(preparedAppResourcesDir)
 
             // Include Tika dependencies plus management modules used by local-model host detection.
             modules("java.management", "java.naming", "java.net.http", "java.sql", "jdk.management")
+
+            windows {
+                iconFile.set(project.file("src/main/resources/icon-light.ico"))
+                perUserInstall = true
+                shortcut = true
+                menu = true
+                menuGroup = "Souz"
+                upgradeUuid = "77B9C0A4-147A-4688-AE76-42B0B1E80A0F"
+            }
 
             macOS {
                 bundleID = distributionBundleId
@@ -526,5 +536,5 @@ tasks.matching { it.name == "packageReleaseDmg" || it.name == "notarizeReleaseDm
 }
 
 tasks.matching { it.name == "prepareAppResources" || it.name == "createReleaseDistributable" || it.name == "notarizeReleaseDmg" }.configureEach {
-    dependsOn(prepareMacAppResources)
+    if (!isWindowsHost) dependsOn(prepareMacAppResources)
 }
