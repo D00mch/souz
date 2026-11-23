@@ -1031,33 +1031,24 @@ class SettingsViewModel(
         if (currentState.isLoadingCalendars) return@launch
         setState { copy(isLoadingCalendars = true) }
 
-        val result = try {
-            calendarListProvider()
+        try {
+            val result = calendarListProvider()
+            val calendars = result.asSequence().map(String::trim).filter(String::isNotBlank).distinct().sorted().toList()
+            setState { copy(availableCalendars = calendars) }
         } catch (error: CancellationException) {
-            setState { copy(isLoadingCalendars = false) }
             throw error
         } catch (error: Exception) {
             l.error("Error fetching calendars", error)
-            if (microsoftAccountHost != null) {
-                val status = microsoftAccountHost?.status()
-                setState { copy(microsoftAccount = status, microsoftAccountError = error.message) }
+            val status = microsoftAccountHost?.status()
+            setState {
+                copy(
+                    availableCalendars = emptyList(),
+                    microsoftAccount = status,
+                    microsoftAccountError = if (status == null) null else error.message,
+                )
             }
-            emptyList()
-        }
-
-        val calendars = result
-            .asSequence()
-            .map { it.trim() }
-            .filter { it.isNotBlank() }
-            .distinct()
-            .sorted()
-            .toList()
-
-        setState {
-            copy(
-                availableCalendars = calendars,
-                isLoadingCalendars = false
-            )
+        } finally {
+            setState { copy(isLoadingCalendars = false) }
         }
     }
 

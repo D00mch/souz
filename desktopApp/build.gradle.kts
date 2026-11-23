@@ -161,6 +161,7 @@ dependencies {
     implementation(libs.jna)
     implementation(libs.jna.platform)
     implementation(libs.angus.mail)
+    implementation(libs.jsoup)
 
     implementation(libs.tika.core)
     implementation(libs.tika.parsersStandardPackage)

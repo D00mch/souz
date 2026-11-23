@@ -38,6 +38,7 @@ internal class MicrosoftAccount(
     stateRoot: Path,
     private val http: HttpClient,
     private val browse: (URI) -> Unit,
+    private val authority: String = "https://login.microsoftonline.com/common/oauth2/v2.0",
 ) : MicrosoftAccountHost {
     // The owner starts and cancels sign-in from Settings. Background tools only refresh an existing session.
     private val lock = Mutex()
@@ -220,11 +221,10 @@ internal class MicrosoftAccount(
     }
 
     private companion object {
-        const val authority = "https://login.microsoftonline.com/common/oauth2/v2.0"
         const val callbackPath = "/souz-microsoft"
         const val scopes = "offline_access https://graph.microsoft.com/User.Read " +
             "https://graph.microsoft.com/Mail.ReadWrite https://graph.microsoft.com/Mail.Send " +
-            "https://graph.microsoft.com/Calendars.ReadWrite"
+            "https://graph.microsoft.com/Calendars.ReadWrite https://graph.microsoft.com/ShortNotes.ReadWrite"
         fun form(fields: Map<String, String>) = fields.entries.joinToString("&") { (key, value) ->
             "$key=${URLEncoder.encode(value, UTF_8)}"
         }
