@@ -33,6 +33,7 @@ fun SettingsProvider.defaultEmbeddingsModel(available: List<EmbeddingsModel>): E
 
 fun SettingsProvider.availableVoiceRecognitionModels(
     localMacOsSpeechAvailable: Boolean = false,
+    localWindowsSpeechAvailable: Boolean = false,
 ): List<VoiceRecognitionModel> =
     VoiceRecognitionModel.entries.filter { model ->
         when (model.provider) {
@@ -40,6 +41,7 @@ fun SettingsProvider.availableVoiceRecognitionModels(
                 regionProfile != REGION_EN && hasKey(model.provider)
             VoiceRecognitionProvider.OPENAI -> regionProfile == REGION_EN && hasKey(model.provider)
             VoiceRecognitionProvider.LOCAL_MACOS -> localMacOsSpeechAvailable
+            VoiceRecognitionProvider.LOCAL_WINDOWS -> localWindowsSpeechAvailable
         }
     }
 

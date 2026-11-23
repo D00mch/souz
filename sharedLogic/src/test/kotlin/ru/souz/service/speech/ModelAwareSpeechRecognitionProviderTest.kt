@@ -20,6 +20,25 @@ import kotlin.test.assertFailsWith
 class ModelAwareSpeechRecognitionProviderTest {
 
     @Test
+    fun `Windows offline selection stays local even if the model is unavailable`() = runTest {
+        val settings = mockk<SettingsProvider> {
+            every { voiceRecognitionModel } returns VoiceRecognitionModel.LocalWindowsWhisper
+        }
+        val cloud = mockk<OpenAISpeechRecognitionProvider>()
+        val offline = mockk<SpeechRecognitionProvider> {
+            every { enabled } returns false
+        }
+        val provider = ModelAwareSpeechRecognitionProvider(settings, mockk(), cloud, mockk(), mockk(), offline)
+
+        assertFalse(provider.enabled)
+        assertFailsWith<VoiceRecognitionUnavailableException> { provider.recognize(byteArrayOf(1, 2)) }
+        coVerify(exactly = 0) { cloud.recognize(any()) }
+        every { offline.enabled } returns true
+        coEvery { offline.recognize(any()) } returns "offline"
+        assertEquals("offline", provider.recognize(byteArrayOf(1, 2)))
+    }
+
+    @Test
     fun `Polza model recognizes using the direct provider and never calls another cloud`() = runTest {
         val settings = mockk<SettingsProvider> {
             every { regionProfile } returns REGION_RU

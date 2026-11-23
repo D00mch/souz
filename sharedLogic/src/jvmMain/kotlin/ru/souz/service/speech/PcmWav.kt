@@ -4,7 +4,7 @@ import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-internal fun pcm16MonoToWav(
+fun pcm16MonoToWav(
     rawPcm: ByteArray,
     sampleRateHz: Int,
     channels: Int,

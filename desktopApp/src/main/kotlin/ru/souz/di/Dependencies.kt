@@ -10,6 +10,7 @@ import kotlinx.coroutines.plus
 import org.kodein.di.DI
 import org.kodein.di.bindSingleton
 import org.kodein.di.instance
+import org.kodein.di.instanceOrNull
 import ru.souz.ambient.AmbientBlockAnalyzer
 import ru.souz.ambient.AmbientLocalLlm
 import ru.souz.ambient.AmbientTranscriptionService
@@ -105,6 +106,7 @@ import ru.souz.service.speech.OpenAISpeechRecognitionProvider
 import ru.souz.service.speech.PolzaSpeechRecognitionProvider
 import ru.souz.service.speech.SpeechRecognitionLanguage
 import ru.souz.service.speech.SpeechRecognitionLanguageProvider
+import ru.souz.service.speech.WindowsWhisperSpeechProvider
 import ru.souz.service.speech.SpeechRecognitionProvider
 import ru.souz.service.telegram.TelegramChatSelectionBroker
 import ru.souz.service.telegram.TelegramContactSelectionBroker
@@ -147,6 +149,7 @@ import ru.souz.ui.host.CalendarListProvider
 import ru.souz.ui.host.BackgroundIndexRefresher
 import ru.souz.ui.host.PermissionPromptService
 import ru.souz.ui.host.SettingsHostPreferences
+import ru.souz.ui.host.WindowsSpeechModelHost
 import ru.souz.ui.host.TelegramControlBot
 import ru.souz.ui.host.TelegramUiService
 import ru.souz.ui.host.UiAudioRecorder
@@ -494,8 +497,15 @@ val mainDiModule = DI.Module(DiTags.MODULE_MAIN) {
             liveSpeechProvider = instance(),
         )
     }
+    if (WindowsWhisperSpeechProvider.isSupported()) {
+        bindSingleton { WindowsWhisperSpeechProvider(instance(), instance<SouzPaths>().stateRoot, instance()) }
+        bindSingleton<WindowsSpeechModelHost> { instance<WindowsWhisperSpeechProvider>() }
+    }
     bindSingleton<SpeechRecognitionProvider> {
-        ModelAwareSpeechRecognitionProvider(instance(), instance(), instance(), instance(), instance())
+        ModelAwareSpeechRecognitionProvider(
+            instance(), instance(), instance(), instance(), instance(),
+            windowsSpeechProvider = instanceOrNull<WindowsWhisperSpeechProvider>(),
+        )
     }
     bindSingleton<UserMessageClassifier>(tag = DiTags.TAG_API) {
         when (System.getenv("SOUZ_CLASSIFIER")?.trim()?.lowercase()) {

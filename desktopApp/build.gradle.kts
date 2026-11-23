@@ -70,6 +70,10 @@ val desktopRuntimeJavaLauncher = extensions.getByType<JavaToolchainService>().la
     languageVersion.set(JavaLanguageVersion.of(21))
 }
 
+tasks.processResources {
+    if (!isWindowsHost) exclude("speech/windows-x64/**")
+}
+
 kotlin.sourceSets.named("main") {
     kotlin.srcDir(if (isWindowsHost) "src/tdlightWindows/kotlin" else "src/tdlightLegacy/kotlin")
 }

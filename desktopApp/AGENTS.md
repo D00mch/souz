@@ -20,6 +20,7 @@ Before changing this module, read the relevant pain-point topics below.
 - [Microsoft account on Windows](docs/windows-microsoft-integration.md) — setup, sign-in, and Outlook and Sticky Notes integration.
 - [Calendar and Notes](docs/calendar-and-notes.md) — background automation, EventKit access, launch triggers, and packaged smoke checks.
 - [Process shutdown](docs/process-shutdown.md) — cancel-and-join ordering, shared completion, and resource failure aggregation.
+- [Windows offline speech](docs/windows-offline-speech.md) — engine, model installation, and process ownership.
 - [Audio recording](docs/audio-recording.md) — native capture, session publication, and lifecycle locking.
 - [State retention](docs/state-retention.md) — desktop cleanup cadence, file ages, and deletion boundaries.
 - [Agent scenario tests](docs/agent-scenario-tests.md) — deterministic fixtures, completion checks, and live provider runs.
