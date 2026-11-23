@@ -157,6 +157,8 @@ private object DiTags {
     const val TAG_DESKTOP_TOOL_CATALOG = "desktopToolCatalog"
 }
 
+private val windowsDesktop = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
+
 val mainDiModule = DI.Module(DiTags.MODULE_MAIN) {
     import(runtimeCoreDiModule())
     import(runtimeLlmDiModule(logObjectMapperTag = DiTags.TAG_LOG))
@@ -287,7 +289,8 @@ val mainDiModule = DI.Module(DiTags.MODULE_MAIN) {
     bindSingleton { ToolExtractText(instance()) }
     bindSingleton { ToolFindFilesByName(instance()) }
     bindSingleton { ToolReadPdfPages(instance()) }
-    bindSingleton { ToolOpen(instance(), instance()) }
+    if (windowsDesktop) bindSingleton { WindowsApplications() }
+    bindSingleton { ToolOpen(instance(), instance(), if (windowsDesktop) instance<WindowsApplications>() else null) }
     bindSingleton { ToolCreateNewBrowserTab(instance()) }
     bindSingleton { ToolSafariInfo(instance()) }
     bindSingleton { ToolBrowserHotkeys(instance()) }
@@ -302,7 +305,7 @@ val mainDiModule = DI.Module(DiTags.MODULE_MAIN) {
     bindSingleton { ToolDeleteNote(instance(), instance()) }
     bindSingleton { ToolListNotes(instance()) }
     bindSingleton { ToolSearchNotes(instance()) }
-    bindSingleton { ToolShowApps(instance(), instance()) }
+    bindSingleton { ToolShowApps(instance(), instance(), if (windowsDesktop) instance<WindowsApplications>() else null) }
     bindSingleton { ToolCreatePlotFromCsv(instance()) }
     bindSingleton { ToolCalendarCreateEvent(instance()) }
     bindSingleton { ToolCalendarDeleteEvent(instance()) }
@@ -478,10 +481,6 @@ val mainDiModule = DI.Module(DiTags.MODULE_MAIN) {
                     instance<ToolListNotes>().toGiga(),
                     instance<ToolSearchNotes>().toGiga(),
                 ),
-                ToolCategory.APPLICATIONS to listOf(
-                    instance<ToolShowApps>().toGiga(),
-                    instance<ToolOpen>().toGiga(),
-                ),
                 ToolCategory.CALENDAR to listOf(
                     instance<ToolCalendarCreateEvent>().toGiga(),
                     instance<ToolCalendarDeleteEvent>().toGiga(),
@@ -509,7 +508,12 @@ val mainDiModule = DI.Module(DiTags.MODULE_MAIN) {
         } else {
             emptyMap()
         }
-        AgentToolCatalog(portableTools + macOsTools)
+        val applications = if (MacAppEnvironment.isMac || windowsDesktop) {
+            mapOf(ToolCategory.APPLICATIONS to listOf(instance<ToolShowApps>().toGiga(), instance<ToolOpen>().toGiga()))
+        } else {
+            emptyMap()
+        }
+        AgentToolCatalog(portableTools + macOsTools + applications)
     }
     bindSingleton {
         ToolsFactory(
