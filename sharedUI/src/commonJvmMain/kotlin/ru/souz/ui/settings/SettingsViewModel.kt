@@ -1031,10 +1031,17 @@ class SettingsViewModel(
         if (currentState.isLoadingCalendars) return@launch
         setState { copy(isLoadingCalendars = true) }
 
-        val result = runCatching {
+        val result = try {
             calendarListProvider()
-        }.getOrElse {
-            l.error("Error fetching calendars", it)
+        } catch (error: CancellationException) {
+            setState { copy(isLoadingCalendars = false) }
+            throw error
+        } catch (error: Exception) {
+            l.error("Error fetching calendars", error)
+            if (microsoftAccountHost != null) {
+                val status = microsoftAccountHost?.status()
+                setState { copy(microsoftAccount = status, microsoftAccountError = error.message) }
+            }
             emptyList()
         }
 
