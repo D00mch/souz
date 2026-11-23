@@ -36,19 +36,27 @@ class DesktopLocalCacheCleanerTest {
             "skills/skill.json", "knowledge/entry.json", ".desktop-cleanup",
             "logs/notes.txt", "logs/archive/nested.log", "sessions/legacy.json", "sessions/notes.txt", "sessions/archive/nested.json",
         ).map(::file)
-        val outside = Files.writeString(temporaryDirectory.resolve("outside.json"), "keep")
-        val linkedLog = Files.createSymbolicLink(paths.logsDir.resolve("linked.log"), outside)
-        val linkedSession = Files.createSymbolicLink(paths.sessionsDir.resolve("linked.json"), outside)
 
         cleaner().clear()
 
         logs.forEach { assertEquals(0L, Files.size(it)) }
         assertEquals(0, repository.count())
-        (preserved + listOf(outside)).forEach { assertEquals("keep", Files.readString(it), "Must preserve $it") }
-        assertTrue(Files.isSymbolicLink(linkedLog))
-        assertTrue(Files.isSymbolicLink(linkedSession))
+        preserved.forEach { assertEquals("keep", Files.readString(it), "Must preserve $it") }
         repository.save(session("after-cleanup"))
         assertEquals("after-cleanup", repository.loadById("after-cleanup")?.id)
+    }
+
+    @Test
+    fun `manual cleanup preserves file links and their targets`() = runTest {
+        val outside = Files.writeString(temporaryDirectory.resolve("outside.json"), "keep")
+        val log = requireFixtureSymlink(Files.createDirectories(paths.logsDir).resolve("linked.log"), outside)
+        val session = requireFixtureSymlink(Files.createDirectories(paths.sessionsDir).resolve("linked.json"), outside)
+
+        cleaner().clear()
+
+        assertEquals("keep", Files.readString(outside))
+        assertTrue(Files.isSymbolicLink(log))
+        assertTrue(Files.isSymbolicLink(session))
     }
 
     @Test
@@ -77,14 +85,14 @@ class DesktopLocalCacheCleanerTest {
             val logger = context.getLogger("cleanup-test").apply { addAppender(appender) }
             logger.info("before-cleanup")
             val activeFile = Path.of(appender.file)
-            assertEquals("before-cleanup\n", Files.readString(activeFile))
+            assertEquals("before-cleanup" + System.lineSeparator(), Files.readString(activeFile))
 
             DesktopLocalCacheCleaner(paths, configuredLogs, sessions()).clear()
 
             assertEquals(0L, Files.size(activeFile))
             assertEquals("keep", Files.readString(defaultLog))
             logger.info("after-cleanup")
-            assertEquals("after-cleanup\n", Files.readString(activeFile))
+            assertEquals("after-cleanup" + System.lineSeparator(), Files.readString(activeFile))
         } finally {
             context.stop()
         }
@@ -120,14 +128,15 @@ class DesktopLocalCacheCleanerTest {
         val outsideLog = Files.writeString(outside.resolve("giga.log"), "keep")
         val outsideSession = Files.writeString(outside.resolve("graph.json"), "keep")
         Files.createDirectories(paths.stateRoot)
-        Files.createSymbolicLink(paths.logsDir, outside)
-        Files.createSymbolicLink(paths.sessionsDir, outside)
+        requireFixtureSymlink(paths.logsDir, outside)
+        requireFixtureSymlink(paths.sessionsDir, outside)
 
         cleaner().clear()
 
         assertEquals("keep", Files.readString(outsideLog))
         assertEquals("keep", Files.readString(outsideSession))
-        val linkedRoot = Files.createSymbolicLink(temporaryDirectory.resolve("linked-state"), paths.stateRoot)
+        val linkedRoot = temporaryDirectory.resolve("linked-state")
+        requireFixtureSymlink(linkedRoot, paths.stateRoot)
         val linkedPaths = DefaultSouzPaths(linkedRoot)
         assertFailsWith<IllegalStateException> { DesktopLocalCacheCleaner(linkedPaths, outside, sessions()).clear() }
         assertEquals("keep", Files.readString(outsideLog))

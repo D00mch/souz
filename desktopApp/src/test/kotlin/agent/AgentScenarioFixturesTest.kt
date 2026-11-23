@@ -11,6 +11,7 @@ import ru.souz.tool.dataAnalytics.ToolCreatePlotFromCsv
 import ru.souz.tool.dataAnalytics.excel.ExcelRead
 import ru.souz.tool.dataAnalytics.excel.ExcelRead.ReadOperation.*
 import ru.souz.tool.files.ToolModifyFile
+import java.nio.file.Path
 
 class AgentScenarioFixturesTest {
     @Test
@@ -72,14 +73,16 @@ class AgentScenarioFixturesTest {
     @Test
     fun `file paths use local sandbox aliases and preserve ordinary relative names`() {
         val home = System.getProperty("user.home")
-        assertEquals("$home/tmp/test.txt", ScenarioFiles.canonical("`file://$home/tmp/test.txt`"))
-        assertEquals("$home/tmp/test.txt", ScenarioFiles.canonical(" \"~/tmp/test.txt\" "))
-        assertEquals("$home/tmp/test.txt", ScenarioFiles.canonical("\$HOME/tmp/test.txt"))
+        val homePath = Path.of(home)
+        val testPath = homePath.resolve("tmp/test.txt").toString()
+        assertEquals(testPath, ScenarioFiles.canonical("`file://$home/tmp/test.txt`"))
+        assertEquals(testPath, ScenarioFiles.canonical(" \"~/tmp/test.txt\" "))
+        assertEquals(testPath, ScenarioFiles.canonical("\$HOME/tmp/test.txt"))
         assertEquals(home, ScenarioFiles.canonical("home"))
-        assertEquals("$home/home/tmp/test.txt", ScenarioFiles.canonical("home/tmp/test.txt"))
-        assertEquals("$home/HOME/tmp/test.txt", ScenarioFiles.canonical("HOME/tmp/test.txt"))
-        assertEquals("$home/books/test.txt", ScenarioFiles.canonical("books/test.txt"))
-        assertEquals("/tmp/test.txt", ScenarioFiles.canonical("/tmp/test.txt"))
+        assertEquals(homePath.resolve("home/tmp/test.txt").toString(), ScenarioFiles.canonical("home/tmp/test.txt"))
+        assertEquals(homePath.resolve("HOME/tmp/test.txt").toString(), ScenarioFiles.canonical("HOME/tmp/test.txt"))
+        assertEquals(homePath.resolve("books/test.txt").toString(), ScenarioFiles.canonical("books/test.txt"))
+        assertEquals(homePath.root.resolve("tmp/test.txt").toString(), ScenarioFiles.canonical("/tmp/test.txt"))
         assertThrows<BadInputException> { ScenarioFiles.canonical("\"\"") }
     }
 
