@@ -22,6 +22,7 @@ import ru.souz.ui.common.usecases.ApiKeyAvailabilityUseCase
 import ru.souz.ui.common.ApiKeyField
 import ru.souz.ui.common.ApiKeyProvider
 import ru.souz.ui.host.UiSpeechPlayer
+import ru.souz.ui.host.WindowsSpeechModelHost
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -161,7 +162,24 @@ class SetupViewModelTest {
         }
     }
 
-    private fun createViewModel(settingsProvider: SettingsProvider): SetupViewModel {
+    @Test
+    fun `setup offers Windows offline speech before the model is installed`() = runTest(dispatcher) {
+        val speechModel = mockk<WindowsSpeechModelHost>(relaxed = true)
+        val settings = settingsProviderStub()
+        val withOfflineSpeech = createViewModel(settings, speechModel)
+        val withoutOfflineSpeech = createViewModel(settings)
+
+        advanceUntilIdle()
+
+        assertTrue(withOfflineSpeech.uiState.value.supportsWindowsOfflineSpeech)
+        assertFalse(withoutOfflineSpeech.uiState.value.supportsWindowsOfflineSpeech)
+        assertEquals(0, withOfflineSpeech.uiState.value.configuredKeysCount)
+    }
+
+    private fun createViewModel(
+        settingsProvider: SettingsProvider,
+        windowsSpeechModel: WindowsSpeechModelHost? = null,
+    ): SetupViewModel {
         val speechPlayer = mockk<UiSpeechPlayer>(relaxed = true)
         val localModels = mockk<LocalModelAvailability>(relaxed = true)
         val apiKeyAvailabilityUseCase = ApiKeyAvailabilityUseCase(localModels, settingsProvider)
@@ -169,6 +187,7 @@ class SetupViewModelTest {
             bindSingleton<SettingsProvider> { settingsProvider }
             bindSingleton<ApiKeyAvailabilityUseCase> { apiKeyAvailabilityUseCase }
             bindSingleton<UiSpeechPlayer> { speechPlayer }
+            if (windowsSpeechModel != null) bindSingleton<WindowsSpeechModelHost> { windowsSpeechModel }
         }
         return SetupViewModel(di)
     }

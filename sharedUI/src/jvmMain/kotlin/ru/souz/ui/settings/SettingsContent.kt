@@ -463,11 +463,7 @@ fun GeneralSettingsContent(
                     color = MaterialTheme.souzColors.settings.content
                 )
                 SettingsHoverTooltip(
-                    text = if (state.supportsVoiceRecognitionApiKeys) {
-                        stringResource(Res.string.setup_hint_voice_required)
-                    } else {
-                        stringResource(Res.string.setup_hint_voice_unavailable)
-                    }
+                    text = stringResource(Res.string.setup_voice_reminder_message)
                 ) {
                     OutlinedButton(
                         onClick = { onEvent(SettingsEvent.ChooseVoice) },
@@ -589,10 +585,11 @@ private fun SettingsState.toSharedKeysSettingsUiState(): SharedKeysSettingsUiSta
     } else {
         Res.string.keys_hint_chat_en_build
     }
-    val keysHintVoice = if (supportsVoiceRecognitionApiKeys) {
-        Res.string.keys_hint_voice_required
-    } else {
-        Res.string.keys_hint_voice_unavailable
+    val keysHintVoice = when {
+        canInstallWindowsSpeech || VoiceRecognitionModel.LocalWindowsWhisper in availableVoiceRecognitionModels ->
+            Res.string.hint_windows_offline_speech
+        supportsVoiceRecognitionApiKeys -> Res.string.keys_hint_voice_required
+        else -> Res.string.keys_hint_voice_unavailable
     }
     val keyLabels = listOf(
         ApiKeyField.GIGA_CHAT to stringResource(Res.string.label_key_gigachat),
