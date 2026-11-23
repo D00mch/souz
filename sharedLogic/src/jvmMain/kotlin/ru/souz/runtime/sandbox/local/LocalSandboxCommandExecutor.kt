@@ -16,6 +16,7 @@ import java.util.concurrent.TimeUnit
 
 internal val isWindowsHost = System.getProperty("os.name").startsWith("Windows")
 internal const val MSYS_ARGUMENT_LIMIT = 8_186
+private const val WINDOWS_PORTABLE_GIT_PROPERTY = "souz.windowsPortableGit"
 
 internal class LocalSandboxCommandExecutor(
     private val fileSystem: SandboxFileSystem,
@@ -24,7 +25,13 @@ internal class LocalSandboxCommandExecutor(
         val workingDirectory = request.workingDirectory
             ?.let(fileSystem::resolveExistingDirectory)
             ?.path
-        val command = request.toProcessCommand()
+        val portableGit = if (isWindowsHost && request.runtime == SandboxCommandRuntime.BASH) {
+            System.getProperty(WINDOWS_PORTABLE_GIT_PROPERTY)?.let { Path.of(it) }
+                ?.takeIf { Files.isRegularFile(it.resolve("usr/bin/bash.exe")) }
+        } else {
+            null
+        }
+        val command = request.toProcessCommand(portableGit)
         // File-backed stdin cannot leave a writer blocked on a child that outlives its parent.
         val input = request.stdin?.let { Files.createTempFile("souz-command-", ".stdin") }
         var job: WindowsJob? = null
@@ -36,6 +43,13 @@ internal class LocalSandboxCommandExecutor(
                 input?.let { redirectInput(it.toFile()) }
                 redirectErrorStream(false)
                 environment().putAll(request.environment)
+                if (portableGit != null) {
+                    environment()["MSYSTEM"] = if (Files.isRegularFile(portableGit.resolve("ucrt64/bin/git.exe"))) {
+                        "UCRT64"
+                    } else {
+                        "MINGW64"
+                    }
+                }
             }.start()
             var output: SandboxCommandProcessOutputCapture? = null
             var finished = false
@@ -72,7 +86,7 @@ internal class LocalSandboxCommandExecutor(
         }
     }
 
-    private fun SandboxCommandRequest.toProcessCommand(): List<String> {
+    private fun SandboxCommandRequest.toProcessCommand(portableGit: Path?): List<String> {
         val command = when (runtime) {
             SandboxCommandRuntime.PROCESS -> {
                 require(command.isNotEmpty()) { "command must not be empty for PROCESS runtime." }
@@ -80,7 +94,7 @@ internal class LocalSandboxCommandExecutor(
             }
 
             SandboxCommandRuntime.BASH -> scriptCommand(
-                if (isWindowsHost) gitBash() else "bash",
+                if (isWindowsHost) gitBash(portableGit = portableGit) else "bash",
                 "-lc",
                 "script is required for BASH runtime.",
                 inlineCommandName = "bash",
@@ -124,14 +138,16 @@ internal class LocalSandboxCommandExecutor(
 }
 
 /**
- * Git for Windows bash, found next to `git.exe` on `PATH` (`Git\cmd`, `Git\bin`, `Git\mingw64\bin`) or in the default
- * install folders. An app started from the Start menu has only `Git\cmd` on `PATH`, where plain `bash` is the WSL launcher.
+ * Resolve bundled Bash, then Git for Windows next to `git.exe` on PATH or in an install folder.
+ * A plain `bash` command can resolve to the WSL launcher.
  */
 fun gitBash(
     path: String? = System.getenv("PATH"),
     programFiles: String? = System.getenv("ProgramFiles"),
     localAppData: String? = System.getenv("LOCALAPPDATA"),
+    portableGit: Path? = null,
 ): String {
+    portableGit?.resolve("usr/bin/bash.exe")?.takeIf(Files::isRegularFile)?.let { return it.toString() }
     val pathGitRoots = path.orEmpty().split(File.pathSeparatorChar)
         .mapNotNull { runCatching { Path.of(it) }.getOrNull() }
         .filter { Files.isRegularFile(it.resolve("git.exe")) }

@@ -60,12 +60,38 @@ val macNotarizationTeamId = providers.gradleProperty("mac.notarization.teamId").
 val sourceAppResourcesDir = layout.projectDirectory.dir("src/main/resources")
 val sourceNativeResourcesDir = rootProject.layout.projectDirectory.dir("native/src/main/resources")
 val preparedAppResourcesDir = layout.buildDirectory.dir("generated/souz-app-resources")
+val preparedWindowsResourcesDir = layout.buildDirectory.dir("generated/souz-windows-resources")
+val windowsPortableGit = if (isWindowsHost) {
+    providers.gradleProperty("windows.portableGitDir").orNull?.let { rootProject.file(it) }
+} else {
+    null
+}
 val desktopRuntimeJavaLauncher = extensions.getByType<JavaToolchainService>().launcherFor {
     languageVersion.set(JavaLanguageVersion.of(21))
 }
 
 kotlin.sourceSets.named("main") {
     kotlin.srcDir(if (isWindowsHost) "src/tdlightWindows/kotlin" else "src/tdlightLegacy/kotlin")
+}
+
+val prepareWindowsAppResources = windowsPortableGit?.let { git ->
+    require(git.resolve("usr/bin/bash.exe").isFile && git.resolve("LICENSE.txt").isFile &&
+        (git.resolve("ucrt64/bin/git.exe").isFile || git.resolve("mingw64/bin/git.exe").isFile)
+    ) {
+        "windows.portableGitDir must point to an extracted x64 Portable Git distribution with its license."
+    }
+    require(git.resolve("etc/post-install").listFiles().orEmpty().none { it.extension == "post" }) {
+        "Run Portable Git's initial login in the source directory before packaging it."
+    }
+    tasks.register<Sync>("prepareWindowsAppResources") {
+        group = "distribution"
+        description = "Copy the prepared Portable Git for Windows distribution into the application resources."
+        from(git) {
+            into("common/git")
+            exclude("etc/hosts", "etc/protocols", "etc/services", "etc/networks")
+        }
+        into(preparedWindowsResourcesDir)
+    }
 }
 
 val prepareMacAppResources by tasks.registering(Sync::class) {
@@ -204,7 +230,12 @@ compose.desktop {
             packageName = distributionPackageName
             packageVersion = "1.0.8"
             // Compose copies app resources from <root>/common + OS/target subfolders.
-            if (!isWindowsHost) appResourcesRootDir.set(preparedAppResourcesDir)
+            if (!isWindowsHost) {
+                appResourcesRootDir.set(preparedAppResourcesDir)
+            } else if (windowsPortableGit != null) {
+                appResourcesRootDir.set(preparedWindowsResourcesDir)
+                jvmArgs("-Dsouz.windowsPortableGit=\$APPDIR/resources/git")
+            }
 
             // Include Tika dependencies plus management modules used by local-model host detection.
             modules("java.management", "java.naming", "java.net.http", "java.sql", "jdk.management")
@@ -543,4 +574,5 @@ tasks.matching { it.name == "packageReleaseDmg" || it.name == "notarizeReleaseDm
 
 tasks.matching { it.name == "prepareAppResources" || it.name == "createReleaseDistributable" || it.name == "notarizeReleaseDmg" }.configureEach {
     if (!isWindowsHost) dependsOn(prepareMacAppResources)
+    prepareWindowsAppResources?.let { dependsOn(it) }
 }
