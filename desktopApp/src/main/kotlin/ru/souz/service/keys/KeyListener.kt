@@ -2,61 +2,108 @@ package ru.souz.service.keys
 
 import com.github.kwhat.jnativehook.GlobalScreen
 import com.github.kwhat.jnativehook.NativeHookException
+import com.github.kwhat.jnativehook.NativeInputEvent
 import com.github.kwhat.jnativehook.keyboard.NativeKeyEvent
 import com.github.kwhat.jnativehook.keyboard.NativeKeyListener
-import kotlin.system.exitProcess
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.slf4j.LoggerFactory
-import kotlinx.coroutines.*
+import kotlin.system.exitProcess
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
+import kotlin.time.Duration.Companion.milliseconds
 
-class HotkeyListener(
+internal class HotkeyListener(
     private val onPressed: (Boolean) -> Unit,
     private val onDoubleClick: () -> Unit,
-) : NativeKeyListener {
-    private var isAltPressed = false
-    private var isHotkeyActive = false
-    private var pressTime = 0L
-    private var lastClickTime = 0L
-    private val holdThreshold = 200L
-    private val doubleClickThreshold = 700L
-    private val scope = CoroutineScope(Dispatchers.Default)
-    companion object {
-        private const val OPTION_RAW_CODE = 61
-    }
+    private val windows: Boolean = System.getProperty("os.name").startsWith("Windows", ignoreCase = true),
+    dispatcher: CoroutineDispatcher = Dispatchers.Default,
+) : NativeKeyListener, AutoCloseable {
+    private var spaceDown = false
+    private var pendingHold: Job? = null
+    private var active = false
+    private var lastTap: TimeMark? = null
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
 
-    override fun nativeKeyPressed(e: NativeKeyEvent) {
-        if (e.rawCode == OPTION_RAW_CODE && e.keyCode == VK.SHIFT) {
-            pressTime = System.currentTimeMillis()
-            isAltPressed = true
-            scope.launch {
-                delay(holdThreshold)
-                if (isAltPressed && !isHotkeyActive) {
-                    isHotkeyActive = true
-                    onPressed(true)
-                }
-            }
+    @Synchronized
+    override fun nativeKeyPressed(event: NativeKeyEvent) {
+        if (!matchesPress(event) || pendingHold != null || active) return
+        pendingHold = scope.launch {
+            delay(HOLD_THRESHOLD)
+            activate(this.coroutineContext[Job])
         }
     }
 
-    override fun nativeKeyReleased(e: NativeKeyEvent) {
-        if (e.rawCode == OPTION_RAW_CODE && e.keyCode == VK.SHIFT) {
-            val releaseTime = System.currentTimeMillis()
-            isAltPressed = false
+    @Synchronized
+    private fun activate(job: Job?) {
+        if (pendingHold !== job || job == null) return
+        pendingHold = null
+        active = true
+        lastTap = null
+        onPressed(true)
+    }
 
-            if (isHotkeyActive) {
-                isHotkeyActive = false
-                onPressed(false)
+    @Synchronized
+    override fun nativeKeyReleased(event: NativeKeyEvent) {
+        if (!matchesRelease(event)) return
+        if (active) {
+            active = false
+            onPressed(false)
+        } else {
+            val hold = pendingHold ?: return
+            pendingHold = null
+            hold.cancel()
+            if (lastTap?.elapsedNow()?.let { it < DOUBLE_TAP_THRESHOLD } == true) {
+                lastTap = null
+                onDoubleClick()
             } else {
-                if (releaseTime - lastClickTime < doubleClickThreshold) {
-                    onDoubleClick()
-                    lastClickTime = 0
-                } else {
-                    lastClickTime = releaseTime
-                }
+                lastTap = TimeSource.Monotonic.markNow()
             }
         }
     }
 
-    override fun nativeKeyTyped(e: NativeKeyEvent) = Unit
+    private fun matchesPress(event: NativeKeyEvent): Boolean {
+        if (!windows) return event.rawCode == OPTION_RAW_CODE && event.keyCode == VK.SHIFT
+        if (event.keyCode != NativeKeyEvent.VC_SPACE || spaceDown) return false
+        spaceDown = true
+        val modifiers = event.modifiers
+        return modifiers and NativeInputEvent.CTRL_MASK != 0 &&
+            modifiers and NativeInputEvent.ALT_L_MASK != 0 &&
+            modifiers and (NativeInputEvent.SHIFT_MASK or NativeInputEvent.META_MASK or NativeInputEvent.ALT_R_MASK) == 0
+    }
+
+    private fun matchesRelease(event: NativeKeyEvent): Boolean {
+        if (!windows) return event.rawCode == OPTION_RAW_CODE && event.keyCode == VK.SHIFT
+        return when (event.keyCode) {
+            NativeKeyEvent.VC_SPACE -> {
+                spaceDown = false
+                true
+            }
+            NativeKeyEvent.VC_ALT -> event.keyLocation != NativeKeyEvent.KEY_LOCATION_RIGHT
+            NativeKeyEvent.VC_CONTROL -> true
+            else -> false
+        }
+    }
+
+    @Synchronized
+    override fun close() {
+        pendingHold = null
+        active = false
+        lastTap = null
+        scope.cancel()
+    }
+
+    private companion object {
+        const val OPTION_RAW_CODE = 61
+        val HOLD_THRESHOLD = 200.milliseconds
+        val DOUBLE_TAP_THRESHOLD = 700.milliseconds
+    }
 }
 
 fun main() {

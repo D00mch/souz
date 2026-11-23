@@ -392,7 +392,8 @@
     <string name="chat_input_placeholder">Type a message...</string>
     <string name="chat_input_active_run_placeholder">Guide the current response...</string>
     <string name="error_active_run_input_rejected">The current response is already finishing. Send the message again as a new request.</string>
-    <string name="tooltip_hold_option">Hold right Option</string>
+    <string name="voice_shortcut_option">Right Option</string>
+    <string name="tooltip_hold_shortcut">Hold %1$s</string>
     <string name="tooltip_hold_mic_button">Press and hold the microphone button</string>
     <string name="tooltip_stop_speech">Stop speech</string>
     <string name="tooltip_attach_file">Attach file</string>
@@ -408,7 +409,7 @@
 
     <!-- Onboarding -->
     <string name="onboarding_speech_text">Hello! I am Souz AI, your smart assistant on your computer... I will now ask for permissions to access applications, the system, and files to work correctly... I can use the browser, work with mail and calendar, work with files on your PC, explain and rewrite selected text, open applications, create notes, answer questions, and build charts and diagrams based on data.</string>
-    <string name="onboarding_display_text">Hello! I am Souz AI, a smart assistant on your computer.\nNow I will ask for permissions to access applications, the system, and files to work correctly.\nI can:\n- Use the browser\n- Work with mail and calendar\n- Work with files on your PC\n- Explain and rewrite selected text\n- Open applications, create notes, answer questions\n- Build charts and diagrams based on data\n\n\nTo start voice input - hold right opt(alt)\nTo clear conversation context - use top left button\n</string>
+    <string name="onboarding_display_text">Hello! I am Souz AI, a smart assistant on your computer.\nNow I will ask for permissions to access applications, the system, and files to work correctly.\nI can:\n- Use the browser\n- Work with mail and calendar\n- Work with files on your PC\n- Explain and rewrite selected text\n- Open applications, create notes, answer questions\n- Build charts and diagrams based on data\n\n\nTo start voice input - hold %1$s\nTo clear conversation context - use top left button\n</string>
     <string name="onboarding_display_text_sandbox">Hello! I am Souz AI, a smart assistant on your computer.\nNow I will ask for permissions to access applications, the system, and files to work correctly.\nI can:\n- Use the browser\n- Work with mail and calendar\n- Work with files on your PC\n- Explain and rewrite selected text\n- Open applications, create notes, answer questions\n- Build charts and diagrams based on data\n\n\nIn sandbox builds, global Option(Alt) hotkey is unavailable.\nTo start voice input - press and hold the microphone button.\nTo clear conversation context - use top left button\n</string>
     <string name="onboarding_input_permission_request">Allow access to input monitoring in macOS settings — the application will try to restart automatically after confirmation</string>
     <string name="onboarding_input_permission_restart_failed">Input Monitoring permission is granted, but automatic restart failed. Please restart the application manually.</string>

@@ -140,6 +140,7 @@ class MainViewModel(
                     chatStartTip = randomTip,
                     localModelDownloadPrompt = downloadPrompt,
                     isSandboxed = permissionPromptService.isSandboxed,
+                    voiceInputShortcutLabel = permissionPromptService.voiceInputShortcutLabel,
                 )
             }
         }

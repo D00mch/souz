@@ -55,6 +55,7 @@ import souz.sharedui.generated.resources.onboarding_input_permission_request
 import souz.sharedui.generated.resources.voice_error_local_macos_audio_too_long
 import souz.sharedui.generated.resources.voice_error_local_macos_unavailable
 import souz.sharedui.generated.resources.voice_error_tool_review_pending
+import souz.sharedui.generated.resources.voice_shortcut_option
 import souz.sharedui.generated.resources.voice_status_processing_input
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.getStringArray
@@ -727,6 +728,31 @@ class MainViewModelTest {
     }
 
     @Test
+    fun `a second hold cannot hide a release and closing discards the active recording`() = runTest(mainDispatcher) {
+        val harness = createHarness(nativeVoiceHotkeyEnabled = true)
+        val recorder = testAudioRecorder(harness.viewModel)
+        try {
+            runCurrent()
+            recorder.emitOnStop(byteArrayOf(1, 2, 3))
+            harness.pressVoiceHotkey(true)
+            runCurrent()
+            assertEquals(UiAudioRecordingState.Recording, recorder.recordingState.value)
+
+            harness.pressVoiceHotkey(false)
+            harness.pressVoiceHotkey(true)
+            runCurrent()
+            assertEquals(UiAudioRecordingState.Idle, recorder.recordingState.value)
+            advanceTimeBy(301)
+            runCurrent()
+            assertEquals(2, recorder.startCalls)
+        } finally {
+            harness.clear()
+        }
+        runCurrent()
+        assertEquals(UiAudioRecordingState.Idle, recorder.recordingState.value)
+    }
+
+    @Test
     fun `voice hotkey is blocked while Skills run awaits tool review`() = runTest(mainDispatcher) {
         val response = CompletableDeferred<String>()
         val harness = createHarness(
@@ -1116,7 +1142,7 @@ class MainViewModelTest {
 
         try {
             val viewModel = harness.viewModel
-            val expectedOnboardingText = getString(Res.string.onboarding_display_text)
+            val expectedOnboardingText = getString(Res.string.onboarding_display_text, getString(Res.string.voice_shortcut_option))
 
             val onboardingState = awaitState(viewModel) { state ->
                 state.chatMessages.any { !it.isUser && it.text == expectedOnboardingText }
@@ -1888,6 +1914,7 @@ class MainViewModelTest {
         val audioRecorder = TestAudioRecorder()
         val desktopPermissionService = mockk<PermissionPromptService>(relaxed = true) {
             every { supportsInputMonitoringPermission } returns true
+            every { voiceInputShortcutLabel } returns null
         }
         var voiceHotkeyCallback: ((Boolean) -> Unit)? = null
         every { desktopPermissionService.isSandboxed } returns false
