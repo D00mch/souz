@@ -155,7 +155,9 @@ class PermissionsUseCase(
             l.info("Skipping global hotkey registration in headless environment")
             return false
         }
-        permissionPromptService.requestInputMonitoringAccessPromptIfNeeded()
+        if (permissionPromptService.supportsInputMonitoringPermission) {
+            permissionPromptService.requestInputMonitoringAccessPromptIfNeeded()
+        }
         return permissionPromptService.registerNativeHook()
     }
 
@@ -172,6 +174,8 @@ class PermissionsUseCase(
             }
             return
         }
+
+        if (!permissionPromptService.supportsInputMonitoringPermission) return
 
         permissionWatcherJob = scope.launch {
             val startAt = onboardingSpeechStartedAt

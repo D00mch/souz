@@ -6,6 +6,10 @@ Desktop shutdown has one coroutine-coordinated completion shared by concurrent a
 
 `AutoCloseable.close()` is only a blocking adapter for process and UI boundaries that cannot call the suspending API.
 
+## Windows window and relaunch
+
+The Windows main window uses native caption controls and closes through the desktop shutdown owner. macOS Input Monitoring prompts run only on hosts that support them. A source launch on Windows relaunches the JVM through a temporary Java argument file to keep large classpaths within the process command limit. The new process removes the file after loading its launch arguments.
+
 ## Verification
 
 Run `./gradlew :desktopApp:test --tests 'ru.souz.DesktopProcessResourcesTest'` and cover ordering, repeated shutdown, and failure aggregation.
