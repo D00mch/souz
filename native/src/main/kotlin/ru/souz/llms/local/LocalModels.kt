@@ -121,6 +121,10 @@ enum class LocalPlatform(
         resourceDirectory = "darwin-x64",
         libraryFileName = "libsouz_llama_bridge.dylib",
     ),
+    WINDOWS_X64(
+        resourceDirectory = "windows-x64",
+        libraryFileName = "souz_llama_bridge.dll",
+    ),
 }
 
 data class LocalHostInfo(
@@ -144,6 +148,10 @@ class LocalHostInfoProvider {
             osName.contains("Mac", ignoreCase = true) && (
                 osArch.contains("x86_64", ignoreCase = true) || osArch.contains("amd64", ignoreCase = true)
                 ) -> LocalPlatform.MACOS_X64
+
+            osName.startsWith("Windows", ignoreCase = true) && (
+                osArch.equals("amd64", ignoreCase = true) || osArch.equals("x86_64", ignoreCase = true)
+                ) -> LocalPlatform.WINDOWS_X64
 
             else -> null
         }
@@ -439,7 +447,7 @@ class LocalProviderAvailability(
         val platform = host.platform
             ?: return LocalProviderStatus(
                 available = false,
-                message = "Local inference is supported only on macOS arm64/x64.",
+                message = "Local inference requires Windows x64 or macOS arm64/x64.",
                 selectedProfile = null,
                 availableModels = emptyList(),
             )

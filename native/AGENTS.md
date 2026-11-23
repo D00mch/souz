@@ -6,7 +6,7 @@ Before changing this module, read the relevant pain-point topics below.
 
 - `:native` owns the JVM local-model provider, model/asset lifecycle, prompt rendering, strict tool output handling, and the thin `llama.cpp` bridge.
 - It depends on `:llms` for shared contracts. Keep UI, host DI, and desktop packaging orchestration outside this module.
-- Bridge sources and tracked macOS bridge resources belong here; the desktop build consumes those packaged resources.
+- Bridge sources and tracked macOS and Windows x64 bridge resources belong here. The desktop build consumes the packaged resources.
 
 ## Invariants
 
@@ -32,7 +32,7 @@ For Kotlin runtime changes:
 ./gradlew :native:test
 ```
 
-For bridge source or ABI changes, rebuild both packaged macOS binaries first:
+For bridge source or ABI changes, rebuild the packaged binaries for each affected platform:
 
 ```bash
 desktopApp/src/main/resources/scripts/build-llama-bridge.sh

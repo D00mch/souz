@@ -1,4 +1,4 @@
-#!/bin/zsh
+#!/usr/bin/env bash
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -14,8 +14,6 @@ LLAMA_CPP_REF="${LLAMA_CPP_REF:-b8635075ffe27b135c49afb9a8b5c434bd42c502}"
 CACHE_ROOT="${XDG_CACHE_HOME:-$HOME/.cache}/souz/vendor"
 CACHED_LLAMA_DIR="$CACHE_ROOT/llama.cpp"
 LLAMA_CPP_LOCAL_PATCH="$ROOT_DIR/native/llama-bridge/patches/llama.cpp-metal-bfloat-embed.patch"
-
-mkdir -p "$ARM_OUT" "$X64_OUT"
 
 ensure_cached_llama_dir() {
   if ! command -v git >/dev/null 2>&1; then
@@ -71,6 +69,27 @@ apply_local_llama_patch() {
 LLAMA_CPP_DIR="$(resolve_llama_dir)"
 echo "Using llama.cpp from: $LLAMA_CPP_DIR"
 echo "Pinned llama.cpp ref: $LLAMA_CPP_REF"
+
+case "$(uname -s)" in
+  MINGW*|MSYS*)
+    if [[ "$(uname -m)" != "x86_64" ]]; then
+      echo "The Windows bridge targets x64." >&2
+      exit 1
+    fi
+    WINDOWS_BUILD_DIR="$BRIDGE_DIR/build-windows-x64"
+    WINDOWS_OUT="$ROOT_DIR/native/src/main/resources/windows-x64"
+    cmake -S "$BRIDGE_DIR" -B "$WINDOWS_BUILD_DIR" -G Ninja \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DGGML_CCACHE=OFF \
+      -DLLAMA_CPP_SOURCE_DIR="$(cygpath -m "$LLAMA_CPP_DIR")"
+    cmake --build "$WINDOWS_BUILD_DIR" --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}" --target souz_llama_bridge
+    mkdir -p "$WINDOWS_OUT"
+    cp "$WINDOWS_BUILD_DIR/bin/souz_llama_bridge.dll" "$WINDOWS_OUT/souz_llama_bridge.dll"
+    exit 0
+    ;;
+esac
+
+mkdir -p "$ARM_OUT" "$X64_OUT"
 apply_local_llama_patch
 
 cmake -S "$BRIDGE_DIR" -B "$ARM_BUILD_DIR" \
