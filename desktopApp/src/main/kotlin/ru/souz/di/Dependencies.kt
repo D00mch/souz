@@ -88,6 +88,8 @@ import ru.souz.tool.files.*
 import ru.souz.tool.mail.*
 import ru.souz.tool.notes.*
 import ru.souz.tool.textReplace.*
+import ru.souz.service.keys.prepareWindowsCtrlShortcut
+import java.awt.event.KeyEvent
 import ru.souz.tool.math.ToolCalculator
 import ru.souz.ui.main.usecases.MemoryConversationCleanup
 import ru.souz.ui.main.usecases.MemoryServiceConversationCleanup
@@ -334,8 +336,21 @@ val mainDiModule = DI.Module(DiTags.MODULE_MAIN) {
     bindSingleton { ToolMailReplyMessage(instance(), instance()) }
     bindSingleton { ToolMailSendNewMessage(instance(), instance()) }
     bindSingleton { ToolMailSearch(instance()) }
-    bindSingleton { ToolTextReplace(instance()) }
-    bindSingleton { ToolTextUnderSelection(instance(), instance()) }
+    if (MacAppEnvironment.isMac || windowsDesktop) {
+        bindSingleton {
+            ToolTextReplace(
+                instance(),
+                prepareWindowsPaste = if (windowsDesktop) ({ prepareWindowsCtrlShortcut(KeyEvent.VK_V) }) else null,
+            )
+        }
+        bindSingleton {
+            ToolTextUnderSelection(
+                instance(),
+                instance(),
+                prepareWindowsCopy = if (windowsDesktop) ({ prepareWindowsCtrlShortcut(KeyEvent.VK_C) }) else null,
+            )
+        }
+    }
     bindSingleton { ToolFindFolders(instance()) }
     bindSingleton { ToolUploadFile(instance()) }
     bindSingleton { ToolDownloadFile(instance()) }
@@ -518,7 +533,14 @@ val mainDiModule = DI.Module(DiTags.MODULE_MAIN) {
             emptyMap()
         }
         val windowsTools = if (windowsDesktop) {
-            mapOf(ToolCategory.DESKTOP to listOf(instance<ToolTakeScreenshot>().toGiga()))
+            mapOf(
+                ToolCategory.DESKTOP to listOf(instance<ToolTakeScreenshot>().toGiga()),
+                ToolCategory.TEXT_REPLACE to listOf(
+                    instance<ToolGetClipboard>().toGiga(),
+                    instance<ToolTextReplace>().toGiga(),
+                    instance<ToolTextUnderSelection>().toGiga(),
+                ),
+            )
         } else {
             emptyMap()
         }

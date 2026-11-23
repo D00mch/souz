@@ -1,5 +1,10 @@
 package ru.souz.tool.textReplace
 
+import java.awt.datatransfer.Clipboard
+import java.awt.datatransfer.DataFlavor
+import java.awt.datatransfer.StringSelection
+import java.awt.datatransfer.Transferable
+import java.awt.datatransfer.UnsupportedFlavorException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 
@@ -15,6 +20,37 @@ internal object ClipboardTransactions {
         } finally {
             lock.unlock()
         }
+    }
+
+    fun <T> withTemporaryText(clipboard: Clipboard, text: String, block: () -> T): T {
+        val previous = retryIfBusy { clipboard.getContents(null) } ?: EmptyClipboard
+        var failure: Throwable? = null
+        try {
+            retryIfBusy { clipboard.setContents(StringSelection(text), null) }
+            return block()
+        } catch (cause: Throwable) {
+            failure = cause
+            throw cause
+        } finally {
+            try {
+                retryIfBusy { clipboard.setContents(previous, null) }
+            } catch (restoreFailure: Exception) {
+                failure?.addSuppressed(restoreFailure) ?: throw restoreFailure
+            }
+        }
+    }
+
+    private fun <T> retryIfBusy(block: () -> T): T = try {
+        block()
+    } catch (_: IllegalStateException) {
+        settle(20)
+        block()
+    }
+
+    private object EmptyClipboard : Transferable {
+        override fun getTransferDataFlavors(): Array<DataFlavor> = emptyArray()
+        override fun isDataFlavorSupported(flavor: DataFlavor): Boolean = false
+        override fun getTransferData(flavor: DataFlavor): Any = throw UnsupportedFlavorException(flavor)
     }
 
     /** Keep ownership while an already-dispatched native operation can still use the clipboard. */
