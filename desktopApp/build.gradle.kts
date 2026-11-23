@@ -60,7 +60,7 @@ val macNotarizationTeamId = providers.gradleProperty("mac.notarization.teamId").
 val sourceAppResourcesDir = layout.projectDirectory.dir("src/main/resources")
 val sourceNativeResourcesDir = rootProject.layout.projectDirectory.dir("native/src/main/resources")
 val preparedAppResourcesDir = layout.buildDirectory.dir("generated/souz-app-resources")
-val preparedWindowsResourcesDir = layout.buildDirectory.dir("generated/souz-windows-resources")
+val preparedWindowsResourcesDir = layout.buildDirectory.dir("generated/souz-windows-resource-archive")
 val windowsPortableGit = if (isWindowsHost) {
     providers.gradleProperty("windows.portableGitDir").orNull?.let { rootProject.file(it) }
 } else {
@@ -87,14 +87,16 @@ val prepareWindowsAppResources = windowsPortableGit?.let { git ->
     require(git.resolve("etc/post-install").listFiles().orEmpty().none { it.extension == "post" }) {
         "Run Portable Git's initial login in the source directory before packaging it."
     }
-    tasks.register<Sync>("prepareWindowsAppResources") {
+    tasks.register<Zip>("prepareWindowsAppResources") {
         group = "distribution"
-        description = "Copy the prepared Portable Git for Windows distribution into the application resources."
+        description = "Archive Portable Git as a single application resource."
+        archiveFileName.set("git.zip")
+        destinationDirectory.set(preparedWindowsResourcesDir.map { it.dir("common") })
+        isPreserveFileTimestamps = false
+        isReproducibleFileOrder = true
         from(git) {
-            into("common/git")
             exclude("etc/hosts", "etc/protocols", "etc/services", "etc/networks")
         }
-        into(preparedWindowsResourcesDir)
     }
 }
 
@@ -235,12 +237,15 @@ compose.desktop {
             if (isWindowsHost) targetFormats(TargetFormat.Msi) else targetFormats(TargetFormat.Dmg, TargetFormat.Pkg)
             packageName = distributionPackageName
             packageVersion = "1.0.8"
+            if (isWindowsHost) {
+                providers.gradleProperty("windows.packageVersion").orNull?.let { packageVersion = it }
+            }
             // Compose copies app resources from <root>/common + OS/target subfolders.
             if (!isWindowsHost) {
                 appResourcesRootDir.set(preparedAppResourcesDir)
             } else if (windowsPortableGit != null) {
                 appResourcesRootDir.set(preparedWindowsResourcesDir)
-                jvmArgs("-Dsouz.windowsPortableGit=\$APPDIR/resources/git")
+                jvmArgs("-Dsouz.windowsPortableGitArchive=\$APPDIR/resources/git.zip")
             }
 
             // Include Tika dependencies plus management modules used by local-model host detection.
