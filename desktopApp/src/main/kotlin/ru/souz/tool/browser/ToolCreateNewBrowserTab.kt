@@ -3,8 +3,12 @@ package ru.souz.tool.browser
 import ru.souz.llms.ToolInvocationMeta
 
 import ru.souz.tool.*
+import java.net.URI
 
-class ToolCreateNewBrowserTab(private val bash: ToolRunBashCommand) : ToolSetup<ToolCreateNewBrowserTab.Input> {
+class ToolCreateNewBrowserTab(
+    private val bash: ToolRunBashCommand,
+    private val openWindowsUrl: ((URI) -> Unit)? = null,
+) : ToolSetup<ToolCreateNewBrowserTab.Input> {
     data class Input(
         @InputParamDescription("The url to open, e.g., 'https://www.sberbank.ru'")
         val url: String
@@ -12,7 +16,11 @@ class ToolCreateNewBrowserTab(private val bash: ToolRunBashCommand) : ToolSetup<
 
     override val name: String = "CreateNewBrowserTab"
     // Обновили описание, так как теперь это работает не только с Safari
-    override val description: String = "Opens the given url in a new tab in the user's default browser (Safari, Chrome, etc.)"
+    override val description: String = if (openWindowsUrl != null) {
+        "Opens an HTTP(S) URL in the default browser. The browser chooses where to open the page."
+    } else {
+        "Opens the given url in a new tab in the user's default browser (Safari, Chrome, etc.)"
+    }
 
     override val fewShotExamples = listOf(
         FewShotExample(
@@ -33,6 +41,15 @@ class ToolCreateNewBrowserTab(private val bash: ToolRunBashCommand) : ToolSetup<
 
     override fun invoke(input: Input, meta: ToolInvocationMeta): String {
         if (input.url.isBlank()) throw BadInputException("The url is empty. Can't open it")
+        openWindowsUrl?.let { open ->
+            val url = runCatching { URI(input.url.trim()) }.getOrNull()
+            val scheme = url?.scheme?.lowercase()
+            if (url == null || (scheme != "http" && scheme != "https") || url.host.isNullOrBlank()) {
+                throw BadInputException("Enter an HTTP(S) URL with a host.")
+            }
+            open(url)
+            return "Done"
+        }
 
         // 1. Определяем браузер по умолчанию
         val browserType = bash.detectDefaultBrowser()

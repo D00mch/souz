@@ -13,6 +13,7 @@ import ru.souz.runtime.files.FilesToolUtil
 class ToolOpenDefaultBrowser(
     private val bash: ToolRunBashCommand,
     private val filesToolUtil: FilesToolUtil,
+    private val openOnWindows: (() -> Unit)? = null,
 ) : ToolSetup<ToolOpenDefaultBrowser.Input> {
     object Input
 
@@ -33,6 +34,10 @@ class ToolOpenDefaultBrowser(
     )
 
     override fun invoke(input: Input, meta: ToolInvocationMeta): String {
+        openOnWindows?.let {
+            it()
+            return "Done"
+        }
         val browserType = bash.detectDefaultBrowser()
         val target = when (browserType) {
             BrowserType.SAFARI -> "/Applications/Safari.app"

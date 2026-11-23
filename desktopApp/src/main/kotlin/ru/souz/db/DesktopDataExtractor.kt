@@ -23,6 +23,7 @@ import ru.souz.tool.browser.BrowserType
 class DesktopDataExtractor(
     private val filesToolUtil: FilesToolUtil,
     private val toolShowApps: ToolShowApps,
+    private val windowsHistory: ((Int) -> String)? = null,
 ) {
 
     fun all(): List<StorredData> {
@@ -72,23 +73,7 @@ class DesktopDataExtractor(
 
     fun browserHistory(count: Int = 10): List<StorredData> {
         return runCatching {
-            val browserType = ToolRunBashCommand.detectDefaultBrowser()
-
-            val rawHistory = when (browserType) {
-                BrowserType.CHROME -> {
-                    ToolChromeInfo(ToolRunBashCommand).invoke(
-                        ToolChromeInfo.Input(ToolChromeInfo.InfoType.history, count = count),
-                        ToolInvocationMeta.localDefault(),
-                    )
-                }
-                else -> {
-                    // Используем Safari как дефолт
-                    ToolSafariInfo(ToolRunBashCommand).invoke(
-                        ToolSafariInfo.Input(ToolSafariInfo.InfoType.history, count = count),
-                        ToolInvocationMeta.localDefault(),
-                    )
-                }
-            }
+            val rawHistory = windowsHistory?.invoke(count) ?: macBrowserHistory(count)
 
             val lines = rawHistory.lines()
             val uniqueUrls = HashSet<String>()
@@ -113,6 +98,17 @@ class DesktopDataExtractor(
             // e.printStackTrace() // Можно раскомментировать для отладки
             emptyList()
         }
+    }
+
+    private fun macBrowserHistory(count: Int): String = when (ToolRunBashCommand.detectDefaultBrowser()) {
+        BrowserType.CHROME -> ToolChromeInfo(ToolRunBashCommand).invoke(
+            ToolChromeInfo.Input(ToolChromeInfo.InfoType.history, count = count),
+            ToolInvocationMeta.localDefault(),
+        )
+        else -> ToolSafariInfo(ToolRunBashCommand).invoke(
+            ToolSafariInfo.Input(ToolSafariInfo.InfoType.history, count = count),
+            ToolInvocationMeta.localDefault(),
+        )
     }
 
     fun notes(): List<StorredData> = runCatching {
