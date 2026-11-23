@@ -2,6 +2,7 @@
 
 package ru.souz.service.audio
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -12,6 +13,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.newSingleThreadContext
+import org.slf4j.LoggerFactory
+import java.awt.Toolkit
 import java.io.File
 import javax.sound.sampled.AudioSystem
 import javax.sound.sampled.LineEvent
@@ -24,6 +27,8 @@ import java.util.Random
 private const val SPEED_KEY = ToolSoundConfig.SPEED_KEY
 
 class Say : UiSpeechPlayer {
+    private val log = LoggerFactory.getLogger(Say::class.java)
+    private val windows = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
     private var sayProcess: Process? = null
     private val random = Random()
 
@@ -58,20 +63,30 @@ class Say : UiSpeechPlayer {
             jobs.forEach { it.cancel() }
             jobs.clear()
             updateSpeakingState()
-            stopPlayText()
+            stopSayProcess()
         }
     }
 
-    /** Global Voice command. Only one speech is possible at the time. Use [stopPlayText] to stop the current one */
-    private fun playText(text: String, speed: Int = ConfigStore.get(SPEED_KEY, DEFAULT_SPEED)) {
-        stopPlayText()
+    // The voice worker serializes utterances. Cancelling its job purges SAPI playback.
+    private suspend fun playText(text: String, speed: Int) {
+        if (windows) {
+            try {
+                WindowsSpeech.play(text, speed)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                log.warn("Windows speech playback failed", error)
+            }
+            return
+        }
+
+        stopSayProcess()
         val saveEnding = "$text "
         sayProcess = ProcessBuilder("say", "-r", "$speed", "--", saveEnding).start()
         sayProcess?.waitFor()
     }
 
-    /** Stops the speech started by [playText] */
-    private fun stopPlayText() {
+    private fun stopSayProcess() {
         sayProcess?.destroyForcibly()
         sayProcess = null
     }
@@ -89,24 +104,31 @@ class Say : UiSpeechPlayer {
 
     fun playTextRand(vararg texts: String) = playTextRand(ConfigStore.get(SPEED_KEY, DEFAULT_SPEED), *texts)
 
-    override fun playMacPing() {
-        val audio = AudioSystem.getAudioInputStream(File("/System/Library/Sounds/Tink.aiff"))
+    override fun playMacPing() = playCue("Tink")
+
+    override fun playMacPingMsg() = playCue("Glass")
+
+    private fun playCue(macSound: String) {
+        if (windows) {
+            Toolkit.getDefaultToolkit().beep()
+            return
+        }
         val clip = AudioSystem.getClip()
         clip.addLineListener { if (it.type == LineEvent.Type.STOP) clip.close() }
-        clip.open(audio)
+        AudioSystem.getAudioInputStream(File("/System/Library/Sounds/$macSound.aiff")).use { clip.open(it) }
         clip.start()
     }
 
-    override fun playMacPingMsg() {
-        val audio = AudioSystem.getAudioInputStream(File("/System/Library/Sounds/Glass.aiff"))
-        val clip = AudioSystem.getClip()
-        clip.addLineListener { if (it.type == LineEvent.Type.STOP) clip.close() }
-        clip.open(audio)
-        clip.start()
-    }
-
-    /** Opens system settings with Spoken Content. */
     override fun chooseVoice() {
+        if (windows) {
+            // The modern Speech settings can select a different voice from SAPI.SpVoice.
+            val system32 = File(checkNotNull(System.getenv("SystemRoot")), "System32")
+            ProcessBuilder(
+                system32.resolve("control.exe").path,
+                system32.resolve("Speech/SpeechUX/sapi.cpl").path
+            ).start()
+            return
+        }
         ProcessBuilder(
             "open",
             "x-apple.systempreferences:com.apple.preference.universalaccess?SpokenContent"

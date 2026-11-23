@@ -17,5 +17,9 @@ after capture takes its snapshot; `trySend` safely rejects a closed or full chan
 The 3,072-frame buffer retains its non-blocking overflow behavior. `frames()` and
 `stopRecording()` consume the same channel; stop returns the frames still queued.
 
+Windows speech output uses the default desktop SAPI voice. Select voice opens the Text to Speech tab of Speech Properties (`sapi.cpl`). The modern Windows Speech page can show a different default voice.
+
+Playback accepts plain text, maps the configured speed to the relative SAPI rate, and purges the active utterance on cancellation or polling failure. UI cues use the Windows system beep.
+
 Run `./gradlew :desktopApp:test --tests 'ru.souz.service.audio.*'` for controlled
 blocking-read, session-lifecycle, buffer, and capture-lock-count regressions.
