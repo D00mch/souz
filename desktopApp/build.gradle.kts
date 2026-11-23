@@ -64,6 +64,10 @@ val desktopRuntimeJavaLauncher = extensions.getByType<JavaToolchainService>().la
     languageVersion.set(JavaLanguageVersion.of(21))
 }
 
+kotlin.sourceSets.named("main") {
+    kotlin.srcDir(if (isWindowsHost) "src/tdlightWindows/kotlin" else "src/tdlightLegacy/kotlin")
+}
+
 val prepareMacAppResources by tasks.registering(Sync::class) {
     group = "distribution"
     description = "Prepare app resources and mirror macOS native binaries into common/darwin-* for packaging."
@@ -143,8 +147,10 @@ dependencies {
     implementation(libs.poi)
     implementation(libs.poi.ooxml)
 
-    implementation(libs.tdlight.java)
-    runtimeOnly("it.tdlight:tdlight-natives:${libs.versions.tdlight.natives.get()}:${tdlightNativeClassifier()}")
+    // The Windows release has self-contained zlib linkage and publishes no Intel macOS classifier.
+    implementation(if (isWindowsHost) libs.tdlight.windows.java else libs.tdlight.java)
+    val tdlightNativeVersion = if (isWindowsHost) libs.versions.tdlight.windows.natives else libs.versions.tdlight.natives
+    runtimeOnly("it.tdlight:tdlight-natives:${tdlightNativeVersion.get()}:${tdlightNativeClassifier()}")
 
     testImplementation(libs.kotlin.test)
     testImplementation(libs.kotlin.testJunit5)

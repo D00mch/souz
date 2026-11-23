@@ -378,16 +378,7 @@ class TelegramService(
         sendChatAction(privateChat.id, typing = true)
         val sentMessage = try {
             val content = buildTextOrDocumentContent(normalizedText, normalizedAttachment)
-            tdClient.send(
-                TdApi.SendMessage(
-                    privateChat.id,
-                    0L,
-                    null,
-                    null,
-                    null,
-                    content
-                )
-            ).awaitResult()
+            tdClient.send(telegramSendMessage(privateChat.id, content)).awaitResult()
         } finally {
             runCatching {
                 sendChatAction(privateChat.id, typing = false)
@@ -443,17 +434,12 @@ class TelegramService(
         }
 
         val tdClient = requireClient()
-        val result = tdClient.send(
-            TdApi.ForwardMessages(
-                targetChat.chatId,
-                0L,
-                sourceChat.chatId,
-                longArrayOf(sourceMessageId),
-                null,
-                false,
-                false,
-            )
-        ).awaitResult()
+        val request = TdApi.ForwardMessages().apply {
+            chatId = targetChat.chatId
+            this.fromChatId = sourceChat.chatId
+            messageIds = longArrayOf(sourceMessageId)
+        }
+        val result = tdClient.send(request).awaitResult()
 
         val forwarded = result.messages.orEmpty().firstOrNull()
             ?: throw IllegalStateException("Forward was not completed")
@@ -536,16 +522,7 @@ class TelegramService(
         sendChatAction(savedMessagesChat.id, typing = true)
         val sent = try {
             val content = buildTextOrDocumentContent(normalizedText, normalizedAttachment)
-            tdClient.send(
-                TdApi.SendMessage(
-                    savedMessagesChat.id,
-                    0L,
-                    null,
-                    null,
-                    null,
-                    content
-                )
-            ).awaitResult()
+            tdClient.send(telegramSendMessage(savedMessagesChat.id, content)).awaitResult()
         } finally {
             runCatching {
                 sendChatAction(savedMessagesChat.id, typing = false)
@@ -559,7 +536,11 @@ class TelegramService(
     suspend fun sendChatAction(chatId: Long, typing: Boolean) {
         if (chatId <= 0L) return
         val action: TdApi.ChatAction = if (typing) TdApi.ChatActionTyping() else TdApi.ChatActionCancel()
-        requireClient().send(TdApi.SendChatAction(chatId, 0L, null, action)).awaitResult()
+        val request = TdApi.SendChatAction().apply {
+            this.chatId = chatId
+            this.action = action
+        }
+        requireClient().send(request).awaitResult()
     }
 
     private fun ensureSupported() {
@@ -869,7 +850,11 @@ class TelegramService(
         // Product decision: after a local cache miss we may send the raw user query to TDLib
         // server-side chat search to discover chats that are not present in the local warm cache.
         val chatIds = runCatching {
-            tdClient.send(TdApi.SearchChatsOnServer(query, TELEGRAM_SERVER_CHAT_SEARCH_LIMIT)).awaitResult()
+            val request = TdApi.SearchChatsOnServer().apply {
+                this.query = query
+                limit = TELEGRAM_SERVER_CHAT_SEARCH_LIMIT
+            }
+            tdClient.send(request).awaitResult()
         }.getOrElse { err ->
             l.debug("Telegram server search failed for chat lookup", err)
             return
@@ -1229,10 +1214,8 @@ class TelegramService(
             if (!attachmentFile.exists() || !attachmentFile.isFile) {
                 throw IllegalArgumentException("Attachment file not found: $attachmentPath")
             }
-            return TdApi.InputMessageDocument(
-                TdApi.InputFileLocal(attachmentFile.absolutePath),
-                null,
-                false,
+            return telegramLocalDocument(
+                attachmentFile.absolutePath,
                 text.takeIf { it.isNotBlank() }?.let { TdApi.FormattedText(it, null) },
             )
         }

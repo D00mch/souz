@@ -91,9 +91,11 @@ class TelegramHistoryServiceTest {
         val original = message(10).apply {
             date = 123
             senderId = TdApi.MessageSenderChat(42)
-            replyMarkup = TdApi.ReplyMarkupInlineKeyboard(arrayOf(arrayOf(
-                TdApi.InlineKeyboardButton("fixture button", TdApi.InlineKeyboardButtonTypeUrl("https://example.test"))
-            )))
+            val button = TdApi.InlineKeyboardButton().apply {
+                text = "fixture button"
+                type = TdApi.InlineKeyboardButtonTypeUrl("https://example.test")
+            }
+            replyMarkup = TdApi.ReplyMarkupInlineKeyboard().apply { rows = arrayOf(arrayOf(button)) }
         }
         every { client.send(ofType<TdApi.GetChatHistory>()) } returns
             CompletableFuture.completedFuture(TdApi.Messages(1, arrayOf(original)))
