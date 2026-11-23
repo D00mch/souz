@@ -433,7 +433,7 @@
     <string name="ambient_suggestion_reject">Not now</string>
     <string name="ambient_suggestion_accept">Do it</string>
     <string name="voice_error_empty_audio">No audio was captured. Hold the microphone button a bit longer and try again.</string>
-    <string name="voice_error_microphone_unavailable">Microphone capture failed. Allow access in macOS Settings &gt; Privacy &amp; Security &gt; Microphone, then restart the app.</string>
+    <string name="voice_error_microphone_unavailable">Microphone capture failed. Check microphone access in your system settings, then restart the app.</string>
     <string name="voice_error_missing_key">Add the API key for the selected voice recognition model in Settings > My Keys to use voice commands</string>
     <string name="voice_error_speech_permission_denied">Speech recognition permission was denied. Allow access in macOS Settings &gt; Privacy &amp; Security &gt; Speech Recognition, then try again.</string>
     <string name="voice_error_local_macos_bundle_required">Local macOS speech recognition requires the packaged macOS app. The IDE or plain Java launcher does not provide the required speech recognition permission metadata.</string>
@@ -543,8 +543,8 @@
     <!-- Setup -->
     <string name="setup_btn_choose_voice">Choose voice</string>
     <string name="setup_title_keys">Where to get keys</string>
-    <string name="setup_voice_reminder_title">Choose a voice before continuing</string>
-    <string name="setup_voice_reminder_message">Pick a macOS voice that matches the language you plan to use with the agent.</string>
+    <string name="setup_voice_reminder_title">Choose a system voice</string>
+    <string name="setup_voice_reminder_message">Pick a voice that matches the language you plan to use with the agent.</string>
     <string name="setup_voice_reminder_details">For example, select an English voice for English conversations or a Russian voice for Russian conversations. You can change it later in Settings.</string>
 
     <!-- Tool Details -->
