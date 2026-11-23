@@ -302,7 +302,7 @@ class ToolTest {
         val content = "Test\n"
         val tempDir = createTempDirectory()
         try {
-            val filesToolUtil = createFilesToolUtil(listOf("~/Library/"))
+            val filesToolUtil = createFilesToolUtil(listOf("~/Library/"), homeDir = tempDir)
             val resources = tempDir.absolutePath
             val newFileName = "${UUID.randomUUID()}.txt"
             val path = "$resources/$newFileName"
@@ -794,7 +794,7 @@ class ToolTest {
     fun `test ToolDeleteFile deletes folder`() {
         val tempDir = createTempDirectory(prefix = "souz-test-delete-folder-")
         try {
-            val filesToolUtil = createFilesToolUtil(listOf("~/Library/"))
+            val filesToolUtil = createFilesToolUtil(listOf("~/Library/"), homeDir = tempDir)
             val folderToDelete = File(tempDir, "folder-to-delete").apply { mkdirs() }
             File(folderToDelete, "nested.txt").writeText("nested")
 
