@@ -1,0 +1,46 @@
+# Add to the repository's compose.yaml with a second -f argument.
+services:
+  postgres:
+    ports: !override
+      - "127.0.0.1:${SOUZ_POSTGRES_HOST_PORT:-15432}:5432"
+
+  backend:
+    image: ${SOUZ_ADMIN_BACKEND_IMAGE:-souz-backend}
+    init: true
+    ports: !override
+      - "127.0.0.1:${SOUZ_BACKEND_HOST_PORT:-8080}:8080"
+    environment:
+      SOUZ_FEATURE_TOOL_EVENTS: "true"
+      SOUZ_BACKEND_PROXY_TOKEN: ${SOUZ_BACKEND_PROXY_TOKEN:?Set a shared proxy token for Souz and the panel}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/ready"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  panel:
+    image: node:24-alpine
+    command: ["node", "/panel/server.mjs"]
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      SOUZ_BACKEND_URL: http://backend:8080
+      SOUZ_BACKEND_PROXY_TOKEN: ${SOUZ_BACKEND_PROXY_TOKEN:?Set a shared proxy token for Souz and the panel}
+      PANEL_PORT: "18116"
+      PANEL_HOST: 0.0.0.0
+      PANEL_STATE: /state/testers.json
+      PANEL_DEFAULT_TESTER_ID: ${SOUZ_PANEL_DEFAULT_TESTER_ID:-}
+      PANEL_DEFAULT_TESTER_NAME: ${SOUZ_PANEL_DEFAULT_TESTER_NAME:-}
+      DEMO_DIR: /demo
+    ports:
+      - "127.0.0.1:18116:18116"
+    volumes:
+      - ${SOUZ_PANEL_SOURCE:-.}/admin-panel:/panel:ro
+      - ${SOUZ_PANEL_SOURCE:-.}/docs/proposals/admin-panel-demo:/demo:ro
+      - panel-state:/state:ro
+    networks:
+      - souz-local
+
+volumes:
+  panel-state:

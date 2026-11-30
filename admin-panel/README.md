@@ -1,0 +1,63 @@
+# Run scenarios on local Souz
+
+Add the panel Compose override to the repository's existing `souz` project. From the repository root, supply the shared backend proxy token and the UUID of a dedicated test user through the environment or a private Compose environment file. On a fresh stand, generate a token, assign a test UUID, and reuse both on subsequent launches.
+
+```bash
+docker compose --env-file /path/to/private.env -p souz -f compose.yaml -f admin-panel/compose.yaml up -d --build
+```
+
+The environment file contains `SOUZ_BACKEND_PROXY_TOKEN` and `SOUZ_PANEL_DEFAULT_TESTER_ID`. Keep it outside Git. For an existing deployment, retain its database connection settings and master key when recreating the containers.
+
+Open [the local admin panel](http://127.0.0.1:18116/). It uses the existing Souz database and backend state volumes. The panel, backend and PostgreSQL publish ports on loopback. The panel assumes a trusted local operator with access to the configured tester identities.
+
+To reuse a user on the stand, set `SOUZ_PANEL_DEFAULT_TESTER_ID` to their Souz user ID and `SOUZ_PANEL_DEFAULT_TESTER_NAME` to the display name. Keep the ID across restarts. The browser uses it to scope scenario copies and run history.
+
+For provider configuration, see the [backend model and key setup](../README.md#local-backend-model-and-key-setup). To use an already built image from a separate checkout, set `SOUZ_ADMIN_BACKEND_IMAGE` and `SOUZ_PANEL_SOURCE` and start with `--no-build`.
+
+## Test users and runs
+
+**Settings → User** displays the configured user's name and ID. To offer several existing users, supply a read-only JSON file with entries such as `[{"id":"souz-user-id","label":"Tester"}]` at `PANEL_STATE` (Compose uses `/state/testers.json`). The panel offers only configured identities. Souz uses the selected ID for preferences, chats and executions. The proxy credential stays on the panel server. [Trusted proxy](../backend/docs/trusted-proxy.md)
+
+| Settings section | Storage | Effect |
+| --- | --- | --- |
+| General | Souz user settings and local browser | Interface language for the selected user and theme for the browser |
+| User | Deployment configuration and Souz owner record | Identity used for scenario runs |
+| Model | Souz user settings and encrypted provider keys | Default model, temperature, model request timeout and provider access |
+| Agent | Souz user settings | Locale, time zone and optional system prompt |
+| Tools | Souz user settings | Enabled built-in and plugin tools and their few-shot examples |
+| Skills | Runtime Skill storage and Souz user settings | Installed file bundles, descriptions and per-user enablement |
+| MCP | Souz user settings | Remote MCP server configuration |
+| Messages | Souz user settings | Tool events, streaming, narration and intermediate messages |
+
+The shared settings footer saves edits across tabs in one user settings request and persists the chosen theme in the browser. Discard changes restores the last saved settings and theme. Provider key management has dedicated actions.
+
+Install an approved Skills archive on a local Compose backend with the following command from the repository root. Existing bundles are retained. The imported bundles are available in the local runtime store. **Settings → Skills** lists them and saves enablement for the selected user. Changes apply when Souz creates a new execution runtime.
+
+```bash
+bash admin-panel/install-skills.sh /path/to/skills.zip docker compose --env-file /path/to/private.env -p souz -f compose.yaml -f admin-panel/compose.yaml
+```
+
+The installer expects `skills/<id>/SKILL.md` and supporting files inside the ZIP. For deployments using per-user Docker sandboxes, provision approved Skill bundles in each sandbox's Skill storage. Scripts can require interpreters, provider credentials or network access inside the configured runtime. [Runtime Skill storage](../sharedLogic/docs/runtime-sandbox-and-skills.md)
+
+The panel sends the selected model, locale and time zone with each new run. Souz reads other settings, including temperature and custom system prompt, from the selected user's saved preferences. The deployed settings API treats a blank prompt as an omitted value. The panel reports this when a user tries to clear a saved prompt. The scenario supplies the dialogue and predefined replies.
+
+The model list comes from bootstrap for the selected owner. The primary model picker shows the catalog with unavailable models disabled. Use **Model → Provider keys** to add, replace or remove a key for OpenAI, Anthropic, Qwen or AI Tunnel. Souz stores one encrypted key per provider per owner and prefers it for built-in models of that provider. The model picker refreshes after a key change. Availability indicates credential configuration. A provider checks validity and model access during a request. Named models use their own connection credentials, and Codex uses server OAuth. [Named model connections](../backend/docs/named-llm-connections.md)
+
+Launch a scenario from Scenarios. The panel creates the chat over HTTP, then uses the same WebSocket contract as Bruno for history, turn submission, cancellation and client tool replies. Scripted runs send all turns; manual runs pause for user replies. A compound run uses one Souz chat. The run inspector shows the model's final reply and reads stored execution usage through the trusted HTTP API. The browser stores the run index for each tester. Souz persists the conversation and execution records in PostgreSQL. [Bruno flow](../docs/public-souz-contract/bruno/README.md)
+
+The panel responds to client catalogue discovery with its empty catalogue. Search Skills, client tool providers and delivery channels are configured on the stand. The Kotlin evaluation suite supplies search and delivery fixtures inside its own harness. The inspector highlights requests for device tools when the panel has no tool for the action. [Model scenario tests](../backend/docs/agent-scenario-tests.md)
+
+## Souz user settings API
+
+| Settings | Effect | Editable in this panel |
+| --- | --- | --- |
+| `defaultModel` | Default chat model | Yes |
+| `temperature` | Generation parameter, subject to model support | Model |
+| `locale`, `timeZone` | Runtime locale and time zone | Yes |
+| `systemPrompt` | Conversation system instruction | Yes |
+| `enabledTools`, `mcp` | Allowed tools and owner-scoped MCP servers with enabled flag, description and URL | Tools and MCP |
+| `requestTimeoutMillis`, `useFewShotExamples` | LLM request timeout and inclusion of tool call examples | Model and Tools |
+| `streamingMessages`, `showToolEvents`, `intermediateMessages`, `narrateSteps` | Streaming, event visibility, intermediate messages and narration before tool calls | Messages. Streaming and tool events also require the corresponding server feature. |
+| `interfaceLanguage` | Client interface preference stored by Souz | General |
+
+Provider keys use their own API. Souz exposes personality parameters and revision as read-only settings, with edits through the `personality.update` Skill. Skill bundles are stored in the runtime sandbox. [Personality settings](../backend/docs/personality-settings.md) · [MCP](../backend/docs/mcp.md) · [Runtime skills](../sharedLogic/docs/runtime-sandbox-and-skills.md)
