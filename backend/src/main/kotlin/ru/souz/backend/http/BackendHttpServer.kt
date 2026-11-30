@@ -286,6 +286,7 @@ private val rootEndpoints = listOf(
     "GET ${BackendHttpRoutes.CHAT_EVENTS_PATTERN}",
     "GET ${BackendHttpRoutes.CHAT_THREAD_PATTERN}",
     "POST ${BackendHttpRoutes.CHAT_MESSAGES_PATTERN}",
+    "GET ${BackendHttpRoutes.CHAT_EXECUTION_PATTERN}",
     "POST ${BackendHttpRoutes.CHAT_CANCEL_ACTIVE_PATTERN}",
     "POST ${BackendHttpRoutes.CHAT_EXECUTION_CANCEL_PATTERN}",
     "POST ${BackendHttpRoutes.OPTION_ANSWER_PATTERN}",

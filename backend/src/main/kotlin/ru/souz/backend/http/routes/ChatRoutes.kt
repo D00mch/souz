@@ -252,6 +252,30 @@ internal fun Route.chatRoutes(deps: BackendHttpDependencies) {
         }
     }
 
+    get(BackendHttpRoutes.CHAT_EXECUTION_PATTERN) {
+        call.respond(
+            deps.executionService.getExecution(
+                userId = call.requireUserIdFromTrustedProxy(),
+                chatId = call.requireChatId(),
+                executionId = call.requireExecutionId(),
+            ).toDto()
+        )
+    }.describeV1(
+        operationId = "getExecution",
+        tag = BackendOpenApiTags.EXECUTIONS,
+        summary = "Read an execution",
+        description = "Returns the current state, model and recorded usage for an execution in an owned chat.",
+    ) {
+        parameters {
+            uuidPathParameter("chatId", "Owned chat UUID.")
+            uuidPathParameter("executionId", "Execution UUID belonging to the chat.")
+        }
+        responses {
+            jsonResponse<ru.souz.backend.http.BackendV1ExecutionDto>(HttpStatusCode.OK, "The owned execution.")
+            v1ErrorResponses(HttpStatusCode.BadRequest, HttpStatusCode.NotFound)
+        }
+    }
+
     post(BackendHttpRoutes.CHAT_EXECUTION_CANCEL_PATTERN) {
         call.respond(
             deps.executionService.cancelExecution(

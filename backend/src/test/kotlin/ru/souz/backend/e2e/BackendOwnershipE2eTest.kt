@@ -107,7 +107,7 @@ class BackendOwnershipE2eTest {
     }
 
     @Test
-    fun `foreign users cannot replay events or cancel executions by chat or execution id`() =
+    fun `foreign users cannot replay events or read or cancel executions`() =
         backendE2eTest(
             schemaPrefix = "e2e_execution_ownership",
             featureFlags = BackendFeatureFlags(wsEvents = true, streamingMessages = true),
@@ -131,6 +131,9 @@ class BackendOwnershipE2eTest {
                 val foreignReplay = client.get(BackendHttpRoutes.chatEvents(chatId)) {
                     trusted(userB)
                 }
+                val foreignExecution = client.get(BackendHttpRoutes.execution(chatId, executionId)) {
+                    trusted(userB)
+                }
                 val foreignCancelActive = client.post(BackendHttpRoutes.cancelActive(chatId)) {
                     trusted(userB)
                 }
@@ -147,6 +150,8 @@ class BackendOwnershipE2eTest {
                 assertEquals(HttpStatusCode.OK, sent.status)
                 assertEquals(HttpStatusCode.NotFound, foreignReplay.status)
                 assertEquals("chat_not_found", foreignReplay.jsonBody()["error"]["code"].asText())
+                assertEquals(HttpStatusCode.NotFound, foreignExecution.status)
+                assertEquals("chat_not_found", foreignExecution.jsonBody()["error"]["code"].asText())
                 assertEquals(HttpStatusCode.NotFound, foreignCancelActive.status)
                 assertEquals("chat_not_found", foreignCancelActive.jsonBody()["error"]["code"].asText())
                 assertEquals(HttpStatusCode.NotFound, foreignCancelById.status)

@@ -302,15 +302,16 @@ class AgentExecutionService internal constructor(
         userId: String,
         chatId: UUID,
         executionId: UUID,
-    ): CancelExecutionResult {
+    ): CancelExecutionResult = CancelExecutionResult(cancelExecutionInternal(getExecution(userId, chatId, executionId)))
+
+    internal suspend fun getExecution(userId: String, chatId: UUID, executionId: UUID): AgentExecution {
         requireOwnedChat(userId, chatId)
-        val execution = executionRepository.getByChat(userId, chatId, executionId)
+        return executionRepository.getByChat(userId, chatId, executionId)
             ?: throw BackendV1Exception(
                 status = HttpStatusCode.NotFound,
                 code = "execution_not_found",
                 message = "Execution not found.",
             )
-        return CancelExecutionResult(cancelExecutionInternal(execution))
     }
 
     internal suspend fun finalizeInterruptedExecution(started: AgentExecution): AgentExecution? {
