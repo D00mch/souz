@@ -1,0 +1,47 @@
+[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #161b19;
+  --surface: #202724;
+  --ink: #e8eeea;
+  --soft: #a6b2aa;
+  --line: #39453e;
+  --faint: #1c231f;
+  --hover: #2c3830;
+  --selected: #294236;
+  --selected-border: #446653;
+  --green: #a8d4b8;
+  --focus: #8eba9f;
+  --red: #ed9992;
+  --primary: #a8d4b8;
+  --primary-hover: #c2e5ce;
+  --on-primary: #17271d;
+  --selected-ink: #c7e8d3;
+  --other-avatar: #393344;
+  --other-avatar-ink: #ded1f0;
+  --warning: #e5c080;
+  --wordmark-filter: invert(1);
+}
+[data-theme="soyuz"] {
+  color-scheme: dark;
+  --paper: #18292f;
+  --surface: #2b424a;
+  --ink: #fff1d8;
+  --soft: #c6c9bb;
+  --line: #658089;
+  --faint: #304952;
+  --hover: #47646e;
+  --selected: #496c7a;
+  --selected-border: #789dab;
+  --green: #a9dbed;
+  --focus: #b6dfed;
+  --section-accent: #ef8277;
+  --red: #ffaaa0;
+  --primary: #e8cfaa;
+  --primary-hover: #f8dfba;
+  --on-primary: #263b43;
+  --selected-ink: #e1f4fc;
+  --other-avatar: #69413e;
+  --other-avatar-ink: #fce1d1;
+  --warning: #f0d194;
+  --wordmark-filter: brightness(0) saturate(100%) invert(65%) sepia(43%) saturate(914%) hue-rotate(314deg) brightness(99%) contrast(100%);
+}
