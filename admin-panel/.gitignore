@@ -1,0 +1,4 @@
+/.testers.json
+/.env
+/.env.*
+/compose.local.yaml
