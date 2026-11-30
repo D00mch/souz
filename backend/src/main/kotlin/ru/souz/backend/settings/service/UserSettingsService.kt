@@ -59,6 +59,7 @@ class UserSettingsService(
                 requestTimeoutMillis = overrides.requestTimeoutMillis ?: existing.requestTimeoutMillis,
                 useFewShotExamples = overrides.useFewShotExamples ?: existing.useFewShotExamples,
                 mcp = overrides.mcp?.let(::validatedMcpServers) ?: existing.mcp,
+                disabledSkills = overrides.disabledSkills ?: existing.disabledSkills,
                 updatedAt = now,
             )
         )

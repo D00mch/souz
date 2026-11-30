@@ -1,5 +1,7 @@
 package ru.souz.backend.http
 
+import ru.souz.agent.skills.registry.SkillBundleProvider
+
 import ru.souz.backend.bootstrap.BackendBootstrapService
 import ru.souz.backend.metrics.BackendMetrics
 import ru.souz.backend.chat.service.ChatService
@@ -26,6 +28,7 @@ internal data class BackendHttpDependencies(
     val readinessProbe: PostgresReadinessProbe,
     val onboardingService: BackendOnboardingService,
     val userSettingsService: UserSettingsService,
+    val skillBundleProvider: SkillBundleProvider,
     val providerKeyService: UserProviderKeyService,
     val chatService: ChatService,
     val messageService: MessageService,

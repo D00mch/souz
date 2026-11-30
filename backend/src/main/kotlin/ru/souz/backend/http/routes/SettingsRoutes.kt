@@ -22,7 +22,28 @@ import ru.souz.backend.http.toDto
 import ru.souz.backend.http.toUserSettingsOverrides
 import ru.souz.backend.http.v1ErrorResponses
 
+internal data class SkillInventoryItem(val id: String, val description: String)
+internal data class SkillInventoryResponse(val items: List<SkillInventoryItem>)
+
 internal fun Route.settingsRoutes(deps: BackendHttpDependencies) {
+    get(BackendHttpRoutes.SKILLS) {
+        val userId = call.requireUserIdFromTrustedProxy()
+        val entries = deps.skillBundleProvider.listSkillDescriptions(userId)
+        call.respond(SkillInventoryResponse(entries.entries
+            .sortedBy { it.key.value }
+            .map { (id, description) -> SkillInventoryItem(id.value, description) }))
+    }.describeV1(
+        operationId = "listInstalledSkills",
+        tag = BackendOpenApiTags.SETTINGS,
+        summary = "List installed file-based skills",
+        description = "Lists skill IDs and descriptions for the trusted owner's runtime storage, including disabled skills.",
+    ) {
+        responses {
+            jsonResponse<SkillInventoryResponse>(HttpStatusCode.OK, "Installed file-based skills.")
+            v1ErrorResponses()
+        }
+    }
+
     get(BackendHttpRoutes.SETTINGS) {
         val settings = deps.userSettingsService.get(call.requireUserIdFromTrustedProxy())
         call.respond(BackendV1SettingsResponse(settings.toDto()))

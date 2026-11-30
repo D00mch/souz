@@ -575,6 +575,7 @@ fun backendDiModule(
             skillOAuthGatewayImpl = if (skillOAuthConfig != null) instance() else null,
             onboardingService = instance(),
             userSettingsService = instance(),
+            skillBundleProvider = instance<SkillRegistryRepository>(),
             providerKeyService = instance(),
             chatService = instance(),
             messageService = instance(),

@@ -252,6 +252,8 @@ internal object BackendOpenApiSchemas {
             .withNonBlankString("locale", "A recognized BCP 47 language tag.")
             .withNonBlankString("timeZone", "An IANA time-zone identifier.")
             .withNonBlankArrayItems("enabledTools")
+            .withNonBlankArrayItems("disabledSkills")
+            .withPropertyDescription("disabledSkills", "Replaces the set of disabled file-based skill IDs; [] enables all installed bundles.")
             .withPropertyDescription("narrateSteps", "Opt in to short RU/EN assistant progress and live WebSocket or bot delivery. Excludes initial waiting. Defaults to false; applies to new executions.")
             .withPropertyDescription("intermediateMessages", "False suppresses the initial waiting phrase and step narration regardless of narrateSteps; final responses and technical events are unaffected. Defaults to true; applies to new executions.")
             .withStringEnum("interfaceLanguage", listOf("en", "ru"))

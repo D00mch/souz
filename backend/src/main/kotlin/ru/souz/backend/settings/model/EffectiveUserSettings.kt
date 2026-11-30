@@ -21,4 +21,5 @@ data class EffectiveUserSettings(
     val useFewShotExamples: Boolean,
     val toolPermissions: Map<String, ToolPermission>,
     val mcp: Map<String, UserMcpServer>,
+    val disabledSkills: Set<String> = emptySet(),
 )

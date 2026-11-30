@@ -34,6 +34,33 @@ import ru.souz.llms.restJsonMapper
 
 class BackendCompositionE2eTest {
     @Test
+    fun `skill preferences are owner scoped and survive unrelated settings changes`() =
+        backendE2eTest("e2e_skill_settings") {
+            val owner = UUID.randomUUID().toString()
+            val anotherOwner = UUID.randomUUID().toString()
+            assertEquals(HttpStatusCode.Unauthorized, client.get(BackendHttpRoutes.SKILLS).status)
+            assertEquals(HttpStatusCode.OK, client.get(BackendHttpRoutes.SKILLS) { trusted(owner) }.status)
+            val patch = client.patch(BackendHttpRoutes.SETTINGS) {
+                trusted(owner)
+                jsonBody("""{"disabledSkills":["doctor-appointment"]}""")
+            }
+            assertEquals(HttpStatusCode.OK, patch.status)
+            assertEquals("doctor-appointment", patch.jsonBody()["settings"]["disabledSkills"][0].asText())
+            val persisted = client.patch(BackendHttpRoutes.SETTINGS) {
+                trusted(owner)
+                jsonBody("""{"locale":"ru-RU"}""")
+            }
+            assertEquals("doctor-appointment", persisted.jsonBody()["settings"]["disabledSkills"][0].asText())
+            val other = client.get(BackendHttpRoutes.SETTINGS) { trusted(anotherOwner) }
+            assertTrue(other.jsonBody()["settings"]["disabledSkills"].isEmpty)
+            val cleared = client.patch(BackendHttpRoutes.SETTINGS) {
+                trusted(owner)
+                jsonBody("""{"disabledSkills":[]}""")
+            }
+            assertTrue(cleared.jsonBody()["settings"]["disabledSkills"].isEmpty)
+        }
+
+    @Test
     fun `named-only deployment supports first message overrides and persisted selections`() = withNamedLlmConfig { source ->
         val http = HttpClient(MockEngine { request ->
             val body = restJsonMapper.readTree(request.body.toByteArray())
@@ -92,6 +119,14 @@ class BackendCompositionE2eTest {
                 assertEquals("accepted", ack["status"].asText())
                 assertEquals("thread.status", readJson(socket)["type"].asText())
                 assertEquals("thread.completed", readJson(socket)["type"].asText())
+                val execution = client.get(BackendHttpRoutes.execution(socketChat, ack["thread"]["id"].asText())) {
+                    trusted(userId)
+                }
+                assertEquals(HttpStatusCode.OK, execution.status)
+                val result = execution.jsonBody()
+                assertEquals("completed", result["status"].asText())
+                assertEquals("test-chat", result["model"].asText())
+                assertTrue(result["usage"]["totalTokens"].asInt() > 0)
             }
             withPeerBackend { peer ->
                 val persisted = peer.json.readTree(peer.client.get(BackendHttpRoutes.ONBOARDING_STATE) { trusted(userId) }.bodyAsText())
@@ -119,14 +154,6 @@ class BackendCompositionE2eTest {
             assertEquals(HttpStatusCode.OK, root.status)
             assertEquals(HttpStatusCode.OK, health.status)
             assertTrue(
-                val execution = client.get(BackendHttpRoutes.execution(socketChat, ack["thread"]["id"].asText())) {
-                    trusted(userId)
-                }
-                assertEquals(HttpStatusCode.OK, execution.status)
-                val result = execution.jsonBody()
-                assertEquals("completed", result["status"].asText())
-                assertEquals("test-chat", result["model"].asText())
-                assertTrue(result["usage"]["totalTokens"].asInt() > 0)
                 health.jsonBody()["model"].asText() in BackendLlmSupport.chatModels.map { it.alias }
             )
             assertEquals(HttpStatusCode.OK, ready.status)
@@ -531,6 +558,7 @@ class BackendCompositionE2eTest {
             "/v1/onboarding/state" to setOf("get"),
             "/v1/onboarding/complete" to setOf("post"),
             "/v1/me/settings" to setOf("get", "patch"),
+            "/v1/me/skills" to setOf("get"),
             "/v1/me/provider-keys" to setOf("get"),
             "/v1/me/provider-keys/{provider}" to setOf("put", "delete"),
             "/v1/chats" to setOf("get", "post"),
@@ -541,6 +569,7 @@ class BackendCompositionE2eTest {
             "/v1/chats/{chatId}/messages" to setOf("get", "post"),
             "/v1/chats/{chatId}/events" to setOf("get"),
             "/v1/chats/{chatId}/cancel-active" to setOf("post"),
+            "/v1/chats/{chatId}/executions/{executionId}" to setOf("get"),
             "/v1/chats/{chatId}/executions/{executionId}/cancel" to setOf("post"),
             "/v1/options/{optionId}/answer" to setOf("post"),
         )
@@ -569,7 +598,6 @@ class BackendCompositionE2eTest {
                             path == "/" || path == "/health" || path == "/ready" || path == "/metrics" ||
                                 (path == "/v1/chats" && method == "post") ||
                                 (path == "/v1/chats/{chatId}/threads/{threadId}" && method == "get")
-            "/v1/chats/{chatId}/executions/{executionId}" to setOf("get"),
                         if (path == "/hooks/{hookId}") {
                             assertEquals(setOf("hookBearer"), operation["security"][0].fieldNames().asSequence().toSet())
                             assertEquals(0, operation["security"][1].size(), "Custom verification need not use a Bearer header")

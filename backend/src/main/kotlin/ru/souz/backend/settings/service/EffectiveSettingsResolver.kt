@@ -36,6 +36,7 @@ data class UserSettingsOverrides(
     val useFewShotExamples: Boolean? = null,
     val toolPermissions: Map<String, ToolPermission>? = null,
     val mcp: Map<String, UserMcpServer>? = null,
+    val disabledSkills: Set<String>? = null,
 )
 
 class EffectiveSettingsResolver(
@@ -85,8 +86,8 @@ class EffectiveSettingsResolver(
                 ?: persisted.requestTimeoutMillis
                 ?: baseSettingsProvider.requestTimeoutMillis
         )
-        val defaultModel = normalizeModel(
         val savedModel = persisted.defaultModel?.takeIf { it in namedModelNames || findLLMModel(it) != null }
+        val defaultModel = normalizeModel(
             model = requestOverrides?.defaultModel ?: savedModel ?: baseSettingsProvider.configuredChatModel?.alias,
             userManagedProviders = providers,
         )
@@ -117,6 +118,7 @@ class EffectiveSettingsResolver(
             useFewShotExamples = useFewShotExamples,
             toolPermissions = requestOverrides?.toolPermissions ?: persisted.toolPermissions,
             mcp = requestOverrides?.mcp ?: persisted.mcp,
+            disabledSkills = persisted.disabledSkills,
         )
     }
 

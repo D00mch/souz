@@ -175,9 +175,11 @@ internal class BackendConversationRuntimeFactory(
             visionGateway = executionApi.visionGateway,
             imageGenerationGateway = imageGenerationGateway,
         )
+        val userSettings = userSettingsRepository.get(key.userId)
+        val enabledSkillBundles = FilteredSkillBundles(skillBundleProvider, userSettings?.disabledSkills.orEmpty())
         val mcp = McpToolCatalog(
             owner = key.userId,
-            servers = userSettingsRepository.get(key.userId)?.mcp.orEmpty().mapNotNull { (id, server) ->
+            servers = userSettings?.mcp.orEmpty().mapNotNull { (id, server) ->
                 server.url?.takeIf { server.enabled }?.let { McpServerConfig(id, server.description.ifBlank { id }, it) }
             },
             httpClient = providerHttpClients.mcp,
@@ -216,7 +218,7 @@ internal class BackendConversationRuntimeFactory(
         val getSkillByNameTool = ToolGetSkillByName(
             catalogProvider = ::currentToolCatalog,
             toolsFilter = requestToolsFilter,
-            skillBundleProvider = skillBundleProvider,
+            skillBundleProvider = enabledSkillBundles,
             approvalGate = null,
         )
         val getSkillsNamesByCategoryTool = ToolGetSkillsNamesByCategory(
@@ -230,7 +232,7 @@ internal class BackendConversationRuntimeFactory(
         val runtimeCommandTool = ToolInvokeSkill(
             catalogProvider = ::currentToolCatalog,
             toolsFilter = requestToolsFilter,
-            loadBundle = skillBundleProvider::loadSkillBundle,
+            loadBundle = enabledSkillBundles::loadSkillBundle,
             commandExecutor = commandExecutor,
             approvalGate = null,
         )
@@ -247,7 +249,7 @@ internal class BackendConversationRuntimeFactory(
             },
             catalogProvider = { currentToolCatalog().filter { _, tool -> tool.fn.name != CLIENT_TOOL_DISCOVERY_NAME } },
             toolsFilter = requestToolsFilter,
-            skillBundleProvider = skillBundleProvider,
+            skillBundleProvider = enabledSkillBundles,
             commandExecutor = commandExecutor,
             configuredModels = settingsProvider.subagentModels,
             commandToolNamesProvider = { catalog -> catalog.toolsByCategory.values.flatMap { it.keys }.toSet() - serverNames },
@@ -261,7 +263,7 @@ internal class BackendConversationRuntimeFactory(
             toolCatalogProvider = ::currentToolCatalog,
             toolServerSource = mcp.takeIf { it.servers.isNotEmpty() },
             toolsFilter = requestToolsFilter,
-            skillBundleProvider = skillBundleProvider,
+            skillBundleProvider = enabledSkillBundles,
             runtimeEnvironment = BackendRequestRuntimeEnvironment(
                 localeTag = request.locale,
                 timeZone = request.timeZone,

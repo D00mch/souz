@@ -179,6 +179,8 @@ internal data class StoredSettingsPayload(
     val useFewShotExamples: Boolean? = null,
     val toolPermissions: Map<String, ToolPermission> = emptyMap(),
     val mcp: Map<String, UserMcpServer> = emptyMap(),
+    @field:JsonInclude(JsonInclude.Include.NON_EMPTY)
+    val disabledSkills: Set<String> = emptySet(),
     val schemaVersion: Int = UserSettings.CURRENT_SCHEMA_VERSION,
     val onboardingCompletedAt: String? = null,
 )
@@ -375,6 +377,7 @@ internal fun ResultSet.toUserSettings(): UserSettings {
         useFewShotExamples = payload.useFewShotExamples,
         toolPermissions = payload.toolPermissions,
         mcp = payload.mcp,
+        disabledSkills = payload.disabledSkills,
         schemaVersion = payload.schemaVersion,
         onboardingCompletedAt = payload.onboardingCompletedAt?.let(Instant::parse),
         createdAt = instant("created_at"),
@@ -413,6 +416,7 @@ internal fun UserSettings.toSettingsJson(): String =
             useFewShotExamples = useFewShotExamples,
             toolPermissions = toolPermissions,
             mcp = mcp,
+            disabledSkills = disabledSkills,
             schemaVersion = schemaVersion,
             onboardingCompletedAt = onboardingCompletedAt?.toString(),
         )

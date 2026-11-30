@@ -54,6 +54,7 @@ internal data class BackendV1SettingsPatchRequest(
     val requestTimeoutMillis: Long? = null,
     val useFewShotExamples: Boolean? = null,
     val mcp: Map<String, BackendV1McpServerDto>? = null,
+    val disabledSkills: List<String>? = null,
 )
 
 data class BackendV1McpServerDto(
@@ -85,6 +86,7 @@ data class BackendV1SettingsDto(
     val personalityRevision: Long,
     val personalityParameters: PersonalityParameters,
     val enabledTools: List<String>,
+    val disabledSkills: List<String>,
     val showToolEvents: Boolean,
     val streamingMessages: Boolean,
     val narrateSteps: Boolean,
@@ -257,6 +259,7 @@ internal fun ResolvedUserSettings.toDto(): BackendV1SettingsDto = with(effective
         personalityRevision = personality.revision,
         personalityParameters = personality.parameters,
         enabledTools = enabledTools.toList(),
+        disabledSkills = disabledSkills.sorted(),
         showToolEvents = showToolEvents,
         streamingMessages = streamingMessages,
         narrateSteps = narrateSteps,

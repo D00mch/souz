@@ -44,7 +44,17 @@ internal fun BackendV1SettingsPatchRequest.toUserSettingsOverrides(namedModels: 
         mcp = mcp?.mapValues { (_, server) ->
             UserMcpServer(enabled = server.enabled, description = server.description, url = server.url)
         },
+        disabledSkills = disabledSkills?.let(::parseDisabledSkills),
     )
+
+private val storedSkillId = Regex("[A-Za-z0-9._-]{1,128}")
+
+private fun parseDisabledSkills(ids: List<String>): Set<String> {
+    if (ids.size > 512 || ids.any { !storedSkillId.matches(it) || it == "." || it == ".." }) {
+        throw invalidV1Request("disabledSkills must contain up to 512 file-based skill IDs.")
+    }
+    return ids.toSet()
+}
 
 internal fun BackendV1OnboardingCompleteRequest.toUserSettingsOverrides(namedModels: Set<String> = emptySet()): UserSettingsOverrides =
     UserSettingsOverrides(

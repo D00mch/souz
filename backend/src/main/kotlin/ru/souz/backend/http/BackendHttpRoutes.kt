@@ -12,6 +12,7 @@ internal object BackendHttpRoutes {
     const val ONBOARDING_STATE = "$V1/onboarding/state"
     const val ONBOARDING_COMPLETE = "$V1/onboarding/complete"
     const val SETTINGS = "$V1/me/settings"
+    const val SKILLS = "$V1/me/skills"
     const val PROVIDER_KEYS = "$V1/me/provider-keys"
     const val CHATS = "$V1/chats"
     const val WS = "$V1/ws"
@@ -42,8 +43,8 @@ internal object BackendHttpRoutes {
     const val OPTION_ANSWER_PATTERN = "$OPTIONS/$OPTION_ID_PARAMETER/answer"
 
     fun providerKey(provider: String): String = "$PROVIDER_KEYS/$provider"
-
     fun execution(chatId: Any, executionId: Any): String = "$CHATS/$chatId/executions/$executionId"
+
     fun chatMessages(chatId: Any): String = "$CHATS/$chatId/messages"
 
 

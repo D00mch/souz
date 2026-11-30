@@ -43,6 +43,7 @@ data class UserSettings(
     val useFewShotExamples: Boolean? = null,
     val toolPermissions: Map<String, ToolPermission> = emptyMap(),
     val mcp: Map<String, UserMcpServer> = emptyMap(),
+    val disabledSkills: Set<String> = emptySet(),
     val schemaVersion: Int = CURRENT_SCHEMA_VERSION,
     val onboardingCompletedAt: Instant? = null,
     val createdAt: Instant = Instant.now(),
