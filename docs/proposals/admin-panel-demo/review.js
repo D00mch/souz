@@ -1,0 +1,669 @@
+"use strict";
+
+// Shared review links provide the initial language for a new profile.
+const reviewLanguage = new URLSearchParams(location.search).get("lang");
+language = settings.language || (["en", "ru"].includes(reviewLanguage) ? reviewLanguage : language);
+applyLanguage();
+
+const trigger = document.querySelector("#scenario-trigger");
+const list = document.querySelector("#scenario-options");
+const options = [...list.querySelectorAll('[role="option"]')];
+const peek = document.querySelector("#scenario-peek");
+let selected = list.querySelector('[aria-selected="true"]');
+let active = selected;
+let anchor = null;
+let closeTimer;
+
+function positionPeek() {
+  if (!anchor) return;
+  const row = anchor.getBoundingClientRect();
+  const box = list.hidden ? row : list.getBoundingClientRect();
+  const gap = 5;
+  const margin = 8;
+  const right = box.right + gap;
+  const beside = innerWidth - right - margin >= 230;
+  const width = Math.min(
+    322,
+    beside ? innerWidth - right - margin : innerWidth - 2 * margin,
+  );
+  const x = beside
+    ? right
+    : Math.max(margin, Math.min(box.left, innerWidth - margin - width));
+  let y = row.top;
+  let maxHeight = innerHeight - 2 * margin;
+  let placeAbove = false;
+  if (!beside) {
+    const top = Math.min(trigger.getBoundingClientRect().top, box.top);
+    const below = innerHeight - box.bottom - gap - margin;
+    const above = top - margin - gap;
+    placeAbove = above > below;
+    maxHeight = Math.max(0, placeAbove ? above : below);
+    y = placeAbove ? top - gap : box.bottom + gap;
+  }
+  peek.style.width = width + "px";
+  peek.style.maxHeight = maxHeight + "px";
+  peek.style.left = x + "px";
+  if (placeAbove) y -= peek.offsetHeight;
+  peek.style.top =
+    Math.max(margin, Math.min(y, innerHeight - margin - peek.offsetHeight)) +
+    "px";
+}
+function hidePeek() {
+  clearTimeout(closeTimer);
+  anchor?.removeAttribute("aria-describedby");
+  anchor = null;
+  peek.hidden = true;
+}
+function leavePeek() {
+  clearTimeout(closeTimer);
+  closeTimer = setTimeout(hidePeek, 180);
+}
+function preview(option, from) {
+  if (list.hidden || from === trigger) return;
+  clearTimeout(closeTimer);
+  anchor?.removeAttribute("aria-describedby");
+  anchor = from;
+  peek.querySelector("strong").textContent = option.textContent;
+  const personal = scenarios[option.dataset.scenario].base;
+  const customBrief = document.querySelector("#personal-brief");
+  customBrief.hidden = !personal;
+  if (personal) customBrief.textContent = scenarios[option.dataset.scenario].prompt;
+  for (const brief of peek.querySelectorAll("[data-brief]")) {
+    brief.hidden = brief.dataset.brief !== option.dataset.scenario;
+  }
+  peek.hidden = false;
+  anchor.setAttribute("aria-describedby", peek.id);
+  positionPeek();
+}
+function highlight(option, show = true) {
+  active.classList.remove("active");
+  active = option;
+  active.classList.add("active");
+  trigger.setAttribute("aria-activedescendant", active.id);
+  if (show) preview(active, active);
+}
+function openList(keyboard = false) {
+  list.hidden = false;
+  trigger.setAttribute("aria-expanded", "true");
+  highlight(selected.hidden ? options.find((o) => !o.hidden) : selected, keyboard);
+}
+function closeList() {
+  list.hidden = true;
+  trigger.setAttribute("aria-expanded", "false");
+  trigger.removeAttribute("aria-activedescendant");
+  hidePeek();
+}
+function selectOption(option, record = null) {
+  openedRecord = record;
+  selected.setAttribute("aria-selected", "false");
+  selected = option;
+  const compound = selected.dataset.scenario === "sequence";
+  document.querySelector("#simple-controls").hidden = compound;
+  document.querySelector("#sequence-editor").hidden = !compound;
+  document.querySelector("#simple-mode").setAttribute("aria-pressed", String(!compound));
+  document.querySelector("#compound-mode").setAttribute("aria-pressed", String(compound));
+  if (!compound) lastSimple = selected;
+  selected.setAttribute("aria-selected", "true");
+  trigger.textContent = selected.textContent;
+  closeList();
+  renderLaunch();
+  if (reviewRuns.size) rememberActive(reviewRuns, selected.dataset.scenario);
+}
+
+function chooseScenario(option) {
+  const previous = reviewRuns.get(option.dataset.scenario);
+  if (isTerminal(previous)) reviewRuns.delete(previous.key);
+  selectOption(option);
+}
+trigger.onclick = () => (list.hidden ? openList() : closeList());
+peek.onpointerenter = () => clearTimeout(closeTimer);
+peek.onpointerleave = leavePeek;
+function bindOption(option) {
+  option.onpointerenter = (e) => {
+    if (e.pointerType !== "touch") highlight(option);
+  };
+  option.onpointerleave = leavePeek;
+  // Keep keyboard focus on the combobox during pointer selection.
+  option.onmousedown = (e) => e.preventDefault();
+  option.onclick = () => chooseScenario(option);
+}
+options.forEach(bindOption);
+trigger.onkeydown = (e) => {
+  if (e.key === "Tab") {
+    closeList();
+    return;
+  }
+  if (["Enter", " "].includes(e.key)) {
+    e.preventDefault();
+    if (list.hidden) openList(true);
+    else chooseScenario(active);
+    return;
+  }
+  if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+  e.preventDefault();
+  if (list.hidden) {
+    openList(true);
+    return;
+  }
+  const visible = options.filter((o) => !o.hidden);
+  const index = visible.indexOf(active);
+  const next =
+    e.key === "Home"
+      ? 0
+      : e.key === "End"
+        ? visible.length - 1
+        : Math.max(
+            0,
+            Math.min(
+              visible.length - 1,
+              index + (e.key === "ArrowDown" ? 1 : -1),
+            ),
+          );
+  highlight(visible[next]);
+};
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && (!list.hidden || !peek.hidden)) {
+    e.preventDefault();
+    closeList();
+  }
+});
+function closeOutside(e) {
+  if (!e.target.closest(".scenario-picker, #scenario-peek")) closeList();
+}
+document.addEventListener("pointerdown", closeOutside);
+document.addEventListener("focusin", closeOutside);
+window.addEventListener("blur", closeList);
+window.addEventListener("resize", positionPeek);
+document.addEventListener("scroll", positionPeek, {
+  capture: true,
+  passive: true,
+});
+
+const launchButton = document.querySelector("#launch-run");
+let previewParts = null;
+const launchStatus = document.querySelector("#launch-status");
+const reviewRuns = new Map();
+const timers = new Map();
+let openedRecord = null;
+const stopButton = document.querySelector("#stop-run");
+const repeatButton = document.querySelector("#repeat-run");
+const returnButton = document.querySelector("#return-current");
+const autoReplies = document.querySelector("#auto-replies");
+const messages = document.querySelector("#run-messages");
+const replyForm = document.querySelector("#run-reply");
+const replyInput = document.querySelector("#reply-text");
+const deliveryChoice = document.querySelector("#delivery-choice");
+const metrics = document.querySelector("#review-metrics");
+let preferAutoReplies = false;
+autoReplies.onchange = () => {
+  preferAutoReplies = autoReplies.checked;
+};
+
+function renderMessages(run) {
+  const viewport = document.querySelector("#chat-scroll");
+  const follow = messages.dataset.run !== run.id || viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 32;
+  if (!run.id || messages.dataset.run !== run.id) {
+    messages.replaceChildren();
+    if (run.id) messages.dataset.run = run.id;
+    else delete messages.dataset.run;
+  }
+  for (const m of run.messages.slice(messages.childElementCount)) {
+    const row = document.createElement("li");
+    const who = document.createElement("strong");
+    const body = document.createElement("p");
+    const text = m.who === "Souz" ? m.text.trim() : m.text;
+    row.className = m.who === "You" ? "from-user" : "from-agent";
+    who.textContent = m.who === "Souz" ? "Союз" : t(m.who);
+    body.textContent = text;
+    if (m.who !== "You" && text.includes("https://")) {
+      body.replaceChildren(...text.split(/(https:\/\/[^\s]+)/g).map((piece) => {
+        if (!piece.startsWith("https://")) return piece;
+        const a = document.createElement("a");
+        a.href = piece; a.textContent = piece; a.target = "_blank"; a.rel = "noopener noreferrer";
+        return a;
+      }));
+    }
+    body.lang = run.dialogueLocale;
+    if (m.partNumber && run.parts?.length > 1) {
+      const step = document.createElement("small");
+      step.className = "chat-part";
+      step.textContent = t("Step") + " " + m.partNumber + " · " + partName(run.parts[m.partNumber - 1]);
+      row.append(step);
+    }
+    row.append(who, body);
+    messages.append(row);
+  }
+  if (!run.id) viewport.scrollTop = 0;
+  else if (follow) viewport.scrollTop = viewport.scrollHeight;
+}
+
+function renderConversation(run) {
+  document.querySelector("#conversation-heading").textContent = t(run ? "Conversation" : "Conversation before launch");
+  previewParts = run ? null : buildParts(selected.dataset.scenario, Date.now());
+  renderMessages(run || {
+    messages: partOpening(previewParts[0], 1),
+    parts: previewParts,
+    dialogueLocale: "ru",
+  });
+  replyForm.hidden = run?.state !== "waiting" || hasScriptedReply(run);
+  deliveryChoice.hidden = run?.state !== "delivery" || hasScriptedReply(run);
+  if (!run) {
+    document.querySelector("#part-status").hidden = true;
+    return;
+  }
+  if (!replyForm.hidden) {
+    if (replyInput.dataset.run !== run.id) {
+      replyInput.setCustomValidity("");
+      replyInput.dataset.run = run.id;
+    }
+    replyInput.inputMode = (currentPart(run)?.base ?? fixtureBase(run.key)) === "doctor" ? "numeric" : "text";
+    replyInput.placeholder = t("Reply…");
+    document.querySelector("#suggest-reply").disabled = !proposedTurn(run);
+    if (replyInput.value !== (run.draft || ""))
+      replyInput.value = run.draft || "";
+    fitReply();
+  }
+  const progress = document.querySelector("#part-status");
+  progress.hidden = !(run.parts?.length > 1);
+  if (!progress.hidden) progress.textContent = (run.partIndex + 1) + " / " + run.parts.length + " · " + partName(currentPart(run));
+}
+
+function renderLaunch() {
+  const key = selected.dataset.scenario;
+  const latest = reviewRuns.get(key);
+  const busy = !!latest && !isTerminal(latest);
+  const unavailable = liveOwner && !canLaunchLive();
+  const run = openedRecord || latest;
+  document.querySelector("#edit-copy").hidden = !scenarios[key].base || !!openedRecord;
+  if (key === "sequence") renderSequence(run, busy);
+  launchButton.disabled = busy || !!openedRecord || unavailable;
+  launchButton.hidden = busy || !!openedRecord;
+  launchButton.textContent = t(isTerminal(run) ? "Run again" : liveOwner ? "Run scenario" : "Run demo");
+  stopButton.hidden = !busy || !!openedRecord;
+  repeatButton.hidden = !openedRecord;
+  repeatButton.disabled = busy || unavailable;
+  returnButton.hidden = !openedRecord;
+  const caption = document.querySelector("#archive-caption");
+  caption.hidden = !openedRecord;
+  if (openedRecord) caption.textContent = t("Saved run") + " · " + runName(run) + " · " + runStamp(run);
+  autoReplies.parentElement.hidden = !!openedRecord;
+  autoReplies.disabled = busy;
+  autoReplies.checked = busy ? latest.autoReply : preferAutoReplies;
+  renderConversation(run);
+  renderRunInspector(run);
+  launchStatus.dataset.state = run?.state || "idle";
+  const waitingLabel = run && hasScriptedReply(run) ? "Replaying scripted reply" : "";
+  const statusLabels = {
+    running: "Running",
+    waiting: waitingLabel,
+    delivery: waitingLabel,
+    completed: "Run completed",
+    cancelled: "Run stopped",
+    failed: "Execution failed",
+  };
+  const status = [t(statusLabels[run?.state] || (liveOwner ? liveProblem : "")), run?.liveError]
+    .filter(Boolean).join(" · ");
+  if (launchStatus.textContent !== status) launchStatus.textContent = status;
+}
+
+function renderTrace(run) {
+  if (run.live) document.querySelector("#run-event-source").textContent = t("Run timeline from Souz.");
+  const container = document.querySelector("#review-events");
+  if (container.dataset.run !== run.id || container.dataset.lang !== language) {
+    container.replaceChildren();
+    container.dataset.run = run.id;
+    container.dataset.lang = language;
+  }
+  for (const entry of run.events.slice(container.childElementCount)) {
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    const time = document.createElement("time");
+    time.textContent = duration(entry.at);
+    summary.append(t(missingClientContext(entry) ? "Client tool unavailable" : entry.title), time);
+    const payload = document.createElement("pre");
+    payload.textContent = JSON.stringify(entry.data, null, 2);
+    details.append(summary, payload);
+    container.append(details);
+  }
+}
+
+const inspectorTabs = [...document.querySelectorAll("#review-inspector .tabs button")];
+let activeInspectorTab = inspectorTabs[0];
+let inspectedRun;
+
+for (const tab of inspectorTabs) {
+  tab.onclick = () => {
+    activeInspectorTab = tab;
+    renderRunInspector(inspectedRun);
+  };
+}
+
+function renderRunInspector(run) {
+  inspectedRun = run;
+  const reference = document.querySelector("#run-reference");
+  reference.hidden = !run;
+  if (run) reference.textContent = run.id.slice(0, 8);
+  document.querySelector("#run-details-empty").hidden = !!run;
+  for (const tab of inspectorTabs) {
+    const active = tab === activeInspectorTab;
+    tab.setAttribute("aria-pressed", String(active));
+    document.getElementById(tab.getAttribute("aria-controls")).hidden = !run || !active;
+  }
+  if (!run) {
+    renderOutgoing(null);
+    return;
+  }
+  // Keep all tabs current, including the one the user opens after a turn.
+  renderRunResult(run);
+  renderOutgoing(run);
+  renderRunMetrics(run);
+  renderTrace(run);
+  displayRunSettings(run);
+}
+
+setInterval(() => {
+  if (reviewSection === "scenarios" && inspectedRun && !isTerminal(inspectedRun) && !metrics.hidden)
+    renderRunMetrics(inspectedRun);
+}, 1000);
+
+function setReviewLanguage(next) {
+  language = next;
+  applyLanguage();
+  renderSectionTitle();
+  trigger.textContent = selected.textContent;
+  if (anchor) preview(list.hidden ? selected : active, anchor);
+  delete messages.dataset.run;
+  replyInput.setCustomValidity("");
+  renderLaunch();
+  if (!historyView.hidden) renderHistory();
+  if (!statisticsView.hidden) renderAnalysis();
+  if (document.querySelector("#tour").open) reviewGuide.placeTour();
+  showSettings();
+}
+
+function renderRunMetrics(run) {
+  document.querySelector("#review-elapsed").textContent = duration(
+    isTerminal(run) ? run.elapsed : Date.now() - run.started,
+  );
+  const usageVersion = [run.id, run.state, run.calls.length, run.liveTurns?.length, language].join("/");
+  if (metrics.dataset.version === usageVersion) return;
+  metrics.dataset.version = usageVersion;
+  if (run.live) {
+    renderLiveUsage(run);
+    return;
+  }
+  document.querySelector("#review-tokens").textContent = numberText(
+    run.calls.length ? sumKnown(run.calls.flatMap((c) => [c.inputTokens, c.outputTokens])) : 0,
+  );
+  document.querySelector("#review-cost").textContent = money(
+    run.calls.length ? sumKnown(run.calls.map((c) => estimatedCost(c, run.rateCard))) : 0,
+  );
+  document.querySelector("#review-call-count").textContent =
+    "(" + run.calls.length + ")";
+  const callList = document.querySelector("#review-call-list");
+  if (run.calls.length) {
+    const scrollLeft = callList.querySelector(".table-wrap")?.scrollLeft ?? 0;
+    callList.innerHTML = renderCallTable(run);
+    const tableViewport = callList.querySelector(".table-wrap");
+    tableViewport.tabIndex = 0;
+    tableViewport.setAttribute("role", "region");
+    tableViewport.setAttribute("aria-label", t("LLM calls"));
+    tableViewport.scrollLeft = scrollLeft;
+  } else {
+    callList.textContent = t(isTerminal(run)
+      ? "Stopped before the first LLM call."
+      : "Waiting for the first simulated LLM call.");
+  }
+}
+
+function hasScriptedReply(run) {
+  if (run.live) return (run.autoReply || !!nextRecordedInput(run)) && !!proposedTurn(run);
+  if (run.parts) return (run.autoReply && !run.needsCorrection) || !!nextRecordedInput(run);
+  return run.autoReply || (run.state === "waiting" && !!run.replayAnswer) ||
+    (run.state === "delivery" && typeof run.replayDelivery === "boolean");
+}
+
+function recordStep(run) {
+  if (isTerminal(run)) {
+    saveArchive(run);
+    if (!historyView.hidden) renderHistory();
+    if (!statisticsView.hidden) renderAnalysis();
+  }
+  rememberActive(reviewRuns, selected.dataset.scenario);
+  if (selected.dataset.scenario === run.key) renderLaunch();
+  scheduleStep(run);
+}
+
+function scheduleStep(run) {
+  if (isTerminal(run) || (run.state !== "running" && !hasScriptedReply(run))) return;
+  if (run.live) {
+    if (advancingRuns.has(run.id) || timers.has(run.id)) return;
+    timers.set(run.id, setTimeout(() => {
+      timers.delete(run.id);
+      advanceLive(run);
+    }, 400));
+    return;
+  }
+  // Leave each state visible long enough to follow the scripted exchange.
+  const delay = Math.max(850, run.next - Date.now());
+  const timer = window.setTimeout(() => {
+    timers.delete(run.id);
+    if (isTerminal(run) || reviewRuns.get(run.key) !== run) return;
+    run.elapsed = Date.now() - run.started;
+    stepPanel(run);
+    recordStep(run);
+  }, delay);
+  timers.set(run.id, timer);
+}
+
+const nativeReplySizing = CSS.supports("field-sizing", "content");
+let replyResizeFrame;
+
+function fitReply() {
+  if (nativeReplySizing) return;
+  cancelAnimationFrame(replyResizeFrame);
+  replyResizeFrame = requestAnimationFrame(() => {
+    if (replyForm.hidden) return;
+    replyInput.style.height = "auto";
+    const borders = replyInput.offsetHeight - replyInput.clientHeight;
+    replyInput.style.height = replyInput.scrollHeight + borders + "px";
+    // Some textarea layouts only count a trailing blank line after the resize.
+    if (replyInput.scrollHeight > replyInput.clientHeight)
+      replyInput.style.height = replyInput.scrollHeight + borders + "px";
+  });
+}
+
+window.addEventListener("resize", fitReply);
+replyInput.oninput = () => {
+  fitReply();
+  const run = reviewRuns.get(selected.dataset.scenario);
+  if (!openedRecord && run?.state === "waiting") {
+    run.draft = replyInput.value;
+    rememberActive(reviewRuns, selected.dataset.scenario);
+  }
+  replyInput.setCustomValidity("");
+};
+
+replyInput.onkeydown = (e) => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    if (!e.repeat) replyForm.requestSubmit();
+  }
+};
+
+replyForm.onsubmit = (e) => {
+  e.preventDefault();
+  const run = reviewRuns.get(selected.dataset.scenario);
+  if (openedRecord || !run || run.state !== "waiting" || hasScriptedReply(run)) return;
+  const value = replyInput.value.trim();
+  if (!value) {
+    replyInput.setCustomValidity(t("Enter a reply."));
+    replyInput.reportValidity();
+    return;
+  }
+  if (replyInput.inputMode === "numeric" &&
+      (!Number.isInteger(Number(value)) || Number(value) < 1 || Number(value) > 1000000)) {
+    replyInput.setCustomValidity(t("Enter a budget from 1 to 1,000,000 RUB."));
+    replyInput.reportValidity();
+    return;
+  }
+  run.elapsed = Date.now() - run.started;
+  if (run.live) replyLive(run, value);
+  else if (run.parts) flowReply(run, value);
+  else answer(run, value);
+  delete run.draft;
+  recordStep(run);
+};
+
+deliveryChoice.onclick = (e) => {
+  const button = e.target.closest("button");
+  const run = reviewRuns.get(selected.dataset.scenario);
+  if (!button || openedRecord || !run || run.state !== "delivery" || hasScriptedReply(run)) return;
+  run.elapsed = Date.now() - run.started;
+  if (run.parts) flowReply(run, "", button.id !== "allow-delivery");
+  else if (button.id === "allow-delivery") answer(run, "");
+  else declineDelivery(run);
+  recordStep(run);
+};
+
+function launchRun(source = null) {
+  if (liveOwner && !canLaunchLive()) return;
+  const key = selected.dataset.scenario;
+  const prior = reviewRuns.get(key);
+  if (prior && !isTerminal(prior)) return;
+  const run = createFixtureRun(key, {
+    id: crypto.randomUUID(),
+    scenarioCopy: source ? source.scenarioCopy : snapshotCopy(key),
+    model: source?.model ?? settings.model,
+    environment: source
+      ? { ...(source.environment ?? defaultEnvironment) }
+      : { bundle: settings.bundle, mcp: settings.mcp, destination: deliveryDestination() },
+    outcome: source?.outcome ?? "pass",
+    inputText: source?.inputText ?? previewParts?.[0].turns[0] ?? scenarios[key].prompt,
+    autoReply: source?.autoReply ?? autoReplies.checked,
+    scriptedReply: source?.scriptedReply ?? scenarios[key].initial,
+  });
+  if (source) {
+    run.repeatOf = source.id;
+    run.replayAnswer = source.answer || source.replayAnswer;
+    const choice = source.events.find((e) => ["Delivery requested", "Delivery declined"].includes(e.title));
+    run.replayDelivery = choice?.data.confirmed ?? source.replayDelivery;
+  }
+  openedRecord = null;
+  if (liveOwner) prepareLiveRun(run, source, previewParts);
+  else {
+    prepareFlow(run, source, previewParts);
+    initializeCalls(run);
+  }
+  reviewRuns.set(key, run);
+  if (!liveOwner) startPanelRun(run);
+  if (!source && previewParts) messages.dataset.run = run.id;
+  recordStep(run);
+}
+
+launchButton.onclick = () => launchRun();
+repeatButton.onclick = () => { if (openedRecord) launchRun(openedRecord); };
+stopButton.onclick = () => {
+  const run = reviewRuns.get(selected.dataset.scenario);
+  if (openedRecord || !run || isTerminal(run)) return;
+  if (run.live && run.pendingTurn) {
+    run.stopRequested = true;
+    recordStep(run);
+    return;
+  }
+  clearTimeout(timers.get(run.id));
+  timers.delete(run.id);
+  run.elapsed = Date.now() - run.started;
+  run.state = "cancelled";
+  delete run.draft;
+  event(run, "Run stopped", { status: "cancelled" });
+  recordStep(run);
+};
+function openArchivedRun(run) {
+  navigateReview("scenarios");
+  selectOption(options.find((o) => o.dataset.scenario === run.key), run);
+  (repeatButton.disabled ? returnButton : repeatButton).focus();
+}
+document.querySelector("#history-items").onclick = (e) => {
+  const run = archiveEntries.get(e.target.closest("button")?.dataset.id);
+  if (!run) return;
+  openArchivedRun(run);
+};
+returnButton.onclick = () => {
+  selectOption(selected);
+  (stopButton.hidden ? launchButton : stopButton).focus();
+};
+
+const sectionLinks = [...document.querySelectorAll(".activity-rail [data-section]")];
+const sectionTitle = document.querySelector("#section-title");
+const sections = {
+  scenarios: {title: "Scenarios", view: document.querySelector("#view-scenarios"), render: renderLaunch},
+  statistics: {title: "Statistics", view: statisticsView, render: renderAnalysis},
+  history: {title: "History", view: historyView, render: renderHistory},
+  settings: {title: "Settings", view: settingsView, render: showSettings},
+};
+let reviewSection;
+
+function renderSectionTitle() {
+  const title = t(sections[reviewSection].title);
+  sectionTitle.textContent = title;
+  document.title = title + " · " + t("Souz");
+}
+
+function showReviewSection(section) {
+  if (reviewSection === section) return;
+  if (reviewSection === "settings") bundleError.hidden = true;
+  reviewSection = section;
+  for (const [key, info] of Object.entries(sections)) info.view.hidden = key !== section;
+  for (const link of sectionLinks) {
+    if (link.dataset.section === section) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  closeList();
+  renderSectionTitle();
+  sections[section].render();
+  window.scrollTo(0, 0);
+}
+
+function navigateReview(section) {
+  if (reviewSection === section) return;
+  history.pushState(null, "", "#" + section);
+  showReviewSection(section);
+}
+
+function restoreReviewSection() {
+  const key = location.hash.slice(1);
+  showReviewSection(Object.hasOwn(sections, key) ? key : "scenarios");
+}
+
+for (const link of sectionLinks) {
+  link.addEventListener("click", (e) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    if (reviewSection !== link.dataset.section) {
+      navigateReview(link.dataset.section);
+      if (e.detail === 0) sectionTitle.focus();
+    }
+  });
+}
+window.addEventListener("hashchange", restoreReviewSection);
+
+let lastSimple = selected;
+document.querySelector("#suggest-reply").onclick = () => {
+  const run = reviewRuns.get(selected.dataset.scenario);
+  if (openedRecord || run?.state !== "waiting") return;
+  replyInput.value = proposedTurn(run) || "";
+  replyInput.dispatchEvent(new Event("input"));
+  replyInput.focus();
+};
+readCopies();
+sequenceKeys = sequenceKeys.filter((key) => Object.hasOwn(scenarios, key) && key !== "sequence");
+if (sequenceKeys.length < 2) sequenceKeys = ["clinic", "train", "theatre"];
+const restored = restoreActive();
+for (const run of restored?.activeRuns || []) {
+  reviewRuns.set(run.key, run);
+  scheduleStep(run);
+}
+const restoredOption = options.find((o) => o.dataset.scenario === restored?.selectedKey);
+if (restoredOption) selectOption(restoredOption);
+restoreReviewSection();

@@ -1,0 +1,490 @@
+<!doctype html>
+<html lang="en" data-workspace-preview>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Scenarios · Souz</title>
+    <script src="theme.js?v=2"></script>
+    <link rel="stylesheet" href="lab.css?v=36" />
+    <link rel="stylesheet" href="lab-themes.css?v=3" />
+    <script src="locale.js?v=39" defer></script>
+    <script src="fixtures.js?v=18" defer></script>
+    <script src="metrics.js?v=25" defer></script>
+    <script src="review-flows.js?v=18" defer></script>
+    <script src="review-history.js?v=25" defer></script>
+    <script src="review-workspace.js?v=29" defer></script>
+    <script src="tour.js?v=16" defer></script>
+    <script src="review-library.js?v=23" defer></script>
+    <script src="review-delivery.js?v=23" defer></script>
+    <script src="review-analysis.js?v=25" defer></script>
+    <script src="review.js?v=26" defer></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="identity">
+        <img
+          class="wordmark"
+          src="souz-wordmark.svg"
+          width="96"
+          height="20"
+          alt="Союз"
+        />
+        <span class="slash" aria-hidden="true">/</span>
+        <h1 id="section-title" tabindex="-1">Scenarios</h1>
+      </div>
+      <div class="top-actions">
+        <button id="tour-launch" type="button" aria-label="Tour">?</button>
+      </div>
+    </header>
+    <div class="review-shell">
+      <nav class="activity-rail" aria-label="Workspace navigation">
+        <a id="open-scenarios" href="#scenarios" data-section="scenarios" aria-label="Scenarios" title="Scenarios" aria-current="page">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h8l4 4V20a.5.5 0 0 1-.5.5h-11A.5.5 0 0 1 6 20zM14 3.5v4h4M9 11h6M9 14h6M9 17h4"/></svg>
+        </a>
+        <a id="open-models" href="#statistics" data-section="statistics" aria-label="Statistics" title="Statistics">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5h16M6.5 16v-4M12 16V5.5M17.5 16V9"/></svg>
+        </a>
+        <a id="open-history" href="#history" data-section="history" aria-label="History" title="History">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 1 1 .8 6.2M4 5.5V10h4.5M12 7.5V12l3 2"/></svg>
+        </a>
+        <a id="open-workspace" href="#settings" data-section="settings" aria-label="Settings" title="Settings">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h5m4 0h7M4 12h10m4 0h2M4 18h2m4 0h10"/><circle cx="11" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></svg>
+        </a>
+      </nav>
+      <main class="review-main" aria-labelledby="section-title">
+        <section class="review-view" id="view-scenarios">
+          <div class="scenario-modes" role="group" aria-label="Scenario type">
+            <button id="simple-mode" type="button" aria-pressed="true">Simple scenarios</button>
+            <button id="compound-mode" type="button" aria-pressed="false">Compound scenarios</button>
+          </div>
+          <div class="library-controls" id="simple-controls">
+           <div class="scenario-picker">
+            <span id="scenario-label">Choose scenario</span>
+            <button
+              type="button"
+              id="scenario-trigger"
+              role="combobox"
+              aria-labelledby="scenario-label"
+              aria-controls="scenario-options"
+              aria-haspopup="listbox"
+              aria-expanded="false"
+            >
+              Find a physician
+            </button>
+            <div
+              id="scenario-options"
+              role="listbox"
+              aria-labelledby="scenario-label"
+              hidden
+            >
+              <div role="option" id="option-clinic" data-scenario="clinic" aria-selected="true">Find a physician</div>
+              <div role="option" id="option-train" data-scenario="train" aria-selected="false">Train timetable</div>
+              <div role="option" id="option-theatre" data-scenario="theatre" aria-selected="false">Theatre listings</div>
+              <div role="option" id="option-doctor" data-scenario="doctor" aria-selected="false" hidden>Budget search</div>
+              <div role="option" id="option-sequence" data-scenario="sequence" aria-selected="false" hidden>Scenario sequence</div>
+              <div
+                role="option"
+                id="option-film"
+                data-scenario="film"
+                aria-selected="false"
+              >
+                Movie night
+              </div>
+              <div
+                role="option"
+                id="option-quick"
+                data-scenario="quick"
+                aria-selected="false"
+              >
+                Quick conversation
+              </div>
+            </div>
+           </div>
+           <button type="button" id="create-copy" aria-label="New scenario" title="New scenario">+</button>
+           <button type="button" id="edit-copy" hidden>Edit copy</button>
+          </div>
+          <section id="sequence-editor" aria-label="Scenario sequence" hidden>
+            <ol id="sequence-parts"></ol>
+            <button id="append-part" type="button">Add step</button>
+          </section>
+          <div class="launch-scenario">
+            <p id="archive-caption" class="aux" hidden></p>
+            <div class="launch-actions">
+              <button id="launch-run" type="button" class="primary">
+                Run demo
+              </button>
+              <button id="stop-run" type="button" hidden>Stop run</button>
+              <button id="repeat-run" type="button" class="primary" hidden>Repeat run</button>
+              <button id="return-current" type="button" hidden>Back to scenario</button>
+              <label class="auto-replies"
+                ><input type="checkbox" id="auto-replies" />Scripted replies</label
+              >
+              <span id="launch-status" role="status" aria-atomic="true"></span>
+            </div>
+          </div>
+          <div class="review-layout">
+            <section id="run-conversation" aria-labelledby="conversation-heading">
+              <h2 id="conversation-heading">Conversation</h2>
+              <p id="part-status" class="aux" hidden></p>
+              <div id="chat-scroll" tabindex="0"
+                role="log"
+                aria-labelledby="conversation-heading"
+                aria-relevant="additions"
+              >
+                <ol id="run-messages"></ol>
+              </div>
+              <form id="run-reply" hidden>
+                <div class="reply-controls">
+                  <textarea id="reply-text" name="reply" aria-label="Reply" rows="1" required maxlength="120" autocomplete="off"></textarea>
+                  <button type="button" class="reply-icon" id="suggest-reply"
+                    aria-label="Insert scripted reply" title="Insert scripted reply">
+                    <span class="script-icon" aria-hidden="true"></span>
+                  </button>
+                  <button class="primary reply-icon" type="submit" aria-label="Send reply" title="Send reply">
+                    <span aria-hidden="true">↑</span>
+                  </button>
+                </div>
+              </form>
+              <div id="delivery-choice" class="reply-controls" hidden>
+                <button type="button" id="allow-delivery" class="primary">
+                  Send booking links
+                </button>
+                <button type="button" id="decline-delivery">
+                  Finish without sending
+                </button>
+              </div>
+            </section>
+            <aside id="review-inspector" aria-labelledby="run-details-heading">
+              <div class="review-inspector-head">
+                <h2 id="run-details-heading">Run details</h2>
+                <span class="ref" id="run-reference" hidden></span>
+              </div>
+              <div class="tabs" role="group" aria-label="Run details">
+                <button type="button" aria-controls="review-result" aria-pressed="true">Result</button>
+                <button type="button" aria-controls="execution-events" aria-pressed="false">Trace</button>
+                <button type="button" aria-controls="review-metrics" aria-pressed="false">LLM calls</button>
+                <button type="button" aria-controls="run-config" aria-pressed="false">Run parameters</button>
+              </div>
+              <div class="inspector-body">
+                <p id="run-details-empty" class="aux">Run the scenario to see its details here.</p>
+                <section id="review-result" hidden>
+                  <div class="comparison">
+                    <div><span class="subhead">Expected</span><div id="review-expected" class="value"></div></div>
+                    <div><span class="subhead">Observed output</span><div id="review-observed" class="value"></div></div>
+                  </div>
+                  <p class="notice" id="run-tool-notice" role="status" hidden></p>
+                  <section id="outgoing" aria-label="Delivery" hidden></section>
+                  <section id="review-check" hidden>
+                    <p id="check-description" class="aux"></p>
+                    <button type="button" id="grade-attempt">Check result</button>
+                    <div id="check-evidence" role="status"></div>
+                  </section>
+                </section>
+                <section id="execution-events" hidden>
+                  <p class="aux" id="run-event-source">Run timeline. Events in this demo are simulated.</p>
+                  <div class="trace" id="review-events"></div>
+                </section>
+                <section id="review-metrics" hidden>
+                  <dl>
+                    <div><dt>Elapsed including waits</dt><dd id="review-elapsed"></dd></div>
+                    <div><dt>Total tokens</dt><dd id="review-tokens"></dd></div>
+                    <div><dt>Estimated cost</dt><dd id="review-cost"></dd></div>
+                  </dl>
+                  <p class="subhead"><span id="review-call-label">LLM calls</span> <span id="review-call-count"></span></p>
+                  <div id="review-call-list"></div>
+                </section>
+                <section id="run-config" hidden>
+                  <p class="aux">Settings captured when this run started.</p>
+                  <dl class="run-settings-list">
+                    <dt>Scenario</dt><dd id="run-scenario"></dd>
+                    <dt id="run-owner-row" hidden>Test user</dt><dd id="run-owner" hidden></dd>
+                    <dt>Model</dt><dd id="run-model"></dd>
+                    <dt>Skill bundle</dt><dd id="run-bundle"></dd>
+                    <dt>MCP profile</dt><dd id="run-mcp"></dd>
+                    <dt>Delivery</dt><dd id="run-destination"></dd>
+                  </dl>
+                </section>
+              </div>
+            </aside>
+          </div>
+          <div id="scenario-peek" role="tooltip" hidden>
+            <strong></strong>
+            <p id="personal-brief" hidden></p>
+            <p data-brief="clinic">Select five physicians near Novoslobodskaya, narrow the search to 2,500 RUB and request both links.</p>
+            <p data-brief="train" hidden>Compare two trains to Rybinsk and request the afternoon departure.</p>
+            <p data-brief="theatre" hidden>Compare two Moscow performances and request the 19:30 show.</p>
+            <p data-brief="doctor" hidden>
+              Find physicians within the user's budget and send booking links when
+              asked.
+            </p>
+            <p data-brief="film" hidden>
+              Ask which film the user wants to watch and open that version on the
+              test player.
+            </p>
+            <p data-brief="quick" hidden>
+              Ask for a reference word and repeat it exactly, including
+              capitalization.
+            </p>
+          </div>
+        </section>
+        <section id="view-statistics" class="review-view" hidden>
+          <h2 id="models-heading">Model ranking</h2>
+          <div class="stats-controls">
+            <label>Scenario<select id="analysis-scenario"></select></label>
+            <label>Runs<select id="analysis-batch"></select></label>
+            <button id="compare-models" type="button" class="primary">Compare 3 models</button>
+            <button id="grade-batch" type="button" hidden>Check this batch</button>
+          </div>
+          <div class="table-wrap" tabindex="0" role="region" aria-label="Sortable model statistics">
+            <table class="stats-grid"><thead id="analysis-head"></thead><tbody id="analysis-body"></tbody></table>
+          </div>
+          <p class="stats-note" id="statistics-source">Browser history · Simulated results and prices. Success = passed / graded attempts. Ungraded and stopped runs count toward Runs. Per-run averages use completed runs with measurements.</p>
+          <p class="stats-note" id="comparison-source">Compare runs the same scripted input on each demo model using simulated timings.</p>
+          <div id="analysis-runs" class="model-runs"></div>
+        </section>
+        <section id="view-history" class="review-view" hidden>
+          <p id="history-empty">Completed and stopped runs will appear here.</p>
+          <div id="history-items"></div>
+        </section>
+        <section id="view-settings" class="review-view" hidden>
+          <div class="settings-categories" role="group" aria-label="Settings categories">
+            <button type="button" data-settings-section="general" aria-controls="settings-general" aria-pressed="true">General</button>
+            <button type="button" data-settings-section="user" aria-controls="settings-user" aria-pressed="false" hidden>User</button>
+            <button type="button" data-settings-section="model" aria-controls="settings-model" aria-pressed="false">Model</button>
+            <button type="button" data-settings-section="agent" aria-controls="settings-agent" aria-pressed="false" hidden>Agent</button>
+            <button type="button" data-settings-section="tools" aria-controls="settings-tools" aria-pressed="false" hidden>Tools</button>
+            <button type="button" data-settings-section="skills" aria-controls="settings-skills" aria-pressed="false" hidden>Skills</button>
+            <button type="button" data-settings-section="mcp" aria-controls="settings-mcp" aria-pressed="false" hidden>MCP</button>
+            <button type="button" data-settings-section="messages" aria-controls="settings-messages" aria-pressed="false" hidden>Messages</button>
+          </div>
+          <div id="settings-general" class="settings-panel" data-settings-panel="general">
+            <div class="workspace-profile" id="demo-profile">
+              <span><span>Demo profile</span> · <strong id="profile-name"></strong></span>
+              <a id="other-profile" target="_blank" rel="noopener"></a>
+            </div>
+            <div class="settings-row">
+              <span id="workspace-language-label">Interface language</span>
+              <span class="langs" role="group" aria-labelledby="workspace-language-label">
+                <button type="button" data-lang="ru" lang="ru">RU</button>
+                <button type="button" data-lang="en" lang="en">EN</button>
+              </span>
+            </div>
+            <label class="settings-row">Theme<select data-theme-picker>
+              <option value="light">Light</option>
+              <option value="dark">Dark</option>
+              <option value="soyuz">Soyuz</option>
+            </select></label>
+            <p class="notice">
+              <span id="demo-language-note">Language and theme are saved in this browser.</span>
+              <span id="live-language-note" hidden>Language is saved for the selected user. Theme is saved in this browser.</span>
+            </p>
+            <p class="settings-hint" id="workspace-note" role="status" hidden>Settings are available in this tab only.</p>
+          </div>
+          <div id="settings-user" class="settings-panel" data-settings-panel="user" hidden>
+            <div class="settings-row">
+              <span id="tester-label">Name</span>
+              <div>
+                <span id="tester-name"></span>
+                <select id="tester-select" aria-labelledby="tester-label" hidden></select>
+              </div>
+            </div>
+            <div class="settings-row settings-owner-id"><span>User ID</span><code id="tester-id"></code></div>
+            <p id="tester-status" class="settings-status" role="status"></p>
+          </div>
+          <div id="settings-model" class="settings-panel" data-settings-panel="model" hidden>
+            <label class="settings-row" for="workspace-model"><span id="demo-model-label">Model</span><span id="primary-model-label" hidden>Primary model</span><select id="workspace-model">
+              <option value="Stand default">Stand default</option>
+            </select></label>
+            <div id="live-model-settings" hidden>
+              <div id="settings-generation" class="settings-panel" data-live-preferences>
+                <fieldset class="settings-fields">
+                  <label class="settings-row">Temperature<input type="number" name="temperature" min="0" max="1" step="0.1" required></label>
+                  <label class="settings-row">Request timeout (ms)<input type="number" name="requestTimeoutMillis" min="1000" max="9007199254740991" step="1" required></label>
+                </fieldset>
+              </div>
+              <section class="provider-settings" aria-labelledby="provider-heading">
+                <h2 id="provider-heading">Provider keys</h2>
+                <form id="provider-key-form">
+                  <div id="provider-options" role="group" aria-label="Provider"></div>
+                  <label class="settings-row"><span><span>API key</span><span id="editing-provider"></span></span><input id="provider-key" type="password" required maxlength="4096" autocomplete="off" spellcheck="false" disabled></label>
+                  <div class="settings-actions">
+                    <button type="submit" id="provider-save" disabled>Save key</button>
+                    <button type="button" id="provider-remove" disabled>Delete</button>
+                    <p id="provider-status" class="settings-status" role="status"></p>
+                  </div>
+                </form>
+              </section>
+              <section class="provider-settings" id="stand-connections" aria-labelledby="stand-connections-heading" hidden>
+                <h2 id="stand-connections-heading">External models</h2>
+                <ul id="stand-connection-list"></ul>
+                <div class="settings-actions">
+                  <button type="button" id="stand-connection-add">Add connection</button>
+                  <p class="settings-status" id="stand-connection-status" role="status"></p>
+                </div>
+              </section>
+            </div>
+            <div id="demo-model-settings">
+            <div class="settings-row">
+              <span id="workspace-bundle-label">Skill bundle</span>
+              <div class="bundle-controls" role="group" aria-labelledby="workspace-bundle-label">
+                <span id="workspace-bundle-name"></span>
+                <div>
+                  <input id="workspace-file" type="file" accept=".zip" hidden />
+                  <button id="workspace-choose" type="button">Choose ZIP</button>
+                  <button id="workspace-reset" type="button" hidden>Use starter</button>
+                </div>
+                <span id="bundle-error" role="alert" hidden>Choose a .zip archive.</span>
+              </div>
+            </div>
+            <label class="settings-row" for="workspace-mcp">MCP profile<select id="workspace-mcp">
+              <option value="standard">Stand fixtures</option>
+              <option value="isolated">Isolated fixtures</option>
+            </select></label>
+            <label class="settings-row">Delivery<select id="delivery-target">
+              <option value="chat">This chat</option><option value="telegram">Telegram</option><option value="vk">VK</option>
+            </select></label>
+            <div id="hook-settings" hidden>
+              <label class="field">Stand hook URL<input type="url" id="hook-url" placeholder="https://stand.example/hooks/…" autocomplete="off"></label>
+              <label class="field">Hook bearer token (this tab)<input type="password" id="hook-secret" autocomplete="off" spellcheck="false"></label>
+              <label class="field">Recipient chat link (optional)<input type="url" id="recipient-url" autocomplete="off"></label>
+              <p class="aux" id="recipient-error" hidden>Use a link to a chat on the selected messenger.</p>
+              <p class="aux">Use a delivery hook for your linked chat. The bot is connected on the stand. An empty address keeps links here.</p>
+              <p class="aux" id="hook-error" role="alert" hidden>Use an HTTPS hook URL without credentials or query parameters.</p>
+            </div>
+            </div>
+            <p class="settings-hint" id="demo-settings-note">Models and MCP are simulated. Only the ZIP filename is saved.</p>
+          </div>
+          <div id="settings-agent" class="settings-panel" data-settings-panel="agent" data-live-preferences hidden>
+            <fieldset class="settings-fields">
+              <label class="settings-row">Agent locale<select id="tester-locale" name="locale" data-preserve-saved-option required>
+                <option value="ru-RU">ru-RU</option>
+                <option value="en-US">en-US</option>
+              </select></label>
+              <label class="settings-row">Time zone<select id="tester-zone" name="timeZone" data-preserve-saved-option required>
+                <option value="UTC">UTC</option>
+                <option value="Europe/Moscow">Europe/Moscow</option>
+              </select></label>
+              <label class="settings-prompt">System prompt<textarea id="tester-prompt" name="systemPrompt" rows="5" maxlength="6000"></textarea></label>
+            </fieldset>
+          </div>
+          <div id="settings-tools" class="settings-panel" data-settings-panel="tools" data-live-preferences hidden>
+            <fieldset class="settings-fields">
+              <legend>Enabled tools</legend>
+              <div class="settings-actions" id="tool-actions">
+                <button type="button" id="tool-all">Select all</button>
+                <button type="button" id="tool-none">Clear selection</button>
+              </div>
+              <div id="tool-list"></div>
+              <p class="settings-hint" id="tools-empty" hidden>No tools available.</p>
+              <label class="settings-check"><input type="checkbox" name="useFewShotExamples"><span>Tool call examples</span></label>
+            </fieldset>
+          </div>
+          <div id="settings-skills" class="settings-panel" data-settings-panel="skills" data-live-preferences hidden>
+            <fieldset class="settings-fields">
+              <ul id="skill-list" aria-label="Installed skills"></ul>
+            </fieldset>
+            <p class="settings-hint" id="skills-loading" role="status">Loading skills…</p>
+            <p class="settings-hint" id="skills-empty" hidden>No skills installed.</p>
+            <p class="notice" id="skills-error" role="status" hidden>Could not load installed skills.</p>
+          </div>
+          <div id="settings-mcp" class="settings-panel" data-settings-panel="mcp" data-live-preferences hidden>
+            <fieldset class="settings-fields">
+              <legend>MCP servers</legend>
+              <p class="settings-hint" id="mcp-empty">No MCP servers.</p>
+              <div id="mcp-list"></div>
+              <div class="settings-actions"><button type="button" id="mcp-add">Add server</button></div>
+            </fieldset>
+          </div>
+          <div id="settings-messages" class="settings-panel" data-settings-panel="messages" data-live-preferences hidden>
+            <fieldset class="settings-fields">
+              <label class="settings-row">Tool events<select name="showToolEvents" data-server-feature>
+                <option value="true">On</option><option value="false" selected>Off</option>
+              </select></label>
+              <label class="settings-row">Streaming<select name="streamingMessages" data-server-feature>
+                <option value="true">On</option><option value="false" selected>Off</option>
+              </select></label>
+              <label class="settings-check"><input type="checkbox" name="narrateSteps"><span>Narrate steps</span></label>
+              <label class="settings-check"><input type="checkbox" name="intermediateMessages"><span>Intermediate messages</span></label>
+            </fieldset>
+            <div class="notice" id="messages-feature-note" hidden>
+              <div aria-live="polite">
+                <p data-feature-warning="showToolEvents" hidden>Tool events are disabled on the server. This setting takes effect once they are enabled in the server configuration.</p>
+                <p data-feature-warning="streamingMessages" hidden>Streaming is disabled on the server. This setting takes effect once it is enabled in the server configuration.</p>
+              </div>
+            </div>
+          </div>
+          <footer class="settings-actions settings-footer" id="settings-footer" hidden>
+            <button class="primary" type="button" id="settings-save" disabled>Save</button>
+            <button type="button" id="settings-reset" disabled>Discard changes</button>
+            <p id="settings-status" class="settings-status" role="status"></p>
+          </footer>
+          <template id="mcp-server-template">
+            <fieldset class="settings-fields mcp-server">
+              <label class="settings-row"><span data-mcp-caption>Server ID</span><input data-mcp-id type="text" required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,63}" autocomplete="off"></label>
+              <label class="settings-row"><span data-mcp-caption>Description</span><input data-mcp-description required maxlength="240"></label>
+              <label class="settings-row"><span data-mcp-caption>URL</span><input data-mcp-url type="url" required maxlength="2048" placeholder="https://example.com/mcp" autocomplete="off"></label>
+              <div class="settings-actions">
+                <label class="settings-check"><input data-mcp-enabled type="checkbox"><span data-mcp-caption>Enabled</span></label>
+                <button type="button" data-mcp-remove data-mcp-caption>Delete</button>
+              </div>
+            </fieldset>
+          </template>
+        </section>
+      </main>
+    </div>
+    <dialog id="tour" aria-labelledby="tour-title" aria-describedby="tour-copy">
+      <div id="tour-focus"></div>
+      <section id="tour-card">
+        <small id="tour-count"></small>
+        <h2 id="tour-title"></h2>
+        <p id="tour-copy"></p>
+        <div class="tour-actions">
+          <button id="tour-skip">Skip tour</button
+          ><button id="tour-prev">Back</button
+          ><button id="tour-next" class="primary">Next</button>
+        </div>
+      </section>
+    </dialog>
+    <dialog id="stand-connection-dialog" aria-labelledby="stand-connection-title">
+      <form id="stand-connection-form">
+        <div class="dialog-head"><h2 id="stand-connection-title">Model connection</h2></div>
+        <label class="field">API base URL<input type="url" name="baseUrl" placeholder="https://example.com/v1" maxlength="1024" autocomplete="off" required></label>
+        <label class="field">Model ID<input name="modelId" maxlength="200" spellcheck="false" autocomplete="off" required></label>
+        <label class="field">API key<input type="password" name="apiKey" maxlength="4096" autocomplete="off" required></label>
+        <label class="settings-check"><input type="checkbox" name="disableThinking"><span>Disable thinking</span></label>
+        <div class="stand-connection-actions">
+          <div class="settings-actions">
+            <button type="button" id="stand-connection-check">Check connection</button>
+            <p class="settings-status" id="stand-connection-check-status" role="status"></p>
+          </div>
+          <p class="notice">The access check may use your balance.</p>
+          <div class="settings-actions">
+            <button class="primary" type="submit" id="stand-connection-submit" disabled>Connect</button>
+            <button id="stand-connection-cancel" type="button">Cancel</button>
+          </div>
+          <p class="settings-status" id="stand-connection-dialog-status" role="status"></p>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="copy-dialog" aria-labelledby="copy-heading">
+      <form id="copy-form">
+        <div class="dialog-head"><h2 id="copy-heading">New scenario</h2><button type="button" class="ghost" data-dismiss aria-label="Close">×</button></div>
+        <label class="field">Start from<select name="base">
+          <option value="clinic">Find a physician</option>
+          <option value="train">Train timetable</option>
+          <option value="theatre">Theatre listings</option>
+          <option value="doctor" hidden>Budget search</option>
+          <option value="film">Movie night</option>
+          <option value="quick">Quick conversation</option>
+        </select></label>
+        <label class="field">Scenario name<input name="name" required maxlength="70" autocomplete="off"></label>
+        <label class="field">Starting request<textarea name="prompt" required maxlength="3000" rows="3" lang="ru"></textarea></label>
+        <label class="field">Scripted user reply<input name="reply" required maxlength="120" lang="ru"></label>
+        <p class="aux">The copy uses the selected template’s actions and check.</p>
+        <button type="submit" class="primary">Save scenario</button>
+      </form>
+    </dialog>
+    <p class="aux" id="storage-note" role="status" hidden>Run history is available in this tab only.</p>
+    <p class="aux" id="copy-storage-note" role="status" hidden>Personal scenarios are available in this tab only.</p>
+  </body>
+</html>
