@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { activeStandModelLabels, checkStandConnection, checkStandConnectionDraft, saveStandConnection, standConnectionState } from "./stand-connections.mjs";
 import { souzChats } from "./souz-chat.mjs";
 
 const panelDir = fileURLToPath(new URL(".", import.meta.url));
@@ -112,8 +113,21 @@ async function api(request, url) {
   }
   const tester = testers.get(url.searchParams.get("owner") || defaultTester.id);
   if (!tester) throw new RequestError(404, "unknown_tester");
+  if (pathname === "/api/stand-connections/check" && method === "POST")
+    return checkStandConnectionDraft(await requestJson(request), tester.id);
+  const standConnection = pathname.match(/^\/api\/stand-connections(?:\/([a-f0-9-]{36})(\/check)?)?$/);
+  if (standConnection) {
+    const [, id, check] = standConnection;
+    if (check && method === "POST") return checkStandConnection(id);
+    if (method === "GET" && !id) return standConnectionState();
+    if (!check && ((method === "POST" && !id) || (["PUT", "DELETE"].includes(method) && id))) {
+      const body = method === "DELETE" ? undefined : await requestJson(request);
+      return saveStandConnection(method, id, body, tester.id);
+    }
+    throw new RequestError(405, "method_not_allowed");
+  }
   if (method === "GET" && pathname === "/api/bootstrap") {
-    const data = await souz(tester, "/v1/bootstrap");
+    const [data, labels] = await Promise.all([souz(tester, "/v1/bootstrap"), activeStandModelLabels()]);
     const models = data.capabilities.models;
     return {
       user: tester,
@@ -122,7 +136,7 @@ async function api(request, url) {
       features: {showToolEvents:data.features.toolEvents, streamingMessages:data.features.streamingMessages},
       models: models.filter((model) => model.serverManagedKey || model.userManagedKey)
         .map(({provider, model, serverManagedKey, userManagedKey}) => ({
-          provider, model, serverManagedKey, userManagedKey,
+          provider, model, serverManagedKey, userManagedKey, label:labels.get(model),
         })),
       unavailableModels: models.filter((model) => !model.serverManagedKey && !model.userManagedKey)
         .map(({model}) => model),
@@ -236,13 +250,13 @@ const server = createServer(async (request, response) => {
     if (request.method !== "GET") throw new RequestError(405, "method_not_allowed");
     const name = url.pathname === "/" || url.pathname === "/review.html" ? "review.html" : url.pathname.slice(1);
     if (!/^[a-z][a-z0-9.-]*\.(html|css|js|svg)$/.test(name)) throw new RequestError(404, "not_found");
-    const panelScript = name === "live-scenarios.js";
+    const panelScript = ["live-scenarios.js", "stand-connections.js"].includes(name);
     let file = await readFile(join(panelScript ? panelDir : demoDir, name));
     if (name === "review.html") {
       const owner = testers.get(url.searchParams.get("owner")) ?? defaultTester;
       const ownerAttribute = owner.id.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
       file = file.toString().replace("data-workspace-preview", () => 'data-workspace-preview data-local-owner="' + ownerAttribute + '"')
-        .replace('<script src="review.js', '<script src="/live-scenarios.js" defer></script>\n    <script src="review.js');
+        .replace('<script src="review.js', '<script src="/live-scenarios.js" defer></script>\n    <script src="/stand-connections.js" defer></script>\n    <script src="review.js');
     }
     response.writeHead(200, {"Content-Type":mime[name.split(".").at(-1)]});
     response.end(file);

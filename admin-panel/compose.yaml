@@ -7,11 +7,16 @@ services:
   backend:
     image: ${SOUZ_ADMIN_BACKEND_IMAGE:-souz-backend}
     init: true
+    command: ["bash", "/panel-backend-connections.sh"]
     ports: !override
       - "127.0.0.1:${SOUZ_BACKEND_HOST_PORT:-8080}:8080"
     environment:
       SOUZ_FEATURE_TOOL_EVENTS: "true"
       SOUZ_BACKEND_PROXY_TOKEN: ${SOUZ_BACKEND_PROXY_TOKEN:?Set a shared proxy token for Souz and the panel}
+    volumes:
+      - ${SOUZ_PANEL_SOURCE:-.}/admin-panel/backend-connections.sh:/panel-backend-connections.sh:ro
+      - connections:/panel-connections
+      - connection-secrets:/panel-connection-secrets:ro
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/ready"]
       interval: 3s
@@ -32,6 +37,8 @@ services:
       PANEL_STATE: /state/testers.json
       PANEL_DEFAULT_TESTER_ID: ${SOUZ_PANEL_DEFAULT_TESTER_ID:-}
       PANEL_DEFAULT_TESTER_NAME: ${SOUZ_PANEL_DEFAULT_TESTER_NAME:-}
+      PANEL_CONNECTIONS_DIR: /panel-connections
+      PANEL_CONNECTIONS_SECRET_DIR: /panel-connection-secrets
       DEMO_DIR: /demo
     ports:
       - "127.0.0.1:18116:18116"
@@ -39,8 +46,12 @@ services:
       - ${SOUZ_PANEL_SOURCE:-.}/admin-panel:/panel:ro
       - ${SOUZ_PANEL_SOURCE:-.}/docs/proposals/admin-panel-demo:/demo:ro
       - panel-state:/state:ro
+      - connections:/panel-connections
+      - connection-secrets:/panel-connection-secrets
     networks:
       - souz-local
 
 volumes:
   panel-state:
+  connections:
+  connection-secrets:
