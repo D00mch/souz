@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="20" viewBox="0 0 96 20" role="img" aria-label="Союз">
+  <g fill="#171a18" fill-rule="evenodd">
+    <path d="M0 0h19v4H4v12h15v4H0z"/>
+    <path d="M22 0h19v20H22z M26 4v12h11V4z"/>
+    <path d="M44 0h4v8h6V0h19v20H54v-8h-6v8h-4z M58 4v12h11V4z"/>
+    <path d="M76 0h20v20H76v-4h16v-4H81V8h11V4H76z"/>
+  </g>
+</svg>
