@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#ffffff" />
+    <meta name="description" content="Run Souz agent scenarios and inspect execution metrics." />
+    <title>Scenarios · Souz</title>
+    <script src="theme.js?v=1"></script>
+    <link rel="stylesheet" href="lab.css?v=24" />
+    <link rel="stylesheet" href="lab-themes.css?v=3" />
+    <script src="locale.js?v=24" defer></script>
+    <script src="fixtures.js?v=15" defer></script>
+    <script src="metrics.js?v=15" defer></script>
+    <script src="tour.js?v=1" defer></script>
+    <script src="insights.js?v=15" defer></script>
+    <script src="lab.js?v=15" defer></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="identity">
+        <img
+          class="wordmark"
+          src="souz-wordmark.svg"
+          width="96"
+          height="20"
+          alt="Союз"
+        /><span class="slash">/</span><span>Scenarios</span
+        ><span class="slash">/</span
+        ><select id="dataset" aria-label="Scenario dataset">
+          <option value="film">Movie night</option>
+          <option value="doctor">Find a physician</option>
+          <option value="quick">Quick conversation</option>
+          <option value="new">+ New scenario…</option>
+        </select>
+      </div>
+      <div class="top-actions">
+        <span class="stand"><i></i> Demo stand</span
+        ><button id="models-nav">Models</button
+        ><button id="history">History</button
+        ><button id="tour-launch">Tour</button>
+        <span class="langs" role="group" aria-label="Interface language"
+          ><button data-lang="ru" lang="ru">RU</button
+          ><button data-lang="en" lang="en">EN</button></span
+        >
+        <button
+          id="account"
+          aria-label="Personal workspace"
+          aria-haspopup="dialog"
+        >
+          <span class="avatar" aria-hidden="true"></span
+          ><span id="account-name"></span>
+        </button>
+      </div>
+    </header>
+    <div class="layout">
+      <aside id="configuration" aria-label="Prompt configuration">
+        <button id="mobile-config" aria-expanded="false">
+          Configuration <span>⌄</span>
+        </button>
+        <div class="config-inner">
+          <div class="pane-title"><h2>Configuration</h2></div>
+          <div class="config-form">
+            <label class="field"
+              >Model<select id="model">
+                <option value="Stand default">Stand default</option>
+                <option>DeepSeek</option>
+                <option>Qwen</option>
+                <option>GPT-6.2-Sol</option>
+              </select></label
+            >
+            <label class="field"
+              >Fixture behavior<select id="behavior">
+                <option value="recorded">Recorded responses</option>
+                <option value="pass">Correct response</option>
+                <option value="fail">Mismatched response</option>
+              </select></label
+            >
+            <div class="field">
+              Tools
+              <div class="tags" id="tools"></div>
+            </div>
+            <label class="field divided"
+              >Developer message<textarea
+                id="prompt"
+                rows="5"
+                maxlength="8000"
+                spellcheck="false"
+              ></textarea>
+            </label>
+            <label class="field"
+              >User message<textarea
+                id="template"
+                rows="3"
+                maxlength="3000"
+                spellcheck="false"
+              ></textarea>
+            </label>
+            <div class="field">
+              Variables
+              <div class="tags"><code>{{input}}</code></div>
+            </div>
+            <div class="field divided">
+              Grader
+              <div id="grader"></div>
+            </div>
+            <details class="environment">
+              <summary>Test environment</summary>
+              <label class="field"
+                >Skill bundle<input
+                  id="bundle-file"
+                  type="file"
+                  accept=".zip"
+                  hidden
+              /></label>
+              <span id="bundle-name" class="file-name"></span>
+              <button type="button" id="choose-bundle">Choose ZIP</button>
+              <label class="field"
+                >MCP profile<select id="mcp-profile">
+                  <option value="standard">Stand fixtures</option>
+                  <option value="isolated">Isolated fixtures</option>
+                </select></label
+              >
+              <p class="aux">Demo settings. Only the archive name is saved.</p>
+            </details>
+            <p class="muted note">
+              Simulated outputs use fixture data. Each run saves its prompt and
+              model.
+            </p>
+          </div>
+        </div>
+      </aside>
+      <main>
+        <div class="dataset-head">
+          <div class="dataset-heading">
+            <h1>Examples</h1>
+            <span id="count" class="count"></span>
+          </div>
+          <div class="actions">
+            <button id="add">+ Add row</button><button id="grade">Grade</button
+            ><button id="run" class="primary">▷ Run dataset</button>
+          </div>
+        </div>
+        <div class="viewbar">
+          <div
+            id="filters"
+            class="filters"
+            role="group"
+            aria-label="Filter examples"
+          ></div>
+          <span id="summary" class="muted"></span>
+        </div>
+        <div
+          class="table-wrap"
+          role="region"
+          aria-label="Dataset examples"
+          tabindex="0"
+        >
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">#</th>
+                <th scope="col">Input</th>
+                <th scope="col">Expected</th>
+                <th scope="col">Observed output</th>
+                <th scope="col">Grade</th>
+                <th scope="col">Feedback</th>
+              </tr>
+            </thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </div>
+        <section id="inspector" aria-label="Example inspector" hidden></section>
+      </main>
+    </div>
+
+    <main id="models-page" hidden>
+      <div class="dataset-head">
+        <h1>Model statistics</h1>
+        <button id="back-examples">Back to examples</button>
+      </div>
+      <div class="stats-controls">
+        <label
+          >Scenario
+          <select id="stats-scenario"></select
+        ></label>
+        <label
+          >Runs
+          <select id="stats-batch"></select
+        ></label>
+        <button id="compare" class="primary">Compare 3 models</button>
+      </div>
+      <div
+        class="table-wrap"
+        tabindex="0"
+        role="region"
+        aria-label="Sortable model statistics"
+      >
+        <table class="stats-grid">
+          <thead id="stats-head"></thead>
+          <tbody id="stats-body"></tbody>
+        </table>
+      </div>
+      <p class="stats-note" id="stats-note"></p>
+      <details class="rates">
+        <summary>Illustrative USD rates per million tokens</summary>
+        <div id="rates"></div>
+      </details>
+      <div id="comparison-progress" class="stats-note" role="status"></div>
+    </main>
+    <dialog id="new-scenario">
+      <form id="new-scenario-form">
+        <div class="dialog-head">
+          <h2>New scenario</h2>
+          <button type="button" data-close aria-label="Close">×</button>
+        </div>
+        <label class="field"
+          >Scenario name<input name="name" maxlength="70" required
+        /></label>
+        <label class="field"
+          >Start from<select name="base">
+            <option value="doctor">Find a physician</option>
+            <option value="film">Movie night</option>
+            <option value="quick">Quick conversation</option>
+          </select></label
+        >
+        <p class="aux">
+          Copy the examples and grader, then edit the prompt and rows in your
+          own scenario.
+        </p>
+        <button type="submit" class="primary">Create scenario</button>
+      </form>
+    </dialog>
+    <dialog id="account-dialog" aria-labelledby="account-title">
+      <img
+        class="entry-wordmark"
+        src="souz-wordmark.svg"
+        width="96"
+        height="20"
+        alt="Союз"
+      />
+      <div class="dialog-head">
+        <h2 id="account-title">Your workspace</h2>
+        <button id="account-close" data-close aria-label="Close">×</button>
+      </div>
+      <p class="aux">
+        Choose a sample profile to try scenarios and keep your own settings and
+        runs in this browser.
+      </p>
+      <div class="account-heading">
+        <h3>Enter the demo as</h3>
+        <span class="langs" role="group" aria-label="Interface language"
+          ><button data-lang="ru" lang="ru">RU</button
+          ><button data-lang="en" lang="en">EN</button></span
+        >
+      </div>
+      <div class="account-choices">
+        <button data-person="alex"><span class="avatar">A</span>Alex</button
+        ><button data-person="sam"><span class="avatar">S</span>Sam</button>
+      </div>
+      <p class="aux">
+        To try both profiles side by side, open a second tab and choose the
+        other person.
+      </p>
+    </dialog>
+    <dialog id="tour" aria-labelledby="tour-title" aria-describedby="tour-copy">
+      <div id="tour-focus"></div>
+      <section id="tour-card">
+        <small id="tour-count"></small>
+        <h2 id="tour-title"></h2>
+        <p id="tour-copy"></p>
+        <div class="tour-actions">
+          <button id="tour-skip">Skip tour</button
+          ><button id="tour-prev">Back</button
+          ><button id="tour-next" class="primary">Next</button>
+        </div>
+      </section>
+    </dialog>
+    <dialog id="add-dialog">
+      <form id="add-form">
+        <div class="dialog-head">
+          <h2>Add example</h2>
+          <button type="button" data-close aria-label="Close">×</button>
+        </div>
+        <label class="field"
+          >Input<textarea
+            name="input"
+            rows="2"
+            required
+            maxlength="360"
+          ></textarea>
+        </label>
+        <label class="field"
+          ><span id="reply-label">Scripted user reply</span
+          ><input name="reply" required maxlength="120"
+        /></label>
+        <label class="field"
+          ><span id="expected-label">Expected output</span
+          ><textarea
+            name="expected"
+            required
+            maxlength="1000"
+            rows="2"
+          ></textarea>
+        </label>
+        <button class="primary" type="submit">Add example</button>
+      </form>
+    </dialog>
+    <dialog id="history-dialog">
+      <div class="dialog-head">
+        <h2>Run history</h2>
+        <button data-close aria-label="Close history">×</button>
+      </div>
+      <div id="history-list"></div>
+    </dialog>
+    <div class="sr" id="announce" role="status"></div>
+  </body>
+</html>
