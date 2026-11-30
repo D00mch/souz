@@ -31,6 +31,8 @@ class EffectiveSettingsResolverTest {
     fun `selects the default model with at most one stored key listing`() = runTest {
         val named = "test-chat"
         val cases = listOf(
+            Case("removed-model", selected = QwenMax.alias, listings = 1),
+            Case("removed-model", selected = named, listings = 1, named = true),
             Case(null, selected = named, saved = named, listings = 1, newUser = true, named = true),
             Case(QwenMax.alias, selected = named, listings = 1, named = true),
             Case(null, selected = named, saved = named, listings = 1, newUser = true, named = true, language = "en"),
@@ -84,7 +86,7 @@ class EffectiveSettingsResolverTest {
         }
         cases.forEachIndexed { index, case -> assertEquals(case, resolve(case), "Selection case $index") }
         assertFailsWith<BackendV1Exception> {
-            resolve(Case("removed-model", selected = named, listings = 0))
+            resolve(Case(null, requestModel = "removed-model", selected = named, listings = 0))
         }
     }
 

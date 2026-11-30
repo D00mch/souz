@@ -86,7 +86,8 @@ class EffectiveSettingsResolver(
                 ?: baseSettingsProvider.requestTimeoutMillis
         )
         val defaultModel = normalizeModel(
-            model = requestOverrides?.defaultModel ?: persisted.defaultModel ?: baseSettingsProvider.configuredChatModel?.alias,
+        val savedModel = persisted.defaultModel?.takeIf { it in namedModelNames || findLLMModel(it) != null }
+            model = requestOverrides?.defaultModel ?: savedModel ?: baseSettingsProvider.configuredChatModel?.alias,
             userManagedProviders = providers,
         )
         val enabledTools = normalizeEnabledTools(requestOverrides?.enabledTools ?: persisted.enabledTools, availableToolNames)
