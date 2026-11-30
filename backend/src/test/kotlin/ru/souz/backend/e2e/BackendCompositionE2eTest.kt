@@ -39,7 +39,7 @@ class BackendCompositionE2eTest {
             val body = restJsonMapper.readTree(request.body.toByteArray())
             assertEquals("shared-model", body["model"].asText())
             val stream = body["stream"].asBoolean()
-            val reply = """{"choices":[{"index":0,"message":{"role":"assistant","content":"named answer"},"delta":{"role":"assistant","content":"named answer"},"finish_reason":"stop"}],"created":1}"""
+            val reply = """{"choices":[{"index":0,"message":{"role":"assistant","content":"named answer"},"delta":{"role":"assistant","content":"named answer"},"finish_reason":"stop"}],"created":1,"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}"""
             respond(
                 if (stream) "data: $reply\n\ndata: [DONE]\n\n" else reply,
                 headers = headersOf(HttpHeaders.ContentType, if (stream) "text/event-stream" else "application/json"),
@@ -88,9 +88,18 @@ class BackendCompositionE2eTest {
             val socketChat = createPublicChat(userId, requestId = "ws-override")
             withPublicSocket(socketChat) { socket ->
                 socket.send(Frame.Text(messageFrame(socketChat, userId, "named-ws").replace(E2E_MODEL.alias, "test-chat")))
-                assertEquals("accepted", readJson(socket)["status"].asText())
+                val ack = readJson(socket)
+                assertEquals("accepted", ack["status"].asText())
                 assertEquals("thread.status", readJson(socket)["type"].asText())
                 assertEquals("thread.completed", readJson(socket)["type"].asText())
+                val execution = client.get(BackendHttpRoutes.execution(socketChat, ack["thread"]["id"].asText())) {
+                    trusted(userId)
+                }
+                assertEquals(HttpStatusCode.OK, execution.status)
+                val result = execution.jsonBody()
+                assertEquals("completed", result["status"].asText())
+                assertEquals("test-chat", result["model"].asText())
+                assertTrue(result["usage"]["totalTokens"].asInt() > 0)
             }
             withPeerBackend { peer ->
                 val persisted = peer.json.readTree(peer.client.get(BackendHttpRoutes.ONBOARDING_STATE) { trusted(userId) }.bodyAsText())
@@ -532,6 +541,7 @@ class BackendCompositionE2eTest {
             "/v1/chats/{chatId}/messages" to setOf("get", "post"),
             "/v1/chats/{chatId}/events" to setOf("get"),
             "/v1/chats/{chatId}/cancel-active" to setOf("post"),
+            "/v1/chats/{chatId}/executions/{executionId}" to setOf("get"),
             "/v1/chats/{chatId}/executions/{executionId}/cancel" to setOf("post"),
             "/v1/options/{optionId}/answer" to setOf("post"),
         )

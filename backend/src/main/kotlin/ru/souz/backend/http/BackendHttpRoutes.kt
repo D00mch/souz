@@ -37,12 +37,13 @@ internal object BackendHttpRoutes {
     const val CHAT_WS_PATTERN = "$CHATS/$CHAT_ID_PARAMETER/ws"
     const val CHAT_THREAD_PATTERN = "$CHATS/$CHAT_ID_PARAMETER/threads/$THREAD_ID_PARAMETER"
     const val CHAT_CANCEL_ACTIVE_PATTERN = "$CHATS/$CHAT_ID_PARAMETER/cancel-active"
-    const val CHAT_EXECUTION_CANCEL_PATTERN =
-        "$CHATS/$CHAT_ID_PARAMETER/executions/$EXECUTION_ID_PARAMETER/cancel"
+    const val CHAT_EXECUTION_PATTERN = "$CHATS/$CHAT_ID_PARAMETER/executions/$EXECUTION_ID_PARAMETER"
+    const val CHAT_EXECUTION_CANCEL_PATTERN = "$CHAT_EXECUTION_PATTERN/cancel"
     const val OPTION_ANSWER_PATTERN = "$OPTIONS/$OPTION_ID_PARAMETER/answer"
 
     fun providerKey(provider: String): String = "$PROVIDER_KEYS/$provider"
 
+    fun execution(chatId: Any, executionId: Any): String = "$CHATS/$chatId/executions/$executionId"
     fun chatMessages(chatId: Any): String = "$CHATS/$chatId/messages"
 
 
