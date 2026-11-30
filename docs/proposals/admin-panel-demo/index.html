@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Scenarios · Souz</title>
+    <script>
+      // Keep bookmarks from the earlier dataset concept working.
+      const destination = /^#(?:models$|scenario\/|run\/)/.test(location.hash) ? "dataset.html" : "review.html";
+      location.replace(destination + location.search + location.hash);
+    </script>
+  </head>
+  <body><a href="review.html">Open Souz Scenarios</a></body>
+</html>
