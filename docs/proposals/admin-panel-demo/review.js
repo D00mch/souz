@@ -6,6 +6,7 @@ language = settings.language || (["en", "ru"].includes(reviewLanguage) ? reviewL
 applyLanguage();
 
 const trigger = document.querySelector("#scenario-trigger");
+const scenarioValue = document.querySelector("#scenario-value");
 const list = document.querySelector("#scenario-options");
 const options = [...list.querySelectorAll('[role="option"]')];
 const peek = document.querySelector("#scenario-peek");
@@ -33,12 +34,14 @@ function positionPeek() {
   let maxHeight = innerHeight - 2 * margin;
   let placeAbove = false;
   if (!beside) {
-    const top = Math.min(trigger.getBoundingClientRect().top, box.top);
-    const below = innerHeight - box.bottom - gap - margin;
+    const triggerBox = trigger.getBoundingClientRect();
+    const top = Math.min(triggerBox.top, box.top);
+    const bottom = Math.max(triggerBox.bottom, box.bottom);
+    const below = innerHeight - bottom - gap - margin;
     const above = top - margin - gap;
     placeAbove = above > below;
     maxHeight = Math.max(0, placeAbove ? above : below);
-    y = placeAbove ? top - gap : box.bottom + gap;
+    y = placeAbove ? top - gap : bottom + gap;
   }
   peek.style.width = width + "px";
   peek.style.maxHeight = maxHeight + "px";
@@ -75,17 +78,34 @@ function preview(option, from) {
   anchor.setAttribute("aria-describedby", peek.id);
   positionPeek();
 }
-function highlight(option, show = true) {
+function highlight(option, show = true, reveal = false) {
   active.classList.remove("active");
   active = option;
   active.classList.add("active");
   trigger.setAttribute("aria-activedescendant", active.id);
+  if (reveal) {
+    const row = active.getBoundingClientRect();
+    const viewport = list.getBoundingClientRect();
+    if (row.top < viewport.top) list.scrollTop -= viewport.top - row.top + 3;
+    else if (row.bottom > viewport.bottom) list.scrollTop += row.bottom - viewport.bottom + 3;
+  }
   if (show) preview(active, active);
+}
+function positionScenarioList() {
+  if (list.hidden) return;
+  const {top, bottom} = list.parentElement.getBoundingClientRect();
+  const availableBelow = innerHeight - bottom - 12;
+  const availableAbove = top - 12;
+  const above = availableBelow < 135 && availableAbove > availableBelow;
+  list.classList.toggle("opens-above", above);
+  list.style.setProperty("--scenario-list-space", Math.max(0, above ? availableAbove : availableBelow) + "px");
+  positionPeek();
 }
 function openList(keyboard = false) {
   list.hidden = false;
   trigger.setAttribute("aria-expanded", "true");
-  highlight(selected.hidden ? options.find((o) => !o.hidden) : selected, keyboard);
+  positionScenarioList();
+  highlight(selected.hidden ? options.find((o) => !o.hidden) : selected, keyboard, true);
 }
 function closeList() {
   list.hidden = true;
@@ -104,7 +124,7 @@ function selectOption(option, record = null) {
   document.querySelector("#compound-mode").setAttribute("aria-pressed", String(compound));
   if (!compound) lastSimple = selected;
   selected.setAttribute("aria-selected", "true");
-  trigger.textContent = selected.textContent;
+  scenarioValue.textContent = selected.textContent;
   closeList();
   renderLaunch();
   if (reviewRuns.size) rememberActive(reviewRuns, selected.dataset.scenario);
@@ -159,7 +179,7 @@ trigger.onkeydown = (e) => {
               index + (e.key === "ArrowDown" ? 1 : -1),
             ),
           );
-  highlight(visible[next]);
+  highlight(visible[next], true, true);
 };
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && (!list.hidden || !peek.hidden)) {
@@ -173,8 +193,8 @@ function closeOutside(e) {
 document.addEventListener("pointerdown", closeOutside);
 document.addEventListener("focusin", closeOutside);
 window.addEventListener("blur", closeList);
-window.addEventListener("resize", positionPeek);
-document.addEventListener("scroll", positionPeek, {
+window.addEventListener("resize", positionScenarioList);
+document.addEventListener("scroll", positionScenarioList, {
   capture: true,
   passive: true,
 });
@@ -391,7 +411,7 @@ function setReviewLanguage(next) {
   language = next;
   applyLanguage();
   renderSectionTitle();
-  trigger.textContent = selected.textContent;
+  scenarioValue.textContent = selected.textContent;
   if (anchor) preview(list.hidden ? selected : active, anchor);
   delete messages.dataset.run;
   replyInput.setCustomValidity("");
@@ -409,31 +429,33 @@ function renderRunMetrics(run) {
   const usageVersion = [run.id, run.state, run.calls.length, run.liveTurns?.length, language].join("/");
   if (metrics.dataset.version === usageVersion) return;
   metrics.dataset.version = usageVersion;
+  const callList = document.querySelector("#review-call-list");
+  const previous = callList.querySelector(".table-wrap");
+  const scrollLeft = metrics.dataset.run === run.id ? previous?.scrollLeft ?? 0 : 0;
+  const keepFocus = !!previous && document.activeElement === previous;
+  metrics.dataset.run = run.id;
   if (run.live) {
     renderLiveUsage(run);
-    return;
-  }
-  document.querySelector("#review-tokens").textContent = numberText(
-    run.calls.length ? sumKnown(run.calls.flatMap((c) => [c.inputTokens, c.outputTokens])) : 0,
-  );
-  document.querySelector("#review-cost").textContent = money(
-    run.calls.length ? sumKnown(run.calls.map((c) => estimatedCost(c, run.rateCard))) : 0,
-  );
-  document.querySelector("#review-call-count").textContent =
-    "(" + run.calls.length + ")";
-  const callList = document.querySelector("#review-call-list");
-  if (run.calls.length) {
-    const scrollLeft = callList.querySelector(".table-wrap")?.scrollLeft ?? 0;
-    callList.innerHTML = renderCallTable(run);
-    const tableViewport = callList.querySelector(".table-wrap");
-    tableViewport.tabIndex = 0;
-    tableViewport.setAttribute("role", "region");
-    tableViewport.setAttribute("aria-label", t("LLM calls"));
-    tableViewport.scrollLeft = scrollLeft;
   } else {
-    callList.textContent = t(isTerminal(run)
+    document.querySelector("#review-tokens").textContent = numberText(
+      run.calls.length ? sumKnown(run.calls.flatMap((c) => [c.inputTokens, c.outputTokens])) : 0,
+    );
+    document.querySelector("#review-cost").textContent = money(
+      run.calls.length ? sumKnown(run.calls.map((c) => estimatedCost(c, run.rateCard))) : 0,
+    );
+    document.querySelector("#review-call-count").textContent = "(" + run.calls.length + ")";
+    if (run.calls.length) callList.innerHTML = renderCallTable(run);
+    else callList.textContent = t(isTerminal(run)
       ? "Stopped before the first LLM call."
       : "Waiting for the first simulated LLM call.");
+  }
+  const tableViewport = callList.querySelector(".table-wrap");
+  if (tableViewport) {
+    tableViewport.tabIndex = 0;
+    tableViewport.setAttribute("role", "region");
+    tableViewport.setAttribute("aria-label", t(run.live ? "Usage by turn" : "LLM calls"));
+    tableViewport.scrollLeft = scrollLeft;
+    if (keepFocus) tableViewport.focus({preventScroll:true});
   }
 }
 
@@ -698,6 +720,10 @@ suggestReply.onclick = () => {
   replyInput.dispatchEvent(new Event("input"));
   replyInput.focus();
 };
+function openPanelDialog(dialog, opener) {
+  opener.focus();
+  dialog.showModal();
+}
 readCopies();
 if (liveOwner && manualChat) scheduleStep(manualChat);
 sequenceKeys = sequenceKeys.filter((key) => Object.hasOwn(scenarios, key) && key !== "sequence");

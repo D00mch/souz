@@ -221,11 +221,16 @@ window.addEventListener("storage", (e) => {
 
 const guideKey = "souz.review.v1." + demoActor + ".tour";
 const reviewGuide = setupTour([
-  ["#scenario-trigger", "Choose a scenario", "Hover over a scenario to read its task. Select it to see the conversation before the first model call."],
-  [".launch-actions", "Run a conversation", "Start the demo and reply in Russian, or enable scripted replies. The run records the conversation and each model call."],
+  ["#scenario-trigger", "Choose a scenario", "Open the list and choose a scenario to see the conversation before the first model call."],
+  [".launch-actions", "Run a conversation", liveOwner
+    ? "Run a scenario on the selected model. Reply yourself or turn on scripted replies."
+    : "Start the demo and reply in Russian, or enable scripted replies. The run records the conversation and each model call."],
   ["#create-copy", "Make a personal copy", "Choose a template, name your scenario and edit the first message and scripted reply."],
+  ...(liveOwner ? [["#open-chat", "Chat", "Use Chat to choose a model, send your own message and inspect the response and usage."]] : []),
   ["#open-history", "Reopen a run", "History keeps completed and stopped runs. Open one to inspect its messages, measurements and settings."],
-  ["#open-models", "Compare models", "Compare the same scenarios across three demo models. Check the results when you want a success rate."],
+  ["#open-models", "Compare models", liveOwner
+    ? "Statistics compares recorded scenario runs by model. Filter by scenario to compare the same task."
+    : "Compare the same scenarios across three demo models. Check the results when you want a success rate."],
 ], () => {
   navigateReview("scenarios");
   if (selected.dataset.scenario === "sequence") selectOption(lastSimple);

@@ -55,7 +55,7 @@ function fillCopyFields(scenario) {
   copyForm.elements.prompt.value = turns[0];
   copyForm.elements.reply.value = turns[1];
 }
-function showCopyEditor(edit) {
+function showCopyEditor(edit, opener) {
   const key = selected.dataset.scenario;
   const scenario = scenarios[key];
   editingCopy = edit ? key : null;
@@ -66,11 +66,12 @@ function showCopyEditor(edit) {
   fillCopyFields(scenario);
   for (const input of copyForm.elements) input.setCustomValidity?.("");
   document.querySelector("#copy-heading").textContent = t(edit ? "Edit copy" : "New scenario");
-  copyDialog.showModal();
-  copyForm.elements.name.focus();
+  if (liveOwner)
+    document.querySelector("#copy-template-note").textContent = t("Later scripted messages come from the selected template.");
+  openPanelDialog(copyDialog, opener);
 }
-document.querySelector("#create-copy").onclick = () => showCopyEditor(false);
-document.querySelector("#edit-copy").onclick = () => showCopyEditor(true);
+document.querySelector("#create-copy").onclick = (event) => showCopyEditor(false, event.currentTarget);
+document.querySelector("#edit-copy").onclick = (event) => showCopyEditor(true, event.currentTarget);
 copyForm.elements.base.onchange = () => {
   fillCopyFields(scenarios[copyForm.elements.base.value]);
   copyForm.elements.reply.setCustomValidity("");
@@ -109,7 +110,7 @@ copyForm.onsubmit = (e) => {
 window.addEventListener("storage", (e) => {
   if (!e.key?.startsWith(copyPrefix) || !e.newValue) return;
   readCopies();
-  trigger.textContent = selected.textContent;
+  scenarioValue.textContent = selected.textContent;
   renderLaunch();
   if (!historyView.hidden) renderHistory();
   if (!statisticsView.hidden) renderAnalysis();

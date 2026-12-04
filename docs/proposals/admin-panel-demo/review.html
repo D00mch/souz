@@ -5,19 +5,19 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Scenarios · Souz</title>
     <script src="theme.js?v=2"></script>
-    <link rel="stylesheet" href="lab.css?v=37" />
+    <link rel="stylesheet" href="lab.css?v=38" />
     <link rel="stylesheet" href="lab-themes.css?v=3" />
-    <script src="locale.js?v=40" defer></script>
+    <script src="locale.js?v=41" defer></script>
     <script src="fixtures.js?v=18" defer></script>
     <script src="metrics.js?v=25" defer></script>
     <script src="review-flows.js?v=18" defer></script>
     <script src="review-history.js?v=25" defer></script>
     <script src="review-workspace.js?v=30" defer></script>
-    <script src="tour.js?v=16" defer></script>
-    <script src="review-library.js?v=24" defer></script>
+    <script src="tour.js?v=17" defer></script>
+    <script src="review-library.js?v=25" defer></script>
     <script src="review-delivery.js?v=23" defer></script>
-    <script src="review-analysis.js?v=26" defer></script>
-    <script src="review.js?v=27" defer></script>
+    <script src="review-analysis.js?v=27" defer></script>
+    <script src="review.js?v=28" defer></script>
   </head>
   <body>
     <header class="topbar">
@@ -67,12 +67,12 @@
               type="button"
               id="scenario-trigger"
               role="combobox"
-              aria-labelledby="scenario-label"
+              aria-labelledby="scenario-label scenario-value"
               aria-controls="scenario-options"
               aria-haspopup="listbox"
               aria-expanded="false"
             >
-              Find a physician
+              <span id="scenario-value">Find a physician</span>
             </button>
             <div
               id="scenario-options"
@@ -321,8 +321,8 @@
                   <div id="provider-options" role="group" aria-label="Provider"></div>
                   <label class="settings-row"><span><span>API key</span><span id="editing-provider"></span></span><input id="provider-key" type="password" required maxlength="4096" autocomplete="off" spellcheck="false" disabled></label>
                   <div class="settings-actions">
-                    <button type="submit" id="provider-save" disabled>Save key</button>
-                    <button type="button" id="provider-remove" disabled>Delete</button>
+                    <button type="submit" id="provider-save" aria-label="Save provider key" disabled>Save</button>
+                    <button type="button" id="provider-remove" aria-label="Delete provider key" disabled>Delete</button>
                     <p id="provider-status" class="settings-status" role="status"></p>
                   </div>
                 </form>
@@ -460,8 +460,8 @@
     </dialog>
     <dialog id="stand-connection-dialog" aria-labelledby="stand-connection-title">
       <form id="stand-connection-form">
-        <div class="dialog-head"><h2 id="stand-connection-title">Model connection</h2></div>
-        <label class="field">API base URL<input type="url" name="baseUrl" placeholder="https://example.com/v1" maxlength="1024" autocomplete="off" required></label>
+        <div class="dialog-head"><h2 id="stand-connection-title">Model connection</h2><button type="button" class="ghost" data-dismiss aria-label="Close">×</button></div>
+        <label class="field">API base URL<input type="url" name="baseUrl" placeholder="https://example.com/v1" maxlength="1024" autocomplete="off" required autofocus></label>
         <label class="field">Model ID<input name="modelId" maxlength="200" spellcheck="false" autocomplete="off" required></label>
         <label class="field">API key<input type="password" name="apiKey" maxlength="4096" autocomplete="off" required></label>
         <label class="settings-check"><input type="checkbox" name="disableThinking"><span>Disable thinking</span></label>
@@ -473,7 +473,7 @@
           <p class="notice">The access check may use your balance.</p>
           <div class="settings-actions">
             <button class="primary" type="submit" id="stand-connection-submit" disabled>Connect</button>
-            <button id="stand-connection-cancel" type="button">Cancel</button>
+            <button id="stand-connection-cancel" type="button" data-dismiss>Cancel</button>
           </div>
           <p class="settings-status" id="stand-connection-dialog-status" role="status"></p>
         </div>
@@ -490,11 +490,14 @@
           <option value="film">Movie night</option>
           <option value="quick">Quick conversation</option>
         </select></label>
-        <label class="field">Scenario name<input name="name" required maxlength="70" autocomplete="off"></label>
+        <label class="field">Scenario name<input name="name" required maxlength="70" autocomplete="off" autofocus></label>
         <label class="field">Starting request<textarea name="prompt" required maxlength="3000" rows="3" lang="ru"></textarea></label>
         <label class="field">Scripted user reply<input name="reply" required maxlength="120" lang="ru"></label>
-        <p class="aux">The copy uses the selected template’s actions and check.</p>
-        <button type="submit" class="primary">Save scenario</button>
+        <p class="aux" id="copy-template-note">The copy uses the selected template’s actions and check.</p>
+        <div class="settings-actions">
+          <button type="submit" class="primary">Save scenario</button>
+          <button type="button" data-dismiss>Cancel</button>
+        </div>
       </form>
     </dialog>
     <p class="aux" id="storage-note" role="status" hidden>Run history is available in this tab only.</p>

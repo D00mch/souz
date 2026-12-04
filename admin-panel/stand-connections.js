@@ -111,7 +111,7 @@ async function loadStandConnections() {
   }
 }
 
-function openStandConnection(item) {
+function openStandConnection(opener, item) {
   editingStandConnection = item?.id;
   standForm.reset();
   standFormStatus.textContent = "";
@@ -121,7 +121,7 @@ function openStandConnection(item) {
     standForm.elements.modelId.value = item.modelId;
     standForm.elements.disableThinking.checked = item.disableThinking;
   }
-  standDialog.showModal();
+  openPanelDialog(standDialog, opener);
 }
 
 function setStandBusy(busy) {
@@ -168,6 +168,7 @@ standCheck.onclick = async () => {
 async function runStandAction(method, id, body, check = false) {
   if (standBusy) return;
   const status = standDialog.open ? standFormStatus : standStatus;
+  let savedFromDialog = false;
   setStandBusy(true);
   status.textContent = t(check ? "Checking access…" : "Saving connection…");
   try {
@@ -182,18 +183,25 @@ async function runStandAction(method, id, body, check = false) {
       status.textContent = t("Model responded.");
       return;
     }
-    if (standDialog.open) standDialog.close();
+    if (standDialog.open) {
+      savedFromDialog = true;
+      standDialog.close();
+    }
     standStatus.textContent = t(method === "DELETE" ? "Removal saved." : "Connection saved.");
     await loadStandConnections().catch(() => {});
   } catch {
     status.textContent = t("Connection request failed.");
   } finally {
     setStandBusy(false);
+    if (savedFromDialog) {
+      const edit = [...standList.querySelectorAll('[data-action="edit"]:enabled')]
+        .find((button) => button.dataset.id === id);
+      (edit ?? standAdd).focus();
+    }
   }
 }
 
-standAdd.onclick = () => openStandConnection();
-document.querySelector("#stand-connection-cancel").onclick = () => standDialog.close();
+standAdd.onclick = () => openStandConnection(standAdd);
 standDialog.addEventListener("cancel", (event) => { if (standBusy) event.preventDefault(); });
 standDialog.addEventListener("close", () => {
   standForm.reset();
@@ -215,7 +223,7 @@ standList.onclick = (event) => {
   const item = standItems.find(({id}) => id === button.dataset.id);
   if (!item) return;
   if (button.dataset.action === "check") void runStandAction("POST", item.id, undefined, true);
-  if (button.dataset.action === "edit") openStandConnection(item);
+  if (button.dataset.action === "edit") openStandConnection(button, item);
   if (button.dataset.action === "delete" && confirm(t("Delete this connection?")))
     void runStandAction("DELETE", item.id);
 };

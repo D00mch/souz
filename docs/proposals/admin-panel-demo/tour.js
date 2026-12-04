@@ -3,9 +3,17 @@
 function setupTour(tourSteps, onStart, onClose) {
   const $ = (selector) => document.querySelector(selector);
   let tourIndex = 0;
+  function renderStep() {
+    const [, title, copy] = tourSteps[tourIndex];
+    $("#tour-count").textContent = tourIndex + 1 + " / " + tourSteps.length;
+    $("#tour-title").textContent = t(title);
+    $("#tour-copy").textContent = t(copy);
+    $("#tour-prev").disabled = tourIndex === 0;
+    $("#tour-next").textContent = t(tourIndex === tourSteps.length - 1 ? "Done" : "Next");
+  }
   function placeTour() {
     if (!$("#tour").open) return;
-    const [selector, title, copy] = tourSteps[tourIndex];
+    const [selector] = tourSteps[tourIndex];
     const target = $(selector);
     target.scrollIntoView({ block: "nearest", inline: "nearest" });
     const rect = target.getBoundingClientRect(),
@@ -17,13 +25,7 @@ function setupTour(tourSteps, onStart, onClose) {
       width: rect.width + 6 + "px",
       height: rect.height + 6 + "px",
     });
-    $("#tour-count").textContent = tourIndex + 1 + " / " + tourSteps.length;
-    $("#tour-title").textContent = t(title);
-    $("#tour-copy").textContent = t(copy);
-    $("#tour-prev").disabled = tourIndex === 0;
-    $("#tour-next").textContent = t(
-      tourIndex === tourSteps.length - 1 ? "Done" : "Next",
-    );
+    renderStep();
     card.style.left =
       Math.max(8, Math.min(rect.left, innerWidth - card.offsetWidth - 8)) + "px";
     card.style.top =
@@ -41,6 +43,7 @@ function setupTour(tourSteps, onStart, onClose) {
     onStart();
     tourIndex = 0;
     const el = $("#tour");
+    renderStep();
     el.showModal();
     requestAnimationFrame(placeTour);
     $("#tour-next").focus();

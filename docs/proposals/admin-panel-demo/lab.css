@@ -33,6 +33,10 @@ input {
   font: inherit;
   color: inherit;
 }
+[data-workspace-preview] :is(input, textarea)::placeholder {
+  color: var(--soft);
+  opacity: 1;
+}
 button,
 select,
 summary {
@@ -527,7 +531,7 @@ button.primary:hover {
   line-height: 1;
 }
 #scenario-options {
-  max-height: min(52vh, 22rem);
+  max-height: min(52dvh, 22rem, var(--scenario-list-space, 22rem));
   overflow-y: auto;
 }
 #scenario-options [role="option"], #scenario-trigger {
@@ -862,6 +866,9 @@ button.primary:hover {
 #review-call-list .metrics-table {
   min-width: 700px;
 }
+[data-local-owner] #review-call-list .metrics-table {
+  min-width: 100%;
+}
 #review-call-list th,
 #review-call-list td {
   padding: 6px 8px;
@@ -897,6 +904,12 @@ button.primary:hover {
   border: solid var(--soft);
   border-width: 0 1.5px 1.5px 0;
 }
+#scenario-value {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 #scenario-options,
 #scenario-peek {
   border: 1px solid var(--line);
@@ -909,6 +922,9 @@ button.primary:hover {
   inset: calc(100% + 4px) 0 auto;
   padding: 3px;
   z-index: 2;
+}
+#scenario-options.opens-above {
+  inset: auto 0 calc(100% + 4px);
 }
 #scenario-options [role="option"] {
   display: flex;
@@ -1755,6 +1771,7 @@ dialog .field {
 }
 .account-heading {
   justify-content: space-between;
+  flex-wrap: wrap;
   margin: 18px 0 7px;
 }
 .account-heading h3 {
