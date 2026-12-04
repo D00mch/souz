@@ -47,6 +47,8 @@ The model list comes from bootstrap for the selected owner. The primary model pi
 
 Launch a scenario from Scenarios. The panel creates the chat over HTTP, then uses the same WebSocket contract as Bruno for history, turn submission, cancellation and client tool replies. Scripted runs send all turns; manual runs pause for user replies. A compound run uses one Souz chat. The run inspector shows the model's final reply and reads stored execution usage through the trusted HTTP API. The browser stores the run index for each tester. Souz persists the conversation and execution records in PostgreSQL. [Bruno flow](../docs/public-souz-contract/bruno/README.md)
 
+The panel opens on **Chat**, where you can send arbitrary text to the selected tester's agent and follow up in the same Souz conversation. **New chat** starts a fresh conversation and unlocks model selection. Refreshing the same tab restores the conversation, model selection and any unsent text. In **Chat** and **Scenarios**, the inspector below the transcript shows the trace and reported usage.
+
 The panel responds to client catalogue discovery with its empty catalogue. Search Skills, client tool providers and delivery channels are configured on the stand. The Kotlin evaluation suite supplies search and delivery fixtures inside its own harness. The inspector highlights requests for device tools when the panel has no tool for the action. [Model scenario tests](../backend/docs/agent-scenario-tests.md)
 
 ## Souz user settings API

@@ -10,6 +10,7 @@ function reviewName(key) {
   return scenario.base ? scenario.name : t(scenario.name);
 }
 function runName(run) {
+  if (run.manual) return t("Chat");
   if (run.key === "sequence" && run.parts) return run.parts.map(partName).join(" → ");
   return run.scenarioCopy?.name ?? reviewName(run.key);
 }

@@ -40,7 +40,6 @@ let savedTheme = document.documentElement.dataset.theme;
 let draftInterfaceLanguage;
 let pendingPreferences = false;
 let installedSkills;
-
 settingsFooter.hidden = false;
 
 for (const field of featureFields) {
@@ -651,10 +650,14 @@ function prepareLivePart(run) {
 function replyLive(run, content) {
   run.inputs[run.partIndex].push({text:content});
   run.turnIndex += 1;
+  queueLiveMessage(run, content);
+  delete run.draft;
+}
+
+function queueLiveMessage(run, content) {
   message(run, "You", content);
   run.pendingTurn = {content, history:[], clientMessageId:crypto.randomUUID()};
   run.state = "running";
-  delete run.draft;
 }
 
 const backendEventNames = {
@@ -765,6 +768,9 @@ async function advanceLive(run) {
     delete run.pendingTurn;
     if (run.stopRequested) {
       run.state = "cancelled";
+    } else if (run.manual) {
+      run.results = [{observed:response ?? ""}];
+      run.state = "completed";
     } else if (run.turnIndex + 1 < currentPart(run).turns.length) {
       run.state = "waiting";
     } else {

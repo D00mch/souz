@@ -5,19 +5,19 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Scenarios · Souz</title>
     <script src="theme.js?v=2"></script>
-    <link rel="stylesheet" href="lab.css?v=36" />
+    <link rel="stylesheet" href="lab.css?v=37" />
     <link rel="stylesheet" href="lab-themes.css?v=3" />
-    <script src="locale.js?v=39" defer></script>
+    <script src="locale.js?v=40" defer></script>
     <script src="fixtures.js?v=18" defer></script>
     <script src="metrics.js?v=25" defer></script>
     <script src="review-flows.js?v=18" defer></script>
     <script src="review-history.js?v=25" defer></script>
-    <script src="review-workspace.js?v=29" defer></script>
+    <script src="review-workspace.js?v=30" defer></script>
     <script src="tour.js?v=16" defer></script>
-    <script src="review-library.js?v=23" defer></script>
+    <script src="review-library.js?v=24" defer></script>
     <script src="review-delivery.js?v=23" defer></script>
-    <script src="review-analysis.js?v=25" defer></script>
-    <script src="review.js?v=26" defer></script>
+    <script src="review-analysis.js?v=26" defer></script>
+    <script src="review.js?v=27" defer></script>
   </head>
   <body>
     <header class="topbar">
@@ -38,6 +38,9 @@
     </header>
     <div class="review-shell">
       <nav class="activity-rail" aria-label="Workspace navigation">
+        <a id="open-chat" href="#chat" data-section="chat" aria-label="Chat" title="Chat" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5h14A1.5 1.5 0 0 1 20.5 6v9a1.5 1.5 0 0 1-1.5 1.5H10l-6.5 4V6A1.5 1.5 0 0 1 5 4.5ZM8 9h8m-8 3h6"/></svg>
+        </a>
         <a id="open-scenarios" href="#scenarios" data-section="scenarios" aria-label="Scenarios" title="Scenarios" aria-current="page">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h8l4 4V20a.5.5 0 0 1-.5.5h-11A.5.5 0 0 1 6 20zM14 3.5v4h4M9 11h6M9 14h6M9 17h4"/></svg>
         </a>
@@ -122,7 +125,7 @@
               <span id="launch-status" role="status" aria-atomic="true"></span>
             </div>
           </div>
-          <div class="review-layout">
+          <div class="review-layout" id="conversation-layout">
             <section id="run-conversation" aria-labelledby="conversation-heading">
               <h2 id="conversation-heading">Conversation</h2>
               <p id="part-status" class="aux" hidden></p>
@@ -159,51 +162,53 @@
                 <h2 id="run-details-heading">Run details</h2>
                 <span class="ref" id="run-reference" hidden></span>
               </div>
-              <div class="tabs" role="group" aria-label="Run details">
-                <button type="button" aria-controls="review-result" aria-pressed="true">Result</button>
-                <button type="button" aria-controls="execution-events" aria-pressed="false">Trace</button>
-                <button type="button" aria-controls="review-metrics" aria-pressed="false">LLM calls</button>
-                <button type="button" aria-controls="run-config" aria-pressed="false">Run parameters</button>
-              </div>
-              <div class="inspector-body">
-                <p id="run-details-empty" class="aux">Run the scenario to see its details here.</p>
-                <section id="review-result" hidden>
-                  <div class="comparison">
-                    <div><span class="subhead">Expected</span><div id="review-expected" class="value"></div></div>
-                    <div><span class="subhead">Observed output</span><div id="review-observed" class="value"></div></div>
-                  </div>
-                  <p class="notice" id="run-tool-notice" role="status" hidden></p>
-                  <section id="outgoing" aria-label="Delivery" hidden></section>
-                  <section id="review-check" hidden>
-                    <p id="check-description" class="aux"></p>
-                    <button type="button" id="grade-attempt">Check result</button>
-                    <div id="check-evidence" role="status"></div>
+              <div class="review-inspector-panel">
+                <div class="tabs" role="group" aria-label="Run details">
+                  <button type="button" aria-controls="review-result" aria-pressed="true">Result</button>
+                  <button type="button" aria-controls="execution-events" aria-pressed="false">Trace</button>
+                  <button type="button" aria-controls="review-metrics" aria-pressed="false">LLM calls</button>
+                  <button type="button" aria-controls="run-config" aria-pressed="false">Run parameters</button>
+                </div>
+                <div class="inspector-body">
+                  <p id="run-details-empty" class="aux">Run the scenario to see its details here.</p>
+                  <section id="review-result" hidden>
+                    <div class="comparison">
+                      <div id="review-expected-column"><span class="subhead">Expected</span><div id="review-expected" class="value"></div></div>
+                      <div><span class="subhead">Observed output</span><div id="review-observed" class="value"></div></div>
+                    </div>
+                    <p class="notice" id="run-tool-notice" role="status" hidden></p>
+                    <section id="outgoing" aria-label="Delivery" hidden></section>
+                    <section id="review-check" hidden>
+                      <p id="check-description" class="aux"></p>
+                      <button type="button" id="grade-attempt">Check result</button>
+                      <div id="check-evidence" role="status"></div>
+                    </section>
                   </section>
-                </section>
-                <section id="execution-events" hidden>
-                  <p class="aux" id="run-event-source">Run timeline. Events in this demo are simulated.</p>
-                  <div class="trace" id="review-events"></div>
-                </section>
-                <section id="review-metrics" hidden>
-                  <dl>
-                    <div><dt>Elapsed including waits</dt><dd id="review-elapsed"></dd></div>
-                    <div><dt>Total tokens</dt><dd id="review-tokens"></dd></div>
-                    <div><dt>Estimated cost</dt><dd id="review-cost"></dd></div>
-                  </dl>
-                  <p class="subhead"><span id="review-call-label">LLM calls</span> <span id="review-call-count"></span></p>
-                  <div id="review-call-list"></div>
-                </section>
-                <section id="run-config" hidden>
-                  <p class="aux">Settings captured when this run started.</p>
-                  <dl class="run-settings-list">
-                    <dt>Scenario</dt><dd id="run-scenario"></dd>
-                    <dt id="run-owner-row" hidden>Test user</dt><dd id="run-owner" hidden></dd>
-                    <dt>Model</dt><dd id="run-model"></dd>
-                    <dt>Skill bundle</dt><dd id="run-bundle"></dd>
-                    <dt>MCP profile</dt><dd id="run-mcp"></dd>
-                    <dt>Delivery</dt><dd id="run-destination"></dd>
-                  </dl>
-                </section>
+                  <section id="execution-events" hidden>
+                    <p class="aux" id="run-event-source">Run timeline. Events in this demo are simulated.</p>
+                    <div class="trace" id="review-events"></div>
+                  </section>
+                  <section id="review-metrics" hidden>
+                    <dl>
+                      <div><dt>Elapsed including waits</dt><dd id="review-elapsed"></dd></div>
+                      <div><dt>Total tokens</dt><dd id="review-tokens"></dd></div>
+                      <div><dt>Estimated cost</dt><dd id="review-cost"></dd></div>
+                    </dl>
+                    <p class="subhead"><span id="review-call-label">LLM calls</span> <span id="review-call-count"></span></p>
+                    <div id="review-call-list"></div>
+                  </section>
+                  <section id="run-config" hidden>
+                    <p class="aux">Settings captured when this run started.</p>
+                    <dl class="run-settings-list">
+                      <dt>Scenario</dt><dd id="run-scenario"></dd>
+                      <dt id="run-owner-row" hidden>Test user</dt><dd id="run-owner" hidden></dd>
+                      <dt>Model</dt><dd id="run-model"></dd>
+                      <dt>Skill bundle</dt><dd id="run-bundle"></dd>
+                      <dt>MCP profile</dt><dd id="run-mcp"></dd>
+                      <dt>Delivery</dt><dd id="run-destination"></dd>
+                    </dl>
+                  </section>
+                </div>
               </div>
             </aside>
           </div>
@@ -225,6 +230,14 @@
               Ask for a reference word and repeat it exactly, including
               capitalization.
             </p>
+          </div>
+        </section>
+        <section id="view-chat" class="review-view" hidden>
+          <div class="chat-toolbar">
+            <button type="button" id="new-chat">New chat</button>
+            <label>Model<select id="chat-model"></select></label>
+            <button type="button" id="stop-chat" hidden>Stop reply</button>
+            <span class="aux" id="chat-status" role="status" aria-atomic="true"></span>
           </div>
         </section>
         <section id="view-statistics" class="review-view" hidden>

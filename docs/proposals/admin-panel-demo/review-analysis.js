@@ -35,6 +35,7 @@ function renderRunResult(run) {
   document.querySelector("#review-expected").textContent = expected == null ? "—" : evidenceText(expected);
   const result = document.querySelector("#review-observed");
   result.textContent = observed == null ? "—" : evidenceText(observed);
+  document.querySelector("#review-expected-column").hidden = !!run.manual;
   result.classList.toggle("mismatch", run.verdict === "fail");
   const notice = document.querySelector("#run-tool-notice");
   const latestExecution = run.live && (run.pendingTurn?.executionId ?? run.events.findLast((entry) =>

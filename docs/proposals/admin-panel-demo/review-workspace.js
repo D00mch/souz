@@ -77,7 +77,9 @@ function showSettings() {
 
 function displayRunSettings(run) {
   const resolved = run.model === defaultModel && run.effectiveModel ? " (" + modelLabel(run.effectiveModel) + ")" : "";
-  document.querySelector("#run-scenario").textContent = runName(run) +
+  const scenario = document.querySelector("#run-scenario");
+  scenario.hidden = scenario.previousElementSibling.hidden = !!run.manual;
+  if (!run.manual) scenario.textContent = runName(run) +
     (run.scenarioCopy ? " · v" + run.scenarioCopy.revision : "");
   document.querySelector("#run-model").textContent = modelLabel(run.model) + resolved;
   const env = run.environment;

@@ -1,6 +1,14 @@
 "use strict";
 
 const russian = {
+  Chat: "Чат",
+  "New chat": "Новый чат",
+  "Stop reply": "Остановить ответ",
+  "Stopping…": "Останавливаем…",
+  "Message…": "Сообщение…",
+  Message: "Сообщение",
+  "Send message": "Отправить сообщение",
+  "Send a message to see its execution details here.": "Отправь сообщение, чтобы увидеть детали выполнения.",
   Skills: "Навыки",
   "Installed skills": "Установленные навыки",
   "Loading skills…": "Загрузка навыков…",

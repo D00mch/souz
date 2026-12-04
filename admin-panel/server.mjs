@@ -250,13 +250,13 @@ const server = createServer(async (request, response) => {
     if (request.method !== "GET") throw new RequestError(405, "method_not_allowed");
     const name = url.pathname === "/" || url.pathname === "/review.html" ? "review.html" : url.pathname.slice(1);
     if (!/^[a-z][a-z0-9.-]*\.(html|css|js|svg)$/.test(name)) throw new RequestError(404, "not_found");
-    const panelScript = ["live-scenarios.js", "stand-connections.js"].includes(name);
+    const panelScript = ["live-scenarios.js", "manual-chat.js", "stand-connections.js"].includes(name);
     let file = await readFile(join(panelScript ? panelDir : demoDir, name));
     if (name === "review.html") {
       const owner = testers.get(url.searchParams.get("owner")) ?? defaultTester;
       const ownerAttribute = owner.id.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
       file = file.toString().replace("data-workspace-preview", () => 'data-workspace-preview data-local-owner="' + ownerAttribute + '"')
-        .replace('<script src="review.js', '<script src="/live-scenarios.js" defer></script>\n    <script src="/stand-connections.js" defer></script>\n    <script src="review.js');
+        .replace('<script src="review.js', '<script src="/live-scenarios.js" defer></script>\n    <script src="/stand-connections.js" defer></script>\n    <script src="/manual-chat.js" defer></script>\n    <script src="review.js');
     }
     response.writeHead(200, {"Content-Type":mime[name.split(".").at(-1)]});
     response.end(file);

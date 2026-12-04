@@ -180,28 +180,42 @@ button.primary:hover {
 .launch-scenario {
   margin-top: 20px;
   max-width: 38rem;
+  display: grid;
+  gap: 10px;
 }
 #conversation-heading {
-  color: var(--soft);
-  font-size: 0.8rem;
-  font-weight: 550;
-  margin-bottom: 5px;
+  margin-bottom: 8px;
 }
-.launch-actions {
-  margin-top: 12px;
+.launch-actions,
+.chat-toolbar {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 10px;
 }
-#launch-status {
+#chat-model {
+  min-width: 0;
+  max-width: 28rem;
+}
+.chat-toolbar label {
+  min-width: 0;
+  max-width: 100%;
+}
+#chat-status:empty {
+  display: none;
+}
+#launch-status,
+#chat-status {
+  overflow-wrap: anywhere;
   color: var(--soft);
   font-size: 0.82rem;
+  margin: 0;
 }
 #launch-status[data-state="completed"] {
   color: var(--green);
 }
-#stop-run {
+#stop-run,
+#stop-chat {
   color: var(--red);
 }
 #view-settings {
@@ -621,36 +635,53 @@ button.primary:hover {
 }
 .review-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
-  align-items: start;
-  gap: clamp(12px, 2vw, 24px);
-  max-width: 85rem;
+  grid-template-columns: minmax(0, 1fr);
+  gap: clamp(18px, 3vw, 32px);
+  max-width: 58rem;
   margin-top: 20px;
 }
 #review-inspector {
   min-width: 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  padding-top: clamp(12px, 1.5vw, 18px);
+  background: transparent;
+}
+.review-inspector-panel {
   border: 1px solid var(--line);
   border-radius: 7px;
-  background: var(--surface, white);
+  background: color-mix(in srgb, var(--paper, white) 78%, var(--surface, white));
 }
 .review-inspector-head {
   display: flex;
   align-items: baseline;
   gap: 9px;
-  padding: 10px 12px;
+  padding-bottom: 8px;
   flex-wrap: wrap;
   overflow-wrap: anywhere;
-}
-.review-inspector-head h2 {
-  font-size: 0.9rem;
 }
 .review-inspector-head .ref {
   font: 0.75rem var(--mono);
   color: var(--soft);
 }
 #review-inspector .tabs {
+  border-top: 0;
+  background: transparent;
   flex-wrap: wrap;
   padding-inline: 7px;
+}
+#review-inspector .tabs button {
+  border-top: 0;
+  border-inline: 0;
+  background: transparent;
+}
+#review-inspector .tabs button:hover {
+  background: var(--hover, var(--faint));
+}
+#review-inspector .tabs button[aria-pressed="true"] {
+  border-bottom-color: var(--section-accent, var(--green));
+  font-weight: 600;
 }
 #review-inspector .inspector-body {
   max-height: 27rem;
@@ -663,10 +694,8 @@ button.primary:hover {
 #review-inspector .comparison {
   margin-bottom: 10px;
 }
-@media (max-width: 850px) {
-  .review-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
+#review-expected-column[hidden] + div {
+  grid-column: 1 / -1;
 }
 .scenario-modes {
   display: inline-flex;
@@ -770,6 +799,7 @@ button.primary:hover {
   flex: 1 1 0;
   min-width: 0;
   padding: 6px 9px;
+  background: var(--surface, white);
   border: 1px solid var(--line);
   border-radius: 5px;
   overflow-y: hidden;
@@ -1508,7 +1538,8 @@ dialog .field {
   flex-wrap: wrap;
   padding: 11px 17px;
 }
-.stats-controls label {
+.stats-controls label,
+.chat-toolbar label {
   display: flex;
   align-items: center;
   gap: 7px;
@@ -1784,6 +1815,15 @@ dialog .field {
   }
   [data-workspace-preview] .topbar {
     padding-inline: 12px;
+  }
+  .chat-toolbar label {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    width: 100%;
+  }
+  #chat-model {
+    max-width: 100%;
   }
   #view-statistics .stats-controls {
     display: grid;

@@ -192,6 +192,8 @@ const autoReplies = document.querySelector("#auto-replies");
 const messages = document.querySelector("#run-messages");
 const replyForm = document.querySelector("#run-reply");
 const replyInput = document.querySelector("#reply-text");
+const replySubmit = replyForm.querySelector('[type="submit"]');
+const suggestReply = document.querySelector("#suggest-reply");
 const deliveryChoice = document.querySelector("#delivery-choice");
 const metrics = document.querySelector("#review-metrics");
 let preferAutoReplies = false;
@@ -246,6 +248,8 @@ function renderConversation(run) {
     dialogueLocale: "ru",
   });
   replyForm.hidden = run?.state !== "waiting" || hasScriptedReply(run);
+  setComposerMode(false);
+  replySubmit.disabled = false;
   deliveryChoice.hidden = run?.state !== "delivery" || hasScriptedReply(run);
   if (!run) {
     document.querySelector("#part-status").hidden = true;
@@ -257,8 +261,7 @@ function renderConversation(run) {
       replyInput.dataset.run = run.id;
     }
     replyInput.inputMode = (currentPart(run)?.base ?? fixtureBase(run.key)) === "doctor" ? "numeric" : "text";
-    replyInput.placeholder = t("Reply…");
-    document.querySelector("#suggest-reply").disabled = !proposedTurn(run);
+    suggestReply.disabled = !proposedTurn(run);
     if (replyInput.value !== (run.draft || ""))
       replyInput.value = run.draft || "";
     fitReply();
@@ -268,7 +271,21 @@ function renderConversation(run) {
   if (!progress.hidden) progress.textContent = (run.partIndex + 1) + " / " + run.parts.length + " · " + partName(currentPart(run));
 }
 
+function setComposerMode(manual) {
+  replyInput.maxLength = liveOwner ? 3000 : 120;
+  replyInput.placeholder = t(manual ? "Message…" : "Reply…");
+  replyInput.setAttribute("aria-label", t(manual ? "Message" : "Reply"));
+  const caption = t(manual ? "Send message" : "Send reply");
+  replySubmit.title = caption;
+  replySubmit.setAttribute("aria-label", caption);
+  suggestReply.hidden = manual;
+}
+
 function renderLaunch() {
+  if (reviewSection === "chat") {
+    renderManualChat();
+    return;
+  }
   const key = selected.dataset.scenario;
   const latest = reviewRuns.get(key);
   const busy = !!latest && !isTerminal(latest);
@@ -343,7 +360,11 @@ function renderRunInspector(run) {
   const reference = document.querySelector("#run-reference");
   reference.hidden = !run;
   if (run) reference.textContent = run.id.slice(0, 8);
-  document.querySelector("#run-details-empty").hidden = !!run;
+  const empty = document.querySelector("#run-details-empty");
+  empty.hidden = !!run;
+  empty.textContent = t(reviewSection === "chat"
+    ? "Send a message to see its execution details here."
+    : "Run the scenario to see its details here.");
   for (const tab of inspectorTabs) {
     const active = tab === activeInspectorTab;
     tab.setAttribute("aria-pressed", String(active));
@@ -362,7 +383,7 @@ function renderRunInspector(run) {
 }
 
 setInterval(() => {
-  if (reviewSection === "scenarios" && inspectedRun && !isTerminal(inspectedRun) && !metrics.hidden)
+  if (["scenarios", "chat"].includes(reviewSection) && inspectedRun && !isTerminal(inspectedRun) && !metrics.hidden)
     renderRunMetrics(inspectedRun);
 }, 1000);
 
@@ -424,6 +445,12 @@ function hasScriptedReply(run) {
 }
 
 function recordStep(run) {
+  if (run.manual) {
+    saveManualChat();
+    if (reviewSection === "chat") renderManualChat();
+    scheduleStep(run);
+    return;
+  }
   if (isTerminal(run)) {
     saveArchive(run);
     if (!historyView.hidden) renderHistory();
@@ -476,12 +503,18 @@ function fitReply() {
 window.addEventListener("resize", fitReply);
 replyInput.oninput = () => {
   fitReply();
+  replyInput.setCustomValidity("");
+  if (reviewSection === "chat") {
+    manualDraft = replyInput.value;
+    newChatButton.disabled = !manualChat && !manualDraft;
+    saveManualChat();
+    return;
+  }
   const run = reviewRuns.get(selected.dataset.scenario);
   if (!openedRecord && run?.state === "waiting") {
     run.draft = replyInput.value;
     rememberActive(reviewRuns, selected.dataset.scenario);
   }
-  replyInput.setCustomValidity("");
 };
 
 replyInput.onkeydown = (e) => {
@@ -493,6 +526,11 @@ replyInput.onkeydown = (e) => {
 
 replyForm.onsubmit = (e) => {
   e.preventDefault();
+  if (reviewSection === "chat") {
+    const text = replyInput.value.trim();
+    if (text) sendManualMessage(text);
+    return;
+  }
   const run = reviewRuns.get(selected.dataset.scenario);
   if (openedRecord || !run || run.state !== "waiting" || hasScriptedReply(run)) return;
   const value = replyInput.value.trim();
@@ -602,6 +640,8 @@ const sections = {
   history: {title: "History", view: historyView, render: renderHistory},
   settings: {title: "Settings", view: settingsView, render: showSettings},
 };
+const conversationLayout = document.querySelector("#conversation-layout");
+if (liveOwner) sections.chat = {title:"Chat", view:document.querySelector("#view-chat"), render:renderManualChat};
 let reviewSection;
 
 function renderSectionTitle() {
@@ -614,6 +654,8 @@ function showReviewSection(section) {
   if (reviewSection === section) return;
   if (reviewSection === "settings") bundleError.hidden = true;
   reviewSection = section;
+  if (section === "chat") sections.chat.view.append(conversationLayout);
+  else if (conversationLayout.parentElement !== sections.scenarios.view) peek.before(conversationLayout);
   for (const [key, info] of Object.entries(sections)) info.view.hidden = key !== section;
   for (const link of sectionLinks) {
     if (link.dataset.section === section) link.setAttribute("aria-current", "page");
@@ -633,7 +675,7 @@ function navigateReview(section) {
 
 function restoreReviewSection() {
   const key = location.hash.slice(1);
-  showReviewSection(Object.hasOwn(sections, key) ? key : "scenarios");
+  showReviewSection(Object.hasOwn(sections, key) ? key : liveOwner ? "chat" : "scenarios");
 }
 
 for (const link of sectionLinks) {
@@ -649,7 +691,7 @@ for (const link of sectionLinks) {
 window.addEventListener("hashchange", restoreReviewSection);
 
 let lastSimple = selected;
-document.querySelector("#suggest-reply").onclick = () => {
+suggestReply.onclick = () => {
   const run = reviewRuns.get(selected.dataset.scenario);
   if (openedRecord || run?.state !== "waiting") return;
   replyInput.value = proposedTurn(run) || "";
@@ -657,6 +699,7 @@ document.querySelector("#suggest-reply").onclick = () => {
   replyInput.focus();
 };
 readCopies();
+if (liveOwner && manualChat) scheduleStep(manualChat);
 sequenceKeys = sequenceKeys.filter((key) => Object.hasOwn(scenarios, key) && key !== "sequence");
 if (sequenceKeys.length < 2) sequenceKeys = ["clinic", "train", "theatre"];
 const restored = restoreActive();
