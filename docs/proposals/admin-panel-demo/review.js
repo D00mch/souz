@@ -733,6 +733,55 @@ function openPanelDialog(dialog, opener) {
   opener.focus();
   dialog.showModal();
 }
+function showDemoEntry() {
+  const entryKey = "souz.panel.demoEntered";
+  if (!liveOwner || preference("localStorage", entryKey)) return;
+  const dialog = document.querySelector("#demo-entry");
+  const entry = document.querySelector("#enter-demo");
+  const status = document.querySelector("#demo-entry-status");
+  const logo = dialog.querySelector(".demo-entry-logo");
+  const languages = [...dialog.querySelectorAll("[data-lang]")];
+  const themeOptions = [...dialog.querySelectorAll("[data-theme-option]")];
+  const controls = [...languages, ...themeOptions, entry];
+  let chosenLanguage = "ru";
+  setReviewLanguage(chosenLanguage);
+  dialog.addEventListener("cancel", (event) => event.preventDefault());
+  for (const button of languages) {
+    button.onclick = () => {
+      chosenLanguage = button.dataset.lang;
+      setReviewLanguage(chosenLanguage);
+      status.textContent = "";
+    };
+  }
+  for (const button of themeOptions) {
+    button.onclick = () => {
+      if (document.documentElement.dataset.theme === button.dataset.themeOption) return;
+      applyTheme(button.dataset.themeOption);
+      for (const animation of logo.getAnimations({subtree:true})) {
+        animation.currentTime = 0;
+        animation.play();
+      }
+    };
+  }
+  entry.onclick = async () => {
+    for (const button of controls) button.disabled = true;
+    status.textContent = t("Saving language…");
+    try {
+      const {settings: saved} = await liveApi("settings", "PATCH", {interfaceLanguage:chosenLanguage});
+      saveSetting("language", saved.interfaceLanguage);
+    } catch {
+      status.textContent = t("Could not save the language. Try again.");
+      for (const button of controls) button.disabled = false;
+      entry.focus();
+      return;
+    }
+    savePanelTheme();
+    remember("localStorage", entryKey, "true");
+    dialog.close();
+    sectionTitle.focus({preventScroll:true});
+  };
+  dialog.showModal();
+}
 readCopies();
 if (liveOwner) {
   document.querySelector("#option-budget-report").hidden = false;
@@ -749,3 +798,4 @@ for (const run of restored?.activeRuns || []) {
 const restoredOption = options.find((o) => o.dataset.scenario === restored?.selectedKey);
 if (restoredOption) selectOption(restoredOption);
 restoreReviewSection();
+showDemoEntry();

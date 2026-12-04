@@ -40,6 +40,14 @@ let savedTheme = document.documentElement.dataset.theme;
 let draftInterfaceLanguage;
 let pendingPreferences = false;
 let installedSkills;
+const liveWorkspaceReady = new Promise((resolve) => {
+  document.addEventListener("DOMContentLoaded", () => {
+    const entry = document.querySelector("#demo-entry");
+    if (entry.open) entry.addEventListener("close", resolve, {once:true});
+    else resolve();
+  }, {once:true});
+});
+
 settingsFooter.hidden = false;
 
 for (const field of featureFields) {
@@ -470,6 +478,11 @@ document.addEventListener("DOMContentLoaded", () => {
   url.searchParams.delete("settings");
   history.replaceState(null, "", url);
 });
+function savePanelTheme() {
+  savedTheme = document.documentElement.dataset.theme;
+  remember("localStorage", themeKey, savedTheme);
+}
+
 async function savePreferences() {
   if (settingsSave.disabled) return;
   let changes;
@@ -490,8 +503,7 @@ async function savePreferences() {
       applySavedInterfaceLanguage(saved.interfaceLanguage);
       rememberFeaturePreferences(saved, changes);
     }
-    savedTheme = document.documentElement.dataset.theme;
-    remember("localStorage", themeKey, savedTheme);
+    savePanelTheme();
     modelPicker.value = selectedLiveModel();
     settingsForms.forEach(showPreferences);
     renderLiveSettingsLabels();
@@ -604,8 +616,8 @@ modelPicker.replaceChildren(new Option("", ""));
 populateTimeZones();
 renderLiveSettingsLabels();
 refreshSettingsControls();
-document.addEventListener("DOMContentLoaded", loadLiveOwner);
-document.addEventListener("DOMContentLoaded", async () => {
+void liveWorkspaceReady.then(loadLiveOwner);
+void liveWorkspaceReady.then(async () => {
   try {
     ({items:installedSkills} = await liveApi("skills"));
     document.querySelector("#skills-empty").hidden = installedSkills.length > 0;

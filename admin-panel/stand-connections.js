@@ -227,4 +227,4 @@ standList.onclick = (event) => {
   if (button.dataset.action === "delete" && confirm(t("Delete this connection?")))
     void runStandAction("DELETE", item.id);
 };
-document.addEventListener("DOMContentLoaded", () => { void loadStandConnections().catch(() => {}); });
+void liveWorkspaceReady.then(loadStandConnections).catch(() => {});

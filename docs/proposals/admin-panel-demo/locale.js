@@ -1,6 +1,9 @@
 "use strict";
 
 const russian = {
+  "Enter demo profile": "Войти в демо профиль",
+  "Saving language…": "Сохраняем язык…",
+  "Could not save the language. Try again.": "Не удалось сохранить язык. Попробуй ещё раз.",
   "Code block": "Блок кода",
   Chat: "Чат",
   "New chat": "Новый чат",

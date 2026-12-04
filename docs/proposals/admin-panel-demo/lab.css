@@ -273,7 +273,7 @@ button.primary:hover {
   grid-template-columns: minmax(8rem, 27%) minmax(0, 1fr);
   gap: 5px 16px;
 }
-.settings-row .langs {
+.settings-row .segmented-control {
   justify-self: start;
 }
 #view-settings :is(input:not([type="file"], [type="checkbox"]), select, textarea) {
@@ -1773,7 +1773,7 @@ dialog .field {
   }
 }
 
-.langs {
+.segmented-control {
   display: inline-flex;
   align-items: center;
   gap: 1px;
@@ -1781,14 +1781,14 @@ dialog .field {
   border: 1px solid var(--line);
   border-radius: 6px;
 }
-.langs [data-lang] {
+.segmented-control > button {
   min-height: 22px;
   border: 0;
   padding: 2px 5px;
   font-size: 0.72rem;
   color: var(--soft);
 }
-.langs [aria-pressed="true"] {
+.segmented-control [aria-pressed="true"] {
   background: var(--selected, #e2ebe5);
   color: var(--selected-ink, #204833);
 }
@@ -1829,6 +1829,91 @@ dialog .field {
 }
 .account-choices button {
   padding: 10px;
+}
+#demo-entry {
+  width: min(22rem, calc(100vw - 24px), calc(100dvh - 24px));
+  max-height: none;
+  aspect-ratio: 1;
+  background: var(--paper, white);
+}
+#demo-entry[open] {
+  display: grid;
+  grid-template-rows: auto minmax(min-content, 1fr) auto;
+  gap: 8px;
+}
+#demo-entry::backdrop {
+  background: #11181278;
+}
+.demo-entry-controls {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.demo-entry-controls [data-theme-option] {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  padding: 2px;
+}
+.demo-entry-controls [data-theme-option] svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.demo-entry-controls [data-theme-option] use {
+  fill: currentColor;
+  stroke: none;
+}
+.demo-entry-content {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: clamp(14px, 4dvh, 30px);
+  text-align: center;
+}
+.demo-entry-logo {
+  max-width: 90%;
+  height: auto;
+  color: var(--section-accent, var(--ink));
+}
+.demo-entry-logo-fill {
+  fill: currentColor;
+  fill-rule: evenodd;
+}
+.demo-entry-logo-outline {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 0.65;
+}
+.write-letter {
+  fill: none;
+  stroke: white;
+  stroke-width: 4.2;
+  stroke-dasharray: 1;
+  animation: fill-demo-letter var(--duration, 1s) linear var(--start, 0s) both;
+}
+@keyframes fill-demo-letter {
+  from { stroke-dashoffset: 1; }
+  to { stroke-dashoffset: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .demo-entry-logo-fill use {
+    mask: none;
+  }
+}
+#enter-demo {
+  min-height: 36px;
+}
+#demo-entry-status {
+  display: block;
+  min-height: 2lh;
+  text-align: center;
 }
 [data-person="sam"] .avatar {
   background: var(--other-avatar, #e8e7f4);
