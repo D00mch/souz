@@ -7,17 +7,17 @@
     <script src="theme.js?v=2"></script>
     <link rel="stylesheet" href="lab.css?v=38" />
     <link rel="stylesheet" href="lab-themes.css?v=3" />
-    <script src="locale.js?v=41" defer></script>
+    <script src="locale.js?v=42" defer></script>
     <script src="fixtures.js?v=18" defer></script>
     <script src="metrics.js?v=25" defer></script>
-    <script src="review-flows.js?v=18" defer></script>
+    <script src="review-flows.js?v=20" defer></script>
     <script src="review-history.js?v=25" defer></script>
     <script src="review-workspace.js?v=30" defer></script>
     <script src="tour.js?v=17" defer></script>
     <script src="review-library.js?v=25" defer></script>
     <script src="review-delivery.js?v=23" defer></script>
-    <script src="review-analysis.js?v=27" defer></script>
-    <script src="review.js?v=28" defer></script>
+    <script src="review-analysis.js?v=27-budget" defer></script>
+    <script src="review.js?v=29" defer></script>
   </head>
   <body>
     <header class="topbar">
@@ -83,6 +83,7 @@
               <div role="option" id="option-clinic" data-scenario="clinic" aria-selected="true">Find a physician</div>
               <div role="option" id="option-train" data-scenario="train" aria-selected="false">Train timetable</div>
               <div role="option" id="option-theatre" data-scenario="theatre" aria-selected="false">Theatre listings</div>
+              <div role="option" id="option-budget-report" data-scenario="budget-report" aria-selected="false" hidden>Budget report</div>
               <div role="option" id="option-doctor" data-scenario="doctor" aria-selected="false" hidden>Budget search</div>
               <div role="option" id="option-sequence" data-scenario="sequence" aria-selected="false" hidden>Scenario sequence</div>
               <div
@@ -124,6 +125,7 @@
               >
               <span id="launch-status" role="status" aria-atomic="true"></span>
             </div>
+            <p class="notice" id="scenario-prerequisites" hidden></p>
           </div>
           <div class="review-layout" id="conversation-layout">
             <section id="run-conversation" aria-labelledby="conversation-heading">
@@ -218,6 +220,7 @@
             <p data-brief="clinic">Select five physicians near Novoslobodskaya, narrow the search to 2,500 RUB and request both links.</p>
             <p data-brief="train" hidden>Compare two trains to Rybinsk and request the afternoon departure.</p>
             <p data-brief="theatre" hidden>Compare two Moscow performances and request the 19:30 show.</p>
+            <p data-brief="budget-report" hidden>Calculate a budget, save it in the sandbox, then find the report by its contents.</p>
             <p data-brief="doctor" hidden>
               Find physicians within the user's budget and send booking links when
               asked.
@@ -486,6 +489,7 @@
           <option value="clinic">Find a physician</option>
           <option value="train">Train timetable</option>
           <option value="theatre">Theatre listings</option>
+          <option value="budget-report" hidden>Budget report</option>
           <option value="doctor" hidden>Budget search</option>
           <option value="film">Movie night</option>
           <option value="quick">Quick conversation</option>

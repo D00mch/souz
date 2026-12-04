@@ -17,6 +17,7 @@ function renderRunResult(run) {
   let expected;
   let observed;
   if (run.live) {
+    if (run.key === "budget-report") expected = "16 699,20 ₽";
     const answers = run.results.map((result) => result.observed?.trim()).filter(Boolean);
     observed = answers.length ? answers : run.messages.findLast((entry) => entry.who === "Souz" && entry.at > 0)?.text.trim();
   } else if (run.parts?.length > 1) {

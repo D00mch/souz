@@ -311,6 +311,16 @@ function renderLaunch() {
   const busy = !!latest && !isTerminal(latest);
   const unavailable = liveOwner && !canLaunchLive();
   const run = openedRecord || latest;
+  const bases = run?.parts?.map((part) => part.base) ?? (key === "sequence" ? sequenceKeys : [key]).map(fixtureBase);
+  const enabledTools = liveOwner ? liveBootstrap?.settings.enabledTools : null;
+  const prerequisite = bases.includes("budget-report") && enabledTools &&
+      ["Calculator", "NewFile", "SearchFileContent"].some((tool) => !enabledTools.includes(tool))
+    ? "The budget report requires Calculator, NewFile and SearchFileContent."
+    : bases.some((base) => ["clinic", "doctor", "train", "theatre"].includes(base))
+      ? "Search and delivery depend on the stand's integrations." : "";
+  const prerequisiteNotice = document.querySelector("#scenario-prerequisites");
+  prerequisiteNotice.hidden = !liveOwner || !prerequisite || !!openedRecord;
+  prerequisiteNotice.textContent = t(prerequisite);
   document.querySelector("#edit-copy").hidden = !scenarios[key].base || !!openedRecord;
   if (key === "sequence") renderSequence(run, busy);
   launchButton.disabled = busy || !!openedRecord || unavailable;
@@ -344,7 +354,9 @@ function renderLaunch() {
 }
 
 function renderTrace(run) {
-  if (run.live) document.querySelector("#run-event-source").textContent = t("Run timeline from Souz.");
+  document.querySelector("#run-event-source").textContent = t(run.live
+    ? "Conversation events and requests to client tools. Server tool calls are recorded separately."
+    : "Run timeline. Events in this demo are simulated.");
   const container = document.querySelector("#review-events");
   if (container.dataset.run !== run.id || container.dataset.lang !== language) {
     container.replaceChildren();
@@ -725,7 +737,11 @@ function openPanelDialog(dialog, opener) {
   dialog.showModal();
 }
 readCopies();
-if (liveOwner && manualChat) scheduleStep(manualChat);
+if (liveOwner) {
+  document.querySelector("#option-budget-report").hidden = false;
+  document.querySelector('#copy-form option[value="budget-report"]').hidden = false;
+  if (manualChat) scheduleStep(manualChat);
+}
 sequenceKeys = sequenceKeys.filter((key) => Object.hasOwn(scenarios, key) && key !== "sequence");
 if (sequenceKeys.length < 2) sequenceKeys = ["clinic", "train", "theatre"];
 const restored = restoreActive();

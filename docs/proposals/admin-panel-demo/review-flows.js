@@ -14,6 +14,11 @@ function flowDates(at = Date.now()) {
   return {doctor: date(0), train: date(2), theatre: date(3)};
 }
 function flowTurns(key, dates) {
+  if (key === "budget-report") return [
+    "Используй Calculator. Посчитай бюджет поездки для четырёх человек: билеты по 1875 ₽ и обед по 940 ₽ на человека, аренда зала 3650 ₽ на всех. Добавь резерв 12% от общей суммы. Пока только расчёт.",
+    "С помощью NewFile создай в моей песочнице текстовый отчёт с уникальным именем на souz-panel-budget- и расширением .txt. Запиши строку «ИТОГО-ЭКСКУРСИЯ: » и сумму с резервом из предыдущего ответа. Назови файл. Никуда его не отправляй.",
+    "Через SearchFileContent найди по фразе «ИТОГО-ЭКСКУРСИЯ» строку в файле, который ты только что создал, и процитируй её. Если совпадений несколько, используй именно файл из нашего диалога.",
+  ];
   if (key === "clinic") return [
     "Найди пять терапевтов в Москве рядом с Новослободской в ближайшую среду после сегодняшнего дня в 18:00. Пока только список.",
     "Обнови поиск с ограничением по цене. Покажи только тех, у кого приём стоит не больше 2500 рублей.",
@@ -29,9 +34,11 @@ function flowTurns(key, dates) {
   ];
 }
 const flowTitles = {clinic:"Find a physician", train:"Train timetable", theatre:"Theatre listings"};
+if (liveOwner) flowTitles["budget-report"] = "Budget report";
 for (const [key, name] of Object.entries(flowTitles)) {
   const turns = flowTurns(key, flowDates());
-  scenarios[key] = {name, prompt: turns[0], initial: turns[1], check: "Requested links match the result"};
+  scenarios[key] = {name, prompt: turns[0], initial: turns[1],
+    check: key === "budget-report" ? "Budget matches the saved report" : "Requested links match the result"};
 }
 scenarios.sequence = {name:"Scenario sequence", check:"Each step meets its check"};
 const sequenceKey = "souz.review.v1." + demoActor + ".sequence";

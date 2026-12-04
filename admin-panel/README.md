@@ -49,6 +49,8 @@ Launch a scenario from Scenarios. The panel creates the chat over HTTP, then use
 
 The panel opens on **Chat**, where you can send arbitrary text to the selected tester's agent and follow up in the same Souz conversation. **New chat** starts a fresh conversation and unlocks model selection. Refreshing the same tab restores the conversation, model selection and any unsent text. In **Chat** and **Scenarios**, the inspector below the transcript shows the trace and reported usage.
 
+**Budget report** exercises `Calculator`, `NewFile` and `SearchFileContent` over three turns. Run it with scripted replies to calculate the trip budget, save a text report in the user's sandbox, and read the matching line back. It needs a tool-capable model and those built-in tools enabled. The WebSocket trace shows conversation events and client tool requests. Souz records server tool calls separately.
+
 The panel responds to client catalogue discovery with its empty catalogue. Search Skills, client tool providers and delivery channels are configured on the stand. The Kotlin evaluation suite supplies search and delivery fixtures inside its own harness. The inspector highlights requests for device tools when the panel has no tool for the action. [Model scenario tests](../backend/docs/agent-scenario-tests.md)
 
 ## Souz user settings API
