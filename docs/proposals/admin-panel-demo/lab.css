@@ -757,7 +757,7 @@ button.primary:hover {
   gap: 10px;
   padding: 12px;
 }
-#run-messages li {
+#run-messages > li {
   align-self: flex-start;
   max-width: 85%;
   min-width: 0;
@@ -773,7 +773,7 @@ button.primary:hover {
   border-color: var(--selected-border, #cfdfd4);
   border-radius: 10px 10px 2px 10px;
 }
-#run-messages strong {
+#run-messages .message-author {
   display: block;
   font-size: 0.73rem;
   color: var(--soft);
@@ -781,7 +781,51 @@ button.primary:hover {
 }
 #run-messages p { margin: 0; }
 .chat-part { display: block; margin-bottom: 3px; color: var(--green); font-size: .72rem; }
-#run-messages a { color: var(--green); text-underline-offset: 2px; }
+.message-markdown {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.45em;
+  overflow-wrap: anywhere;
+}
+.message-markdown :where(h3, h4, h5, h6, ol, ul, pre) {
+  margin: 0;
+}
+.message-markdown :where(h3, h4, h5, h6) {
+  font-size: 1em;
+  font-weight: 650;
+}
+.message-markdown :where(ol, ul) {
+  padding-inline-start: 1.4em;
+}
+.message-markdown ul {
+  list-style-type: disc;
+}
+.message-markdown li + li {
+  margin-top: 0.15em;
+}
+.message-markdown a {
+  color: var(--green);
+  text-underline-offset: 2px;
+}
+.message-markdown code {
+  padding: 0.12em 0.25em;
+  border-radius: 3px;
+  background: var(--paper, white);
+  font: 0.92em var(--mono);
+}
+.message-markdown pre {
+  overflow-x: auto;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--paper, white);
+  white-space: pre;
+  font: 0.86em/1.5 var(--mono);
+}
+.message-markdown pre code {
+  padding: 0;
+  font: inherit;
+}
 #outgoing > div { margin-top: 10px; padding: 8px 12px; border-left: 2px solid var(--line); }
 #outgoing p { white-space: pre-line; overflow-wrap: anywhere; font-size: .85rem; }
 #outgoing small { display: block; margin-top: 4px; color: var(--soft); }
@@ -1861,7 +1905,7 @@ dialog .field {
     padding: 8px;
     gap: 8px;
   }
-  #run-messages li {
+  #run-messages > li {
     max-width: 92%;
   }
   #review-inspector .inspector-body {

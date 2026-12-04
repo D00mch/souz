@@ -5,6 +5,8 @@ const scenarioFilter = document.querySelector("#analysis-scenario");
 const batchFilter = document.querySelector("#analysis-batch");
 let detailModel = null;
 let inspectedCheck = null;
+let lastObservedText;
+let lastObservedLanguage;
 
 function missingClientContext(entry) {
   if (entry.backendType !== "tool.call.finished") return false;
@@ -19,7 +21,7 @@ function renderRunResult(run) {
   if (run.live) {
     if (run.key === "budget-report") expected = "16 699,20 ₽";
     const answers = run.results.map((result) => result.observed?.trim()).filter(Boolean);
-    observed = answers.length ? answers : run.messages.findLast((entry) => entry.who === "Souz" && entry.at > 0)?.text.trim();
+    observed = answers.length ? answers.join("\n\n") : run.messages.findLast((entry) => entry.who === "Souz" && entry.at > 0)?.text.trim();
   } else if (run.parts?.length > 1) {
     const evidence = scenarioEvidence(run);
     expected = evidence.expected.length ? evidence.expected : null;
@@ -35,7 +37,14 @@ function renderRunResult(run) {
   }
   document.querySelector("#review-expected").textContent = expected == null ? "—" : evidenceText(expected);
   const result = document.querySelector("#review-observed");
-  result.textContent = observed == null ? "—" : evidenceText(observed);
+  const text = observed == null ? "—" : evidenceText(observed);
+  const markdownLanguage = run.live && observed != null ? language : null;
+  if (text !== lastObservedText || markdownLanguage !== lastObservedLanguage) {
+    result.classList.toggle("message-markdown", !!markdownLanguage);
+    result.replaceChildren(markdownLanguage ? renderAssistantMarkdown(text) : text);
+    lastObservedText = text;
+    lastObservedLanguage = markdownLanguage;
+  }
   document.querySelector("#review-expected-column").hidden = !!run.manual;
   result.classList.toggle("mismatch", run.verdict === "fail");
   const notice = document.querySelector("#run-tool-notice");

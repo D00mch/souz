@@ -232,18 +232,15 @@ function renderMessages(run) {
   for (const m of run.messages.slice(messages.childElementCount)) {
     const row = document.createElement("li");
     const who = document.createElement("strong");
-    const body = document.createElement("p");
-    const text = m.who === "Souz" ? m.text.trim() : m.text;
-    row.className = m.who === "You" ? "from-user" : "from-agent";
+    const fromUser = m.who === "You";
+    const body = document.createElement(fromUser ? "p" : "div");
+    row.className = fromUser ? "from-user" : "from-agent";
+    who.className = "message-author";
     who.textContent = m.who === "Souz" ? "Союз" : t(m.who);
-    body.textContent = text;
-    if (m.who !== "You" && text.includes("https://")) {
-      body.replaceChildren(...text.split(/(https:\/\/[^\s]+)/g).map((piece) => {
-        if (!piece.startsWith("https://")) return piece;
-        const a = document.createElement("a");
-        a.href = piece; a.textContent = piece; a.target = "_blank"; a.rel = "noopener noreferrer";
-        return a;
-      }));
+    if (fromUser) body.textContent = m.text;
+    else {
+      body.className = "message-markdown";
+      body.append(renderAssistantMarkdown(m.text.trim()));
     }
     body.lang = run.dialogueLocale;
     if (m.partNumber && run.parts?.length > 1) {

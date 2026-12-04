@@ -1,6 +1,7 @@
 "use strict";
 
 const russian = {
+  "Code block": "Блок кода",
   Chat: "Чат",
   "New chat": "Новый чат",
   "Stop reply": "Остановить ответ",
