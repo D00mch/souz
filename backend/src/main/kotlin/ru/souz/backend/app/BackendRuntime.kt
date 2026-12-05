@@ -27,7 +27,8 @@ class BackendRuntime private constructor(
         runBlocking {
             httpDependencies.hookService.startScheduledTaskWorker(applicationScope)
         }
-        if (httpDependencies.featureFlags.wsEvents) {
+        httpDependencies.clientRestTransport.start(applicationScope)
+        if (httpDependencies.featureFlags.wsEvents || httpDependencies.clientRestTransport.enabled) {
             runBlocking { clientThreadRecoveryService.recover() }
             clientThreadRecoveryService.start(applicationScope)
         }

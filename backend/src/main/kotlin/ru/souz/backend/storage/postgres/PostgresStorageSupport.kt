@@ -221,6 +221,7 @@ internal fun ResultSet.toChat(): Chat =
         requestId = getString("request_id"),
         payloadHash = getString("payload_hash"),
         yourName = getString("your_name"),
+        clientIntegrationId = getString("client_integration_id"),
         title = getString("title"),
         archived = getBoolean("archived"),
         createdAt = instant("created_at"),
@@ -352,7 +353,7 @@ internal fun ResultSet.toToolCall(): ToolCall =
         resultReceivedAt = getObject("result_received_at", OffsetDateTime::class.java)?.toInstant(),
         startedAt = instant("started_at"),
         finishedAt = getObject("finished_at", OffsetDateTime::class.java)?.toInstant(),
-        durationMs = getObject("duration_ms", java.lang.Long::class.java)?.toLong(),
+        durationMs = getObject("duration_ms", Long::class.javaObjectType),
     )
 
 internal fun ResultSet.toUserSettings(): UserSettings {

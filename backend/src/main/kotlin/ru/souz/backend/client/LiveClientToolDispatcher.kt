@@ -16,7 +16,21 @@ internal class LiveClientToolDispatcher(
     private val events: AgentEventService,
     private val metrics: BackendMetrics? = null,
     private val now: () -> Instant = Instant::now,
+    private val clientRest: ClientRestTransport? = null,
+    private val clientImages: ClientImages? = null,
 ) {
+    fun hasRoute(chat: Chat): Boolean = if (chat.clientIntegrationId != null) {
+        clientRest?.hasToolEndpoint(chat) == true
+    } else {
+        events.hasLiveSubscriber(chat.userId, chat.id)
+    }
+
+    suspend fun available(chat: Chat, name: String): Boolean = if (chat.clientIntegrationId != null) {
+        clientRest?.hasTool(chat, name) == true
+    } else {
+        events.hasLiveSubscriber(chat.userId, chat.id)
+    }
+
     suspend fun call(
         chat: Chat,
         name: String,
@@ -28,6 +42,15 @@ internal class LiveClientToolDispatcher(
     ): ClientToolOutcome {
         val context = ToolCallContext(chat.userId, chat.id.toString(), threadId.toString(), UUID.randomUUID().toString())
         val deadline = now().plus(timeout)
+        if (chat.clientIntegrationId != null) {
+            val transport = clientRest ?: return ClientToolOutcome("failed", null,
+                ClientError("client_tool_unavailable", "No REST client tool endpoint is available."))
+            val outcome = sourceExecution?.let { metrics?.executions?.beginClientWait(it) }.use {
+                if (name == REST_TOOL_DISCOVERY_NAME) return transport.discoverTools(chat, timeout)
+                transport.callTool(chat, threadId, context.toolCallId, deadline, name, arguments)
+            }
+            return normalizeClientToolImages(clientImages, chat.userId, context.toolCallId, outcome)
+        }
         return registry.withChannelTool(context, deadline) { pending ->
             val published = events.publishClientToolCall(chat.userId, chat.id, threadId, PublicToolCallStartedPayload(
                 toolCallId = context.toolCallId,

@@ -6,6 +6,8 @@ import ru.souz.backend.client.supportedClientTypes
 import ru.souz.backend.client.ClientToolDefinition
 import ru.souz.backend.client.DiscoveredClientTools
 import ru.souz.llms.restJsonMapper
+import java.sql.Connection
+import java.sql.SQLException
 import java.time.Instant
 import java.util.UUID
 import javax.sql.DataSource
@@ -61,9 +63,9 @@ class PostgresChatRepository(
                 """
                 insert into chats(
                   id, user_id, client_type, request_id, payload_hash,
-                  title, archived, created_at, updated_at, client_tools, your_name
+                  title, archived, created_at, updated_at, client_tools, your_name, client_integration_id
                 )
-                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?)
+                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?)
                 ${if (ignoreDuplicate) "on conflict do nothing" else ""}
                 returning $CHAT_COLUMNS
                 """.trimIndent()
@@ -79,11 +81,12 @@ class PostgresChatRepository(
                 statement.setInstant(9, chat.updatedAt)
                 statement.setString(10, restJsonMapper.writeValueAsString(tools))
                 statement.setString(11, chat.yourName)
+                statement.setString(12, chat.clientIntegrationId)
                 statement.executeQuery().use { resultSet ->
                     if (resultSet.next()) resultSet.toChat() else null
                 }
             }
-        } catch (error: java.sql.SQLException) {
+        } catch (error: SQLException) {
             if (error.isConstraintViolation(CHAT_REQUEST_CONSTRAINT)) {
                 throw ChatRequestConflictException(chat.userId, chat.requestId)
             }
@@ -203,7 +206,7 @@ class PostgresChatRepository(
         }
     }
 
-    internal fun touchUpdatedAt(connection: java.sql.Connection, userId: String, chatId: UUID, updatedAt: Instant) {
+    internal fun touchUpdatedAt(connection: Connection, userId: String, chatId: UUID, updatedAt: Instant) {
         connection.prepareStatement(
             """
             update chats
@@ -267,4 +270,4 @@ class PostgresChatRepository(
     }
 }
 
-private const val CHAT_COLUMNS = "id, user_id, client_type, request_id, payload_hash, title, archived, created_at, updated_at, your_name"
+private const val CHAT_COLUMNS = "id, user_id, client_type, request_id, payload_hash, title, archived, created_at, updated_at, your_name, client_integration_id"

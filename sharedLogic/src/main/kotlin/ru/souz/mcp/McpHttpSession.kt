@@ -124,6 +124,7 @@ class McpHttpSession private constructor(
             httpClient: HttpClient,
             url: String,
             timeoutMillis: Long = McpLimits.REQUEST_TIMEOUT_MS,
+            requestHeaders: Map<String, String> = emptyMap(),
         ): McpHttpSession {
             require(timeoutMillis > 0) { "MCP request timeout must be positive." }
             val deadline = timeoutMillis.coerceAtMost(McpLimits.REQUEST_TIMEOUT_MS)
@@ -133,6 +134,7 @@ class McpHttpSession private constructor(
                 url,
                 maxInlineSseEventSize = McpLimits.RESPONSE_BYTES.toInt(),
                 requestBuilder = {
+                    requestHeaders.forEach { (name, value) -> headers.append(name, value) }
                     val control = method == HttpMethod.Delete ||
                         headers["Mcp-Method"]?.startsWith("notifications/") == true
                     val requestDeadline = if (control) minOf(deadline, McpLimits.CONTROL_TIMEOUT_MS) else deadline

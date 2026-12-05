@@ -1,5 +1,7 @@
 package ru.souz.backend.http
 
+import ru.souz.backend.client.ClientRestTransport
+import ru.souz.backend.storage.postgres.PostgresClientDelivery
 import ru.souz.backend.bootstrap.BackendBootstrapService
 import ru.souz.backend.metrics.BackendMetrics
 import ru.souz.backend.chat.service.ChatService
@@ -38,5 +40,7 @@ internal data class BackendHttpDependencies(
     val skillOAuthGatewayImpl: SkillOAuthGatewayImpl? = null,
     val featureFlags: BackendFeatureFlags,
     val trustedProxyToken: () -> String?,
+    val clientRestTransport: ClientRestTransport,
+    val clientDelivery: PostgresClientDelivery,
     val ensureTrustedUser: suspend (String) -> Unit,
 )
