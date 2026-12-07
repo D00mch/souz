@@ -87,8 +87,18 @@ import ru.souz.jobs.JobService
 import ru.souz.jobs.impl.PostgresJobService
 import kotlin.test.assertFailsWith
 import ru.souz.backend.common.BackendConfigurationException
+import ru.souz.backend.client.ClientRestIntegration
 
 class BackendDiModuleTest {
+    @Test
+    fun `REST integrations cannot reuse the global proxy token`() {
+        val config = testAppConfig()
+        val clients = mapOf("polling" to ClientRestIntegration(checkNotNull(config.server.proxyToken)))
+        assertFailsWith<BackendConfigurationException> {
+            config.copy(restClients = clients).validate()
+        }
+    }
+
     @Test
     fun `invalid generation and vision selections reject HTTP startup before database or provider access`() {
         for (selection in listOf("", "unknown-image", "gpt-image-1", "gpt-image-2-typo", "QwenMax")) {

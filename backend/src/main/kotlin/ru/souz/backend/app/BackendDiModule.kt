@@ -96,6 +96,7 @@ import ru.souz.backend.storage.postgres.PostgresAgentExecutionRepository
 import ru.souz.backend.storage.postgres.PostgresAgentStateRepository
 import ru.souz.backend.storage.postgres.PostgresBackendServerPreferenceStore
 import ru.souz.backend.storage.postgres.PostgresChatRepository
+import ru.souz.backend.storage.postgres.PostgresClientDelivery
 import ru.souz.backend.storage.postgres.PostgresClientRequestRepository
 import ru.souz.backend.storage.postgres.PostgresOptionRepository
 import ru.souz.backend.storage.postgres.PostgresDataSourceFactory
@@ -132,6 +133,7 @@ import ru.souz.tool.skills.SkillCommandExecutor
 import ru.souz.tool.web.internal.WebResearchClient
 import ru.souz.backend.attachments.ImageGeneration
 import ru.souz.backend.client.ClientImages
+import ru.souz.backend.client.ClientRestTransport
 import ru.souz.backend.llm.ImageModelRoute
 import ru.souz.backend.llm.validateVisionModel
 
@@ -257,6 +259,7 @@ fun backendDiModule(
             },
             closeProviderClients = {
                 instance<ProviderHttpClients>().close()
+                instance<ClientRestTransport>().close()
                 instanceOrNull<ClientImages>()?.close()
             },
             closeSkillOAuthClients = {
@@ -277,6 +280,8 @@ fun backendDiModule(
         )
     }
     bindSingleton { AgentEventBus(instance()) }
+    bindSingleton { PostgresClientDelivery(instance<HikariDataSource>()) }
+    bindSingleton { ClientRestTransport(appConfig.restClients, instance(), instance()) }
     bindSingleton { ClientThreadRuntimeRegistry() }
     bindSingleton {
         UserProviderKeyService(
@@ -289,6 +294,7 @@ fun backendDiModule(
             chatRepository = instance(),
             eventRepository = instance(),
             eventBus = instance(),
+            clientRestProgress = instance<ClientRestTransport>()::onProgress,
         )
     }
     bindSingleton { ExecutionQuotaManager(appConfig.llmLimits) }
@@ -346,8 +352,10 @@ fun backendDiModule(
                 .toolsByCategory.values.flatMap { it.keys }.toSet() + BackendToolCapabilityPolicy.executionBoundToolNames,
         )
     }
-    bindSingleton { LiveClientToolDispatcher(instance(), instance(), instance()) }
-    bindSingleton { PersonalitySync(instance(), instance(), instance(), instance()) }
+    bindSingleton {
+        LiveClientToolDispatcher(instance(), instance(), instance(), clientRest = instance(), clientImages = instanceOrNull())
+    }
+    bindSingleton { PersonalitySync(instance(), instance(), instance()) }
     bindSingleton {
         BackendClientSkills(
             liveTools = instance(),
@@ -569,6 +577,8 @@ fun backendDiModule(
         val settingsResolver = instance<EffectiveSettingsResolver>()
         val userRepository = instance<UserRepository>()
         BackendHttpDependencies(
+            clientRestTransport = instance(),
+            clientDelivery = instance(),
             personalitySync = instance(),
             bootstrapService = instance(),
             metrics = instance(),

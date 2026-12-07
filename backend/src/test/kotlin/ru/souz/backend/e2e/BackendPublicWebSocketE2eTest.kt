@@ -182,7 +182,7 @@ class BackendPublicWebSocketE2eTest {
     fun `cancellation acknowledgement precedes terminal and implicit input does not replace the thread`() {
         val llm = E2eLlmApi().apply { hangUntilCancellationReleased() }
         backendE2eTest("e2e_ws_cancel", llm = llm) {
-            val userId = UUID.randomUUID().toString()
+            val userId = "87ba55f6-871b-4579-84c6-2282614a2832"
             val chatId = createPublicChat(userId)
             withPublicSocket(chatId) { session ->
                 try {
@@ -214,7 +214,8 @@ class BackendPublicWebSocketE2eTest {
                         assertEquals("cancel-1", duplicateStatus["requestId"].asText())
                         assertEquals(threadId, duplicateStatus["threadId"].asText())
 
-                        session.send(Frame.Text(messageFrame(chatId, userId, "message-2", null, "do not replace", "device-2")))
+                        val second = messageFrame(chatId, userId, "message-2", null, "do not replace", "device-2")
+                        session.send(Frame.Text(second))
                         val rejected = readJson(session)
                         assertEquals("message_rejected", rejected["error"]["code"].asText())
                         assertTrue(rejected["thread"].isNull)
@@ -230,6 +231,16 @@ class BackendPublicWebSocketE2eTest {
 
                         llm.releaseCancellation()
                         assertEquals("thread.cancelled", readJson(session)["type"].asText())
+                        val storedHash = sql { db ->
+                            db.prepareStatement("select payload_hash from client_requests where chat_id = ? and request_id = 'message-2'").use {
+                                it.setObject(1, UUID.fromString(chatId))
+                                it.executeQuery().use { rows -> check(rows.next()); rows.getString(1) }
+                            }
+                        }
+                        // A WS receipt written before REST was introduced must still match this frame.
+                        assertEquals("dc7390112ddcc9a7f2f7b3052b116bc8367a88b87b462219d510b71509528d24", storedHash)
+                        session.send(Frame.Text(second))
+                        assertEquals(rejected.deepCopy<ObjectNode>().put("duplicate", true), readJson(session))
                     }
                 } finally {
                     llm.releaseCancellation()

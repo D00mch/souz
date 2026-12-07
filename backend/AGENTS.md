@@ -26,6 +26,7 @@
 - [Trusted proxy](docs/trusted-proxy.md) — identity validation, provisioning, user scoping, and backend-safe tools.
 - [Execution, OpenAPI, and events](docs/execution-openapi-and-events.md) — lifecycle, durable events, live waiting and narration, compatibility, and route metadata.
 - [Public client WebSocket](docs/public-client-websocket.md) — client catalogue discovery and routing, live command ACK ordering, durable receipts and replay.
+- [Public client REST](docs/public-client-rest.md) — turn admission, webhook delivery, recovery and MCP tools.
 - [Runtime sandbox and Skills](../sharedLogic/docs/runtime-sandbox-and-skills.md#invariants) — read-only file-backed Skill inventory and sandbox restrictions.
 - [Distributed backend boundary](docs/distributed-backend-boundary.md) — which backend entry points have distributed runtime ownership and recovery.
 - [Job ownership and recovery](../job-impl/docs/job-ownership.md) — explicitly started workers, PostgreSQL claims, and at-least-once handlers.

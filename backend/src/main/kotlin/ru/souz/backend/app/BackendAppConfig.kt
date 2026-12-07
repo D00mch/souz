@@ -7,6 +7,9 @@ import ru.souz.backend.common.BackendConfigurationException
 import ru.souz.backend.config.BackendConfigSource
 import ru.souz.backend.config.BackendFeatureFlags
 import ru.souz.backend.config.SystemBackendConfigSource
+import ru.souz.backend.client.ClientRestIntegration
+import ru.souz.backend.client.loadRestClients
+import ru.souz.backend.client.validateRestClients
 import ru.souz.backend.config.booleanValue
 import ru.souz.backend.hooks.HookConfig
 import ru.souz.backend.scheduler.ScheduledTaskConfig
@@ -162,6 +165,7 @@ data class BackendAppConfig(
     val plugins: PluginRuntimeConfig = PluginRuntimeConfig(),
     val pluginArtifacts: S3PluginArtifactConfig? = null,
     val pluginAdminToken: String? = null,
+    val restClients: Map<String, ClientRestIntegration> = emptyMap(),
 ) {
     fun validate(): BackendAppConfig {
         server.validate()
@@ -196,6 +200,10 @@ data class BackendAppConfig(
         if (jevWaitCategoryThreshold !in 0.0..1.0) {
             throw BackendConfigurationException("JEV_WAIT_CATEGORY_THRESHOLD must be a finite number within [0, 1].")
         }
+        restClients.validateRestClients()
+        if (restClients.values.any { it.proxyToken == server.proxyToken?.trim() }) {
+            throw BackendConfigurationException("REST integration tokens must differ from the global trusted proxy token.")
+        }
         return this
     }
 
@@ -203,6 +211,7 @@ data class BackendAppConfig(
         fun load(source: BackendConfigSource = SystemBackendConfigSource): BackendAppConfig =
             BackendAppConfig(
                 featureFlags = BackendFeatureFlags.load(source),
+                restClients = loadRestClients(source.value("SOUZ_REST_CLIENTS", "souz.rest.clients")),
                 jevWaitCategoryThreshold = source.env("JEV_WAIT_CATEGORY_THRESHOLD")?.let {
                     it.trim().toDoubleOrNull()
                         ?: throw BackendConfigurationException("JEV_WAIT_CATEGORY_THRESHOLD must be a number within [0, 1].")

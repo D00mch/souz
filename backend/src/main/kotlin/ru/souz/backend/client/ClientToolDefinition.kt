@@ -18,7 +18,9 @@ data class DiscoveredClientTools(val channelId: UUID, val tools: List<ClientTool
 
 internal data class ClientToolDiscoveryResult(val tools: List<ClientToolDefinition>)
 
-internal const val CLIENT_TOOL_DISCOVERY_NAME = "orion.tools.list"
+internal const val WS_TOOL_DISCOVERY_NAME = "orion.tools.list"
+internal const val REST_TOOL_DISCOVERY_NAME = "client.tools.list"
+internal val clientToolDiscoveryNames = setOf(WS_TOOL_DISCOVERY_NAME, REST_TOOL_DISCOVERY_NAME)
 
 internal fun List<ClientToolDefinition>.normalizeClientTools(
     serverNames: Set<String>
@@ -143,7 +145,7 @@ internal const val CLIENT_TOOL_ROUTING_INSTRUCTIONS =
         "The current conversation channel is the default for local commands when it provides the tool; " +
         "omit channelId to use it. The user's explicitly named other device takes priority: read the Skill's " +
         "providing channels and pass that channelId to RunSkillCommand.arguments. " +
-        "A missing provider registration alone does not require rediscovery. The orion.tools.list Skill description " +
+        "A missing provider registration alone does not require rediscovery. The channel's discovery Skill description " +
         "lists every channel with discoveryComplete: false means no successful catalogue for that channel, " +
         "true includes a successful empty catalogue. If the intended connected channel is undiscovered, " +
         "discover it before clarification or rejection; client_tool_discovery_required identifies that channel. " +
