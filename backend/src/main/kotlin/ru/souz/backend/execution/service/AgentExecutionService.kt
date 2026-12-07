@@ -14,6 +14,7 @@ import ru.souz.backend.agent.runtime.BackendAgentRuntimeEventSink
 import ru.souz.backend.agent.runtime.WaitingPhrases
 import ru.souz.backend.chat.model.Chat
 import ru.souz.backend.chat.model.ChatRole
+import ru.souz.backend.chat.model.ChatMessage
 import ru.souz.backend.chat.repository.ChatRepository
 import ru.souz.backend.chat.repository.MessageRepository
 import ru.souz.backend.chat.service.SendMessageResult
@@ -189,11 +190,14 @@ class AgentExecutionService internal constructor(
         )
     }
 
-    internal suspend fun startPreparedChatTurn(prepared: PreparedChatTurn): SendMessageResult {
+    internal suspend fun startPreparedChatTurn(
+        prepared: PreparedChatTurn,
+        committedInput: ChatMessage? = null,
+    ): SendMessageResult {
         val queuedExecution = prepared.execution
         val userId = queuedExecution.userId
         val chatId = queuedExecution.chatId
-        val userMessage = messageRepository.append(
+        val userMessage = committedInput ?: messageRepository.append(
             userId = userId,
             chatId = chatId,
             role = ChatRole.USER,
@@ -322,10 +326,11 @@ class AgentExecutionService internal constructor(
             errorMessage = "Agent execution was interrupted.",
             usage = execution.usage,
         )
-        val sink = createEventSink(finished)
-        sink.emitTerminal(finished)
+        publishTerminal(finished)
         return finished
     }
+
+    internal suspend fun publishTerminal(execution: AgentExecution) = createEventSink(execution).emitTerminal(execution)
 
     private fun createEventSink(execution: AgentExecution, streaming: Boolean = false, toolEvents: Boolean = false) =
         BackendAgentRuntimeEventSink(

@@ -44,7 +44,11 @@ internal fun Route.publicClientSocket(path: String, deps: BackendHttpDependencie
                     return@withContext
                 }
                 val chat = try {
-                    if (singleChat) deps.publicClientService.requireChat(call.requireChatId(), clientType) else null
+                    if (singleChat) {
+                        deps.publicClientService.requireChat(call.requireChatId(), clientType).also {
+                            call.requireClientChatIdentity(deps, it)
+                        }
+                    } else null
                 } catch (error: ClientContractException) {
                     socketLogger.warn("WebSocket rejected closeCode=1008 reason={}", error.code)
                     close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, error.message))

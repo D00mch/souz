@@ -29,7 +29,7 @@ interface ChatRepository {
     suspend fun replaceDiscoveredClientTools(userId: String, chatId: UUID, tools: DiscoveredClientTools)
     suspend fun get(userId: String, chatId: UUID): Chat?
     suspend fun getById(chatId: UUID): Chat?
-    suspend fun findByRequestId(userId: String, requestId: String): Chat?
+    suspend fun findByRequestId(userId: String, requestId: String, clientIntegrationId: String? = null): Chat?
     suspend fun list(
         userId: String,
         limit: Int = DEFAULT_LIMIT,

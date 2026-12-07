@@ -44,6 +44,11 @@ class McpHttpSession private constructor(
     private val closing = Mutex()
     private var closed = false
 
+    /** Check whether the provider serves a tool catalogue without importing its definitions. */
+    suspend fun checkToolAvailability(): Unit = bounded(timeoutMillis) {
+        client.listTools(ListToolsRequest())
+    }
+
     suspend fun listTools(
         maxTools: Int = McpLimits.TOOLS,
         maxBytes: Long = McpLimits.CATALOG_BYTES,
@@ -124,6 +129,7 @@ class McpHttpSession private constructor(
             httpClient: HttpClient,
             url: String,
             timeoutMillis: Long = McpLimits.REQUEST_TIMEOUT_MS,
+            requestHeaders: Map<String, String> = emptyMap(),
         ): McpHttpSession {
             require(timeoutMillis > 0) { "MCP request timeout must be positive." }
             val deadline = timeoutMillis.coerceAtMost(McpLimits.REQUEST_TIMEOUT_MS)
@@ -133,6 +139,7 @@ class McpHttpSession private constructor(
                 url,
                 maxInlineSseEventSize = McpLimits.RESPONSE_BYTES.toInt(),
                 requestBuilder = {
+                    requestHeaders.forEach { (name, value) -> headers.append(name, value) }
                     val control = method == HttpMethod.Delete ||
                         headers["Mcp-Method"]?.startsWith("notifications/") == true
                     val requestDeadline = if (control) minOf(deadline, McpLimits.CONTROL_TIMEOUT_MS) else deadline

@@ -11,6 +11,8 @@ Creation accepts an optional string dictionary `parameters`. The first public ch
 `your_name` activation word verbatim. Snapshots carry `{parameters, revision}` and include only the
 receiving chat’s activation word. These live commands use `seq:null` and the normal `tool.result` acknowledgement.
 
+The [REST conversation example](examples/rest.md) demonstrates HTTP submission, history, status, cancellation, and final delivery. Configure your client with the [public REST guide](../../backend/docs/public-client-rest.md).
+
 ## Connection
 
 Connect to `/v1/ws?clientType=backend`. One WebSocket can serve multiple users' chats; chat-scoped frames carry `chatId`. Each chat's `clientType` must match the connection.

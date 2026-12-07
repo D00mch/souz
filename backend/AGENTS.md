@@ -25,6 +25,7 @@
 - [Workspace hooks](docs/hooks.md) — trusted ownership, admission, persistent call budgets, sequential dispatch and single-process recovery.
 - [Trusted proxy](docs/trusted-proxy.md) — identity validation, provisioning, user scoping, and backend-safe tools.
 - [Execution, OpenAPI, and events](docs/execution-openapi-and-events.md) — lifecycle, durable events, live waiting and narration, compatibility, and route metadata.
+- [Public client REST](docs/public-client-rest.md) — integration credentials, ordered turn admission, owner forwarding, final delivery and device tools.
 - [Public client WebSocket](docs/public-client-websocket.md) — client catalogue discovery and routing, live command ACK ordering, durable receipts and replay.
 - [Runtime sandbox and Skills](../sharedLogic/docs/runtime-sandbox-and-skills.md#invariants) — read-only file-backed Skill inventory and sandbox restrictions.
 - [Distributed backend boundary](docs/distributed-backend-boundary.md) — which backend entry points have distributed runtime ownership and recovery.

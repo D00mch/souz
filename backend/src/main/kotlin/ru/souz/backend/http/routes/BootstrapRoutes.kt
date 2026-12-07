@@ -21,6 +21,7 @@ internal fun Route.v1Routes(deps: BackendHttpDependencies) {
     chatRoutes(deps)
     messageRoutes(deps)
     eventRoutes(deps)
+    orionRestRoutes(deps)
     choiceRoutes(deps)
 }
 

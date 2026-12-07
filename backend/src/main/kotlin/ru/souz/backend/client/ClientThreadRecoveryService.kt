@@ -14,10 +14,12 @@ import ru.souz.backend.events.model.PublicErrorPayload
 import ru.souz.backend.events.model.ThreadFailedPayload
 import ru.souz.backend.events.service.AgentEventService
 import ru.souz.backend.execution.repository.AgentExecutionRepository
+import ru.souz.backend.execution.service.AgentExecutionService
 
 internal class ClientThreadRecoveryService(
     private val executionRepository: AgentExecutionRepository,
     private val eventService: AgentEventService,
+    private val executionService: AgentExecutionService,
     private val clock: Clock = Clock.systemUTC(),
     private val recoveryInterval: Duration = ClientThreadRuntimeRegistry.LEASE_REFRESH_INTERVAL,
 ) {
@@ -40,8 +42,12 @@ internal class ClientThreadRecoveryService(
         val now = clock.instant()
         (
             executionRepository.failInterruptedClientThreads(now) +
-                executionRepository.findRecoveredClientThreadsMissingTerminalEvents()
+                executionRepository.findClientThreadsMissingTerminalEvents()
             ).distinctBy { it.id }.forEach { execution ->
+            if (execution.errorCode != "process_restarted") {
+                executionService.publishTerminal(execution)
+                return@forEach
+            }
             eventService.appendDurable(
                 userId = execution.userId,
                 chatId = execution.chatId,

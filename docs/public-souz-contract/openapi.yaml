@@ -9,9 +9,10 @@ paths:
   /v1/chats:
     post:
       operationId: createClientChat
+      security: [{}, {proxyToken: [], userId: []}]
       tags: [Client Chats]
       summary: Create a chat
-      description: Creates a user-owned Souz chat for either WebSocket endpoint. Shares creation idempotency with `chat.create` on `/v1/ws?clientType=backend`. The request is idempotent by `(userId, requestId)`, with `userId` supplied in the JSON body. This API is only exposed inside a trusted environment, so credentials are not required.
+      description: Creates a user-owned Souz chat for either WebSocket endpoint. Shares creation idempotency with `chat.create` on `/v1/ws?clientType=backend`. The request is idempotent within its integration by `(userId, requestId)`, with `userId` supplied in the JSON body. Integrated chats require matching proxy and user headers. Public WebSocket chats use the trusted network boundary.
       requestBody:
         required: true
         content:
@@ -38,9 +39,10 @@ paths:
   /v1/chats/{chatId}/threads/{threadId}:
     get:
       operationId: getClientThreadStatus
+      security: [{}, {proxyToken: [], userId: []}]
       tags: [Client Chats]
       summary: Get thread status
-      description: Returns the current durable status for a Client-Souz thread. This API is only exposed inside a trusted environment, so credentials are not required.
+      description: Returns the current durable status for a Client-Souz thread. Integrated chats require matching proxy and user headers. Public WebSocket chats use the trusted network boundary.
       parameters:
         - name: chatId
           in: path
@@ -68,8 +70,152 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
+  /v1/chats/{chatId}/turns:
+    parameters:
+      - {$ref: "#/components/parameters/ChatId"}
+    post:
+      operationId: submitOrionTurn
+      tags: [Client Chats]
+      summary: Submit or continue a task with ordered history
+      security: [{proxyToken: [], userId: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/TurnRequest"}
+      responses:
+        "202":
+          description: Stored admission receipt. Identical retries set `duplicate` to true.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AcceptedMessageSubmitAck"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403":
+          description: The turn device identity does not match the authorized user.
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "503": {$ref: "#/components/responses/OwnerUnavailable"}
+  /v1/chats/{chatId}/history:
+    parameters:
+      - {$ref: "#/components/parameters/ChatId"}
+    post:
+      operationId: appendOrionHistory
+      tags: [Client Chats]
+      summary: Append independent history
+      security: [{proxyToken: [], userId: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/HistoryRequest"}
+      responses:
+        "202":
+          description: Stored history receipt.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AcceptedHistoryAppendAck"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+  /v1/chats/{chatId}/threads/{threadId}/cancel:
+    parameters:
+      - {$ref: "#/components/parameters/ChatId"}
+      - {$ref: "#/components/parameters/ThreadId"}
+    post:
+      operationId: cancelOrionThread
+      tags: [Client Chats]
+      summary: Cancel a thread
+      security: [{proxyToken: [], userId: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CancelRequest"}
+      responses:
+        "202":
+          description: Stored cancellation receipt.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AcceptedThreadCancelAck"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "503": {$ref: "#/components/responses/OwnerUnavailable"}
+  /v1/chats/{chatId}/threads/{threadId}/result:
+    parameters:
+      - {$ref: "#/components/parameters/ChatId"}
+      - {$ref: "#/components/parameters/ThreadId"}
+    get:
+      operationId: getOrionThreadResult
+      tags: [Client Chats]
+      summary: Read the stored terminal result
+      security: [{proxyToken: [], userId: []}]
+      responses:
+        "200":
+          description: Terminal result.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DeliveryEvent"}
+        "204":
+          description: The thread has no terminal result yet.
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /v1/chats/{chatId}/events:
+    parameters:
+      - {$ref: "#/components/parameters/ChatId"}
+    get:
+      operationId: listChatEvents
+      tags: [Client Chats]
+      summary: Replay durable events in sequence order
+      security: [{proxyToken: [], userId: []}]
+      parameters:
+        - {name: afterSeq, in: query, schema: {type: integer, minimum: 0}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1}}
+      responses:
+        "200":
+          description: A page of stored events.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [seq, durable, chatId, type, payload, createdAt]
+                      properties:
+                        seq: {type: integer}
+                        durable: {const: true}
+                        chatId: {$ref: "#/components/schemas/UUID"}
+                        executionId: {type: [string, "null"], format: uuid}
+                        type: {type: string}
+                        payload: {type: object}
+                        createdAt: {$ref: "#/components/schemas/DateTime"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
 components:
+  securitySchemes:
+    proxyToken: {type: apiKey, in: header, name: X-Souz-Proxy-Auth}
+    userId: {type: apiKey, in: header, name: X-User-Id}
+  parameters:
+    ChatId: {name: chatId, in: path, required: true, schema: {$ref: "#/components/schemas/UUID"}}
+    ThreadId: {name: threadId, in: path, required: true, schema: {$ref: "#/components/schemas/UUID"}}
   responses:
+    Unauthorized:
+      description: Trusted client identity is required.
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/ErrorEnvelope"}}
+    OwnerUnavailable:
+      description: The active thread owner is temporarily unavailable.
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/ErrorEnvelope"}}
     BadRequest:
       description: Invalid request headers, content type, or JSON body.
       content:
@@ -89,6 +235,41 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorEnvelope"
   schemas:
+    TurnRequest:
+      type: object
+      additionalProperties: false
+      required: [requestId, payload]
+      properties:
+        requestId: {$ref: "#/components/schemas/NonEmptyString"}
+        threadId: {type: [string, "null"], format: uuid}
+        payload: {$ref: "#/components/schemas/MessageSubmitPayload"}
+    HistoryRequest:
+      type: object
+      additionalProperties: false
+      required: [requestId, payload]
+      properties:
+        requestId: {$ref: "#/components/schemas/NonEmptyString"}
+        payload: {$ref: "#/components/schemas/HistoryAppendPayload"}
+    CancelRequest:
+      type: object
+      additionalProperties: false
+      required: [requestId]
+      properties:
+        requestId: {$ref: "#/components/schemas/NonEmptyString"}
+        reason: {$ref: "#/components/schemas/ThreadCancel/properties/reason"}
+    DeliveryEvent:
+      type: object
+      required: [eventId, type, chatId, threadId, requestId, deviceId, payload]
+      properties:
+        eventId: {type: string}
+        type: {enum: [thread.completed, thread.failed, thread.cancelled]}
+        chatId: {$ref: "#/components/schemas/UUID"}
+        threadId: {$ref: "#/components/schemas/UUID"}
+        requestId: {$ref: "#/components/schemas/NonEmptyString"}
+        deviceId: {$ref: "#/components/schemas/NonEmptyString"}
+        payload:
+          type: object
+          description: Completed threads carry response and optional attachments. Failures carry error and cancellations may carry reason.
     CreateChatRequest:
       type: object
       additionalProperties: false
@@ -461,6 +642,16 @@ components:
             $ref: "#/components/schemas/Attachment"
         meta:
           $ref: "#/components/schemas/RequestMeta"
+        history:
+          type: array
+          maxItems: 64
+          description: Ordered history committed with the receipt before the turn. Omitted and empty arrays are equivalent.
+          items:
+            $ref: "#/components/schemas/HistoryAppendPayload"
+        deliveryMode:
+          type: [string, "null"]
+          enum: ["event", "tool", null]
+          description: Final delivery for an integrated chat. A new thread defaults to event. A continuation inherits the thread's mode when omitted and rejects an explicit change.
     Attachment:
       type: object
       additionalProperties: false

@@ -47,7 +47,8 @@ import ru.souz.llms.findLLMModel
 import java.util.UUID
 
 internal const val ACTIVE_EXECUTION_CONSTRAINT: String = "agent_executions_one_active_per_chat_idx"
-internal const val CHAT_REQUEST_CONSTRAINT: String = "chats_user_id_request_id_key"
+internal const val CHAT_REQUEST_CONSTRAINT: String = "chats_client_request_key"
+internal const val LEGACY_CHAT_REQUEST_CONSTRAINT: String = "chats_user_id_request_id_key"
 internal const val CLIENT_REQUEST_CONSTRAINT: String = "client_requests_pkey"
 internal const val PRIMARY_KEY_CONSTRAINT: String = "agent_conversation_state_pkey"
 internal val postgresStorageMapper = jacksonObjectMapper().findAndRegisterModules()
@@ -221,6 +222,8 @@ internal fun ResultSet.toChat(): Chat =
         requestId = getString("request_id"),
         payloadHash = getString("payload_hash"),
         yourName = getString("your_name"),
+        lastClientDeviceId = getString("last_client_device_id") ?: getString("orion_device_id"),
+        clientIntegrationId = getString("client_integration_id"),
         title = getString("title"),
         archived = getBoolean("archived"),
         createdAt = instant("created_at"),

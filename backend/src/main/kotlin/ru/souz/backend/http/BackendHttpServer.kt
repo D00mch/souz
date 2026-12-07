@@ -150,6 +150,7 @@ internal fun Application.configureBackendHttpServer(dependencies: BackendHttpDep
     }
     install(RequestIdentityPlugin) {
         trustedProxyToken = dependencies.trustedProxyToken
+        isTrustedClientProxy = { dependencies.orionTransport?.integrationId(it) != null }
         ensureUser = dependencies.ensureTrustedUser
     }
     registerApiKeySecurityScheme(

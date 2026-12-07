@@ -9,6 +9,7 @@ import ru.souz.backend.attachments.AttachmentCleanupWorker
 import ru.souz.backend.attachments.PreparedAttachmentWorkspace
 import ru.souz.backend.http.BackendHttpDependencies
 import ru.souz.backend.client.ClientThreadRecoveryService
+import ru.souz.backend.client.OrionRestTransport
 import ru.souz.backend.memory.hindsight.HistoryMemoryWorker
 import ru.souz.backend.plugins.BackendPluginRuntime
 
@@ -27,10 +28,9 @@ class BackendRuntime private constructor(
         runBlocking {
             httpDependencies.hookService.startScheduledTaskWorker(applicationScope)
         }
-        if (httpDependencies.featureFlags.wsEvents) {
-            runBlocking { clientThreadRecoveryService.recover() }
-            clientThreadRecoveryService.start(applicationScope)
-        }
+        runBlocking { clientThreadRecoveryService.recover() }
+        clientThreadRecoveryService.start(applicationScope)
+        di.direct.instance<OrionRestTransport>().start(applicationScope)
         di.direct.instanceOrNull<HistoryMemoryWorker>()?.start(applicationScope)
         di.direct.instanceOrNull<AttachmentCleanupWorker>()?.start(applicationScope)
         di.direct.instanceOrNull<PreparedAttachmentWorkspace>()?.start(applicationScope)
