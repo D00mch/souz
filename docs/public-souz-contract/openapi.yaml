@@ -1,8 +1,8 @@
 openapi: 3.1.0
 info:
-  title: Client-Souz REST API
+  title: Client-Souz WebSocket contract
   version: 1.0.0-draft
-  description: REST operations and reusable frame schemas for single-chat and multi-chat WebSockets. The multi-chat endpoint is /v1/ws?clientType=backend; WebSocket upgrade routes are excluded from REST paths.
+  description: Chat bootstrap, thread status, and frame schemas for WebSocket clients. The generic REST client operations are published at /docs/openapi.json. The multi-chat endpoint is /v1/ws?clientType=backend; WebSocket upgrade routes are excluded from REST paths.
 servers:
   - url: https://souz.example.ru
 paths:

@@ -7,6 +7,8 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.openapi.Components
 import io.ktor.openapi.OpenApiInfo
 import io.ktor.openapi.SecuritySchemeIn
+import io.ktor.openapi.JsonSchema
+import io.ktor.openapi.JsonType
 import io.ktor.openapi.reflect.ReflectionJsonSchemaInference
 import io.ktor.serialization.jackson.jackson
 import io.ktor.server.application.Application
@@ -37,7 +39,11 @@ import org.slf4j.LoggerFactory
 import ru.souz.backend.http.routes.v1Routes
 import ru.souz.backend.http.routes.hookRoutes
 import ru.souz.backend.http.routes.pluginRoutes
+import ru.souz.backend.http.routes.ClientRestError
 import ru.souz.backend.http.routes.PLUGIN_ADMIN_SECURITY
+import ru.souz.backend.http.routes.isClientRestRequest
+import ru.souz.backend.http.routes.restStatus
+import ru.souz.backend.client.ClientContractException
 import ru.souz.backend.security.RequestIdentityPlugin
 import ru.souz.skilloauth.impl.installSkillOAuthRoutes
 
@@ -120,7 +126,16 @@ internal fun Application.configureBackendHttpServer(dependencies: BackendHttpDep
     }
     install(WebSockets)
     install(StatusPages) {
+        exception<ClientContractException> { call, cause ->
+            val code = if (cause.code == "chat_not_found") "not_found" else cause.code
+            call.respond(cause.restStatus(), ClientRestError(code))
+        }
         exception<BackendV1Exception> { call, cause ->
+            if (call.isClientRestRequest()) {
+                val code = if (cause.status == HttpStatusCode.Unauthorized) "unauthorized" else cause.code
+                call.respond(cause.status, ClientRestError(code))
+                return@exception
+            }
             call.respond(
                 cause.status,
                 BackendV1ErrorEnvelope(
@@ -133,7 +148,9 @@ internal fun Application.configureBackendHttpServer(dependencies: BackendHttpDep
                 throw cause
             }
             logger.error("Unhandled backend request failure", cause)
-            if (BackendHttpRoutes.isV1Path(call.request.path())) {
+            if (call.isClientRestRequest()) {
+                call.respond(HttpStatusCode.InternalServerError, ClientRestError("internal_error"))
+            } else if (BackendHttpRoutes.isV1Path(call.request.path())) {
                 call.respond(
                     HttpStatusCode.InternalServerError,
                     BackendV1ErrorEnvelope(
@@ -151,6 +168,7 @@ internal fun Application.configureBackendHttpServer(dependencies: BackendHttpDep
     install(RequestIdentityPlugin) {
         trustedProxyToken = dependencies.trustedProxyToken
         ensureUser = dependencies.ensureTrustedUser
+        handlesOwnIdentity = { it.isClientRestRequest() }
     }
     registerApiKeySecurityScheme(
         name = "hookBearer",
@@ -188,7 +206,7 @@ internal fun Application.configureBackendHttpServer(dependencies: BackendHttpDep
             responses {
                 response(200) {
                     description = "Prometheus text exposition."
-                    ContentType.Text.Plain { schema = io.ktor.openapi.JsonSchema(type = io.ktor.openapi.JsonType.STRING) }
+                    ContentType.Text.Plain { schema = JsonSchema(type = JsonType.STRING) }
                 }
             }
         }

@@ -26,7 +26,7 @@ import ru.souz.backend.app.BackendProviderRetryPolicy
 import ru.souz.backend.chat.repository.MessageRepository
 import ru.souz.backend.client.BackendClientSkills
 import ru.souz.backend.client.CLIENT_TOOL_ROUTING_INSTRUCTIONS
-import ru.souz.backend.client.CLIENT_TOOL_DISCOVERY_NAME
+import ru.souz.backend.client.clientToolDiscoveryNames
 import ru.souz.backend.common.BackendToolCapabilityPolicy
 import ru.souz.backend.common.backendLogContext
 import ru.souz.backend.hooks.HookLlmBudget
@@ -245,7 +245,7 @@ internal class BackendConversationRuntimeFactory(
                     attachmentHistoryLimit = attachmentHistoryLimit,
                 )
             },
-            catalogProvider = { currentToolCatalog().filter { _, tool -> tool.fn.name != CLIENT_TOOL_DISCOVERY_NAME } },
+            catalogProvider = { currentToolCatalog().filter { _, tool -> tool.fn.name !in clientToolDiscoveryNames } },
             toolsFilter = requestToolsFilter,
             skillBundleProvider = skillBundleProvider,
             commandExecutor = commandExecutor,

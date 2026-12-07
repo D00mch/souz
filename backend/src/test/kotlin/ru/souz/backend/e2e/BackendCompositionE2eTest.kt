@@ -27,6 +27,7 @@ import ru.souz.backend.config.BackendConfigSource
 import ru.souz.backend.config.BackendFeatureFlags
 import ru.souz.backend.http.BackendHttpRoutes
 import ru.souz.backend.llm.withNamedLlmConfig
+import ru.souz.backend.storage.postgres.newPostgresSchema
 import ru.souz.llms.LLMModel
 import ru.souz.llms.http.ProviderHttpClients
 import ru.souz.llms.http.providerHttpClientDefaults
@@ -250,7 +251,7 @@ class BackendCompositionE2eTest {
 
     @Test
     fun `public and proxy chat state survives application restart on the same schema`() {
-        val schema = ru.souz.backend.storage.postgres.newPostgresSchema("e2e_restart")
+        val schema = newPostgresSchema("e2e_restart")
         val userId = UUID.randomUUID().toString()
         lateinit var chatId: String
         lateinit var explicitTools: Set<String>
@@ -526,6 +527,10 @@ class BackendCompositionE2eTest {
             "/v1/me/provider-keys/{provider}" to setOf("put", "delete"),
             "/v1/chats" to setOf("get", "post"),
             "/v1/chats/{chatId}/threads/{threadId}" to setOf("get"),
+            "/v1/chats/{chatId}/turns" to setOf("post"),
+            "/v1/chats/{chatId}/turns/{turnId}/result" to setOf("get"),
+            "/v1/chats/{chatId}/history" to setOf("post"),
+            "/v1/chats/{chatId}/threads/{threadId}/cancel" to setOf("post"),
             "/v1/chats/{chatId}/title" to setOf("patch"),
             "/v1/chats/{chatId}/archive" to setOf("post"),
             "/v1/chats/{chatId}/unarchive" to setOf("post"),
@@ -556,10 +561,9 @@ class BackendCompositionE2eTest {
                 pathItem.properties().asSequence()
                     .filter { it.key in methods }
                     .forEach { (method, operation) ->
-                        val publicOperation =
-                            path == "/" || path == "/health" || path == "/ready" || path == "/metrics" ||
-                                (path == "/v1/chats" && method == "post") ||
-                                (path == "/v1/chats/{chatId}/threads/{threadId}" && method == "get")
+                        val publicOperation = path == "/" || path == "/health" || path == "/ready" || path == "/metrics"
+                        val optionalProxy = (path == "/v1/chats" && method == "post") ||
+                            (path == "/v1/chats/{chatId}/threads/{threadId}" && method == "get")
                         if (path == "/hooks/{hookId}") {
                             assertEquals(setOf("hookBearer"), operation["security"][0].fieldNames().asSequence().toSet())
                             assertEquals(0, operation["security"][1].size(), "Custom verification need not use a Bearer header")
@@ -573,6 +577,7 @@ class BackendCompositionE2eTest {
                                 operation["security"][0].fieldNames().asSequence().toSet(),
                                 "$method $path",
                             )
+                            if (optionalProxy) assertTrue(operation["security"][1].isEmpty)
                         }
                     }
             }
@@ -639,7 +644,8 @@ class BackendCompositionE2eTest {
             assertEquals("array", document.resolveSchema(listEvents.jsonResponseSchema("200"))["properties"]["items"]["type"].asText())
 
             val createChat = document.operation(BackendHttpRoutes.CHATS, "post")
-            assertFalse(createChat.has("security"))
+            assertProxySecurity(createChat)
+            assertTrue(createChat["security"][1].isEmpty)
             assertEquals("createClientChat", createChat["operationId"].asText())
             assertV1ErrorSchema(document, createChat, "409")
         }
@@ -697,7 +703,10 @@ class BackendCompositionE2eTest {
     }
 
     private fun assertV1ErrorSchema(document: JsonNode, operation: JsonNode, status: String) {
-        val errorEnvelope = document.resolveSchema(operation.jsonResponseSchema(status))
+        val schema = operation.jsonResponseSchema(status)
+        val errorEnvelope = schema["anyOf"]?.map { document.resolveSchema(it) }
+            ?.first { it["properties"]["error"].has($$"$ref") }
+            ?: document.resolveSchema(schema)
         val error = document.resolveSchema(errorEnvelope["properties"]["error"])
         assertEquals(setOf("code", "message"), error["properties"].fieldNames().asSequence().toSet())
     }

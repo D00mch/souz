@@ -18,6 +18,7 @@ class RequestIdentityPluginConfig {
     var trustedProxyToken: () -> String? = { null }
     var ensureUser: suspend (String) -> Unit = { _ -> }
     var protectedPathPrefix: String = "/v1/"
+    internal var handlesOwnIdentity: (ApplicationCall) -> Boolean = { false }
 }
 
 val RequestIdentityPlugin = createApplicationPlugin(
@@ -28,7 +29,7 @@ val RequestIdentityPlugin = createApplicationPlugin(
         if (!call.request.path().startsWith(pluginConfig.protectedPathPrefix)) {
             return@onCall
         }
-        if (call.isPublicClientContractRequest()) return@onCall
+        if (pluginConfig.handlesOwnIdentity(call) || call.isPublicClientContractRequest()) return@onCall
         val identity = resolveRequestIdentity(
             call = call,
             trustedProxyToken = pluginConfig.trustedProxyToken(),
@@ -57,7 +58,7 @@ fun ApplicationCall.requestIdentity(): RequestIdentity =
             message = "Trusted request identity is unavailable.",
         )
 
-private suspend fun resolveRequestIdentity(
+internal suspend fun resolveRequestIdentity(
     call: ApplicationCall,
     trustedProxyToken: String?,
     ensureUser: suspend (String) -> Unit,
@@ -68,7 +69,7 @@ private suspend fun resolveRequestIdentity(
             code = "backend_misconfigured",
             message = "Trusted proxy token is not configured for /v1 routes.",
         )
-    val actualProxyToken = call.request.header(PROXY_AUTH_HEADER)?.trim()
+    val actualProxyToken = call.trustedProxyCredential()
     if (actualProxyToken != configuredToken) {
         throw BackendV1Exception(
             status = HttpStatusCode.Unauthorized,
@@ -76,7 +77,13 @@ private suspend fun resolveRequestIdentity(
             message = "Trusted proxy authentication is required.",
         )
     }
-    val userId = call.request.header(USER_ID_HEADER)
+    val userId = call.trustedUserId()
+    ensureUser(userId)
+    return RequestIdentity(userId)
+}
+
+internal fun ApplicationCall.trustedUserId(): String {
+    val userId = request.header(USER_ID_HEADER)
         ?: throw BackendV1Exception(
             status = HttpStatusCode.Unauthorized,
             code = "missing_user_identity",
@@ -84,14 +91,14 @@ private suspend fun resolveRequestIdentity(
         )
     val normalizedUserId = userId.trim()
     validateTrustedUserIdShape(normalizedUserId)
-    ensureUser(normalizedUserId)
-    return RequestIdentity(userId = normalizedUserId)
+    return normalizedUserId
 }
 
 private val RequestIdentityAttributeKey = AttributeKey<RequestIdentity>("requestIdentity")
 
 private const val USER_ID_HEADER = "X-User-Id"
 private const val PROXY_AUTH_HEADER = "X-Souz-Proxy-Auth"
+internal fun ApplicationCall.trustedProxyCredential(): String? = request.header(PROXY_AUTH_HEADER)?.trim()
 private const val MAX_TRUSTED_USER_ID_LENGTH: Int = 256
 
 internal fun validateTrustedUserIdShape(userId: String) {

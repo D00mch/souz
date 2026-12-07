@@ -457,7 +457,8 @@ internal class BackendE2eBackend(
         if (startBackgroundServices) {
             val applicationScope: BackendApplicationScope = di.direct.instance()
             runBlocking { di.direct.instanceOrNull<BackendPluginRuntime>()?.start(applicationScope) }
-            if (featureFlags.wsEvents) {
+            dependencies.clientRestTransport.start(applicationScope)
+            if (featureFlags.wsEvents || dependencies.clientRestTransport.enabled) {
                 val recoveryService: ClientThreadRecoveryService = di.direct.instance()
                 runBlocking { recoveryService.recover() }
                 recoveryService.start(applicationScope)
