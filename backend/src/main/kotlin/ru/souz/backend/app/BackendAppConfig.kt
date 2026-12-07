@@ -1,5 +1,6 @@
 package ru.souz.backend.app
 
+import ru.souz.backend.client.ClientRestTransportConfig
 import java.net.URI
 import ru.souz.agent.DEFAULT_ATTACHMENT_HISTORY_LIMIT
 import ru.souz.backend.attachments.AttachmentStorageConfig
@@ -162,6 +163,7 @@ data class BackendAppConfig(
     val plugins: PluginRuntimeConfig = PluginRuntimeConfig(),
     val pluginArtifacts: S3PluginArtifactConfig? = null,
     val pluginAdminToken: String? = null,
+    val clientRest: ClientRestTransportConfig = ClientRestTransportConfig(),
 ) {
     fun validate(): BackendAppConfig {
         server.validate()
@@ -196,6 +198,10 @@ data class BackendAppConfig(
         if (jevWaitCategoryThreshold !in 0.0..1.0) {
             throw BackendConfigurationException("JEV_WAIT_CATEGORY_THRESHOLD must be a finite number within [0, 1].")
         }
+        clientRest.validate()
+        if (clientRest.integrations.values.any { it.proxyToken == server.proxyToken?.trim() }) {
+            throw BackendConfigurationException("REST integration tokens must differ from the global trusted proxy token.")
+        }
         return this
     }
 
@@ -203,6 +209,9 @@ data class BackendAppConfig(
         fun load(source: BackendConfigSource = SystemBackendConfigSource): BackendAppConfig =
             BackendAppConfig(
                 featureFlags = BackendFeatureFlags.load(source),
+                clientRest = ClientRestTransportConfig.load(
+                    integrations = source.value("SOUZ_REST_CLIENTS", "souz.rest.clients"),
+                ),
                 jevWaitCategoryThreshold = source.env("JEV_WAIT_CATEGORY_THRESHOLD")?.let {
                     it.trim().toDoubleOrNull()
                         ?: throw BackendConfigurationException("JEV_WAIT_CATEGORY_THRESHOLD must be a number within [0, 1].")

@@ -26,6 +26,7 @@ class AgentEventService(
     private val chatRepository: ChatRepository,
     private val eventRepository: AgentEventRepository,
     private val eventBus: AgentEventBus,
+    private val clientRestProgress: (AgentLiveEvent) -> Unit = {},
 ) {
     private val logger = LoggerFactory.getLogger(AgentEventService::class.java)
 
@@ -147,6 +148,7 @@ class AgentEventService(
     internal suspend fun publishPreparedLive(event: AgentLiveEvent) {
         currentCoroutineContext().ensureActive()
         eventBus.publish(event)
+        clientRestProgress(event)
     }
 
     suspend fun listByChat(

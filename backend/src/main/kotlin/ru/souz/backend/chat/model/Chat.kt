@@ -14,4 +14,5 @@ data class Chat(
     val requestId: String = "internal:$id",
     val payloadHash: String = "internal:$id",
     val yourName: String? = null,
+    val clientIntegrationId: String? = null,
 )

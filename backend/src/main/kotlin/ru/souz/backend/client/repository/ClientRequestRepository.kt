@@ -14,6 +14,7 @@ data class ClientRequestKey(
     val requestId: String,
     val kind: String,
     val payloadHash: String,
+    val scheduleWebhook: Boolean = false,
 )
 
 data class ClientFollowUpInput(
@@ -23,6 +24,7 @@ data class ClientFollowUpInput(
     val attachments: List<FileContent> = emptyList(),
     val messageId: UUID = UUID.randomUUID(),
     val createdAt: Instant = Instant.now().truncatedTo(ChronoUnit.MICROS),
+    val history: List<ClientHistoryInput> = emptyList(),
 )
 
 data class ClientHistoryInput(
@@ -55,6 +57,7 @@ interface ClientRequestRepository {
         key: ClientRequestKey,
         requestedThreadId: UUID?,
         newExecution: AgentExecution? = null,
+        initialInput: ClientFollowUpInput? = null,
         acceptedRequest: ClientRequest? = null,
         rejectedRequest: (AgentExecution?) -> ClientRequest,
     ): ClientRequestResult
@@ -72,7 +75,7 @@ interface ClientRequestRepository {
     suspend fun commitHistory(
         userId: String,
         key: ClientRequestKey,
-        input: ClientHistoryInput,
+        inputs: List<ClientHistoryInput>,
         acceptedRequest: ClientRequest,
     ): ClientRequestResult
 
