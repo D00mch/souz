@@ -10,6 +10,7 @@ import java.time.Instant
 import java.util.UUID
 import javax.sql.DataSource
 import ru.souz.backend.chat.model.Chat
+import ru.souz.backend.client.LEGACY_CLIENT_INTEGRATION
 import ru.souz.backend.chat.repository.ChatRequestConflictException
 import ru.souz.backend.chat.repository.ChatRepository
 import ru.souz.backend.settings.model.PersonalityParameters
@@ -61,9 +62,10 @@ class PostgresChatRepository(
                 """
                 insert into chats(
                   id, user_id, client_type, request_id, payload_hash,
-                  title, archived, created_at, updated_at, client_tools, your_name
+                  title, archived, created_at, updated_at, client_tools, your_name,
+                  last_client_device_id, client_integration_id, orion_device_id
                 )
-                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?)
+                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?)
                 ${if (ignoreDuplicate) "on conflict do nothing" else ""}
                 returning $CHAT_COLUMNS
                 """.trimIndent()
@@ -79,12 +81,17 @@ class PostgresChatRepository(
                 statement.setInstant(9, chat.updatedAt)
                 statement.setString(10, restJsonMapper.writeValueAsString(tools))
                 statement.setString(11, chat.yourName)
+                statement.setString(12, chat.lastClientDeviceId)
+                statement.setString(13, chat.clientIntegrationId)
+                statement.setString(14, chat.lastClientDeviceId.takeIf { chat.clientIntegrationId == LEGACY_CLIENT_INTEGRATION })
                 statement.executeQuery().use { resultSet ->
                     if (resultSet.next()) resultSet.toChat() else null
                 }
             }
         } catch (error: java.sql.SQLException) {
-            if (error.isConstraintViolation(CHAT_REQUEST_CONSTRAINT)) {
+            if (error.isConstraintViolation(CHAT_REQUEST_CONSTRAINT) ||
+                error.isConstraintViolation(LEGACY_CHAT_REQUEST_CONSTRAINT)
+            ) {
                 throw ChatRequestConflictException(chat.userId, chat.requestId)
             }
             throw error
@@ -157,12 +164,21 @@ class PostgresChatRepository(
         }
     }
 
-    override suspend fun findByRequestId(userId: String, requestId: String): Chat? = dataSource.read { connection ->
+    override suspend fun findByRequestId(
+        userId: String, requestId: String, clientIntegrationId: String?,
+    ): Chat? = dataSource.read { connection ->
+        val named = clientIntegrationId != null && clientIntegrationId != LEGACY_CLIENT_INTEGRATION
+        val integrationCondition = if (!named) {
+            "and (client_integration_id is null or client_integration_id = 'legacy')"
+        } else {
+            "and client_integration_id = ?"
+        }
         connection.prepareStatement(
-            "select $CHAT_COLUMNS from chats where user_id = ? and request_id = ?"
+            "select $CHAT_COLUMNS from chats where user_id = ? and request_id = ? $integrationCondition"
         ).use { statement ->
             statement.setString(1, userId)
             statement.setString(2, requestId)
+            if (named) statement.setString(3, clientIntegrationId)
             statement.executeQuery().use { resultSet ->
                 if (resultSet.next()) resultSet.toChat() else null
             }
@@ -267,4 +283,4 @@ class PostgresChatRepository(
     }
 }
 
-private const val CHAT_COLUMNS = "id, user_id, client_type, request_id, payload_hash, title, archived, created_at, updated_at, your_name"
+private const val CHAT_COLUMNS = "id, user_id, client_type, request_id, payload_hash, title, archived, created_at, updated_at, your_name, last_client_device_id, orion_device_id, client_integration_id"

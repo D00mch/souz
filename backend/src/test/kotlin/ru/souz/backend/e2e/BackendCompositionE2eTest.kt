@@ -526,6 +526,10 @@ class BackendCompositionE2eTest {
             "/v1/me/provider-keys/{provider}" to setOf("put", "delete"),
             "/v1/chats" to setOf("get", "post"),
             "/v1/chats/{chatId}/threads/{threadId}" to setOf("get"),
+            "/v1/chats/{chatId}/turns" to setOf("post"),
+            "/v1/chats/{chatId}/history" to setOf("post"),
+            "/v1/chats/{chatId}/threads/{threadId}/cancel" to setOf("post"),
+            "/v1/chats/{chatId}/threads/{threadId}/result" to setOf("get"),
             "/v1/chats/{chatId}/title" to setOf("patch"),
             "/v1/chats/{chatId}/archive" to setOf("post"),
             "/v1/chats/{chatId}/unarchive" to setOf("post"),
@@ -546,6 +550,8 @@ class BackendCompositionE2eTest {
             assertEquals(HttpStatusCode.OK, docs.status)
             assertTrue(docs.bodyAsText().contains("url: '/docs/openapi.json'"))
             assertEquals(expected, actual)
+            val submitExample = document.resolveSchema(document.operation("/v1/chats/{chatId}/turns", "post").jsonRequestSchema()).path("example")
+            assertEquals(listOf("user", "assistant"), submitExample.path("payload").path("history").map { it.path("role").asText() })
             assertFalse(actual.containsKey(BackendHttpRoutes.CHAT_WS_PATTERN))
             assertFalse(actual.containsKey(BackendHttpRoutes.WS))
             assertEquals(

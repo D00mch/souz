@@ -2,6 +2,8 @@
 
 Draft contract for Souz Cloud. Exact fields are in [OpenAPI](openapi.yaml); [happy-path.jsonl](examples/happy-path.jsonl) shows two users' chats, a creation retry, history before and during execution, continued and new threads, client tools, a forwarded message, unsubscribe and resubscribe with replay per chat. Each line is a complete WebSocket frame: Souz sends `ack`, `status` and `event`; the client sends the other kinds. Local setup: [Postman](postman/) / [Bruno](bruno/).
 
+The [REST conversation example](examples/rest.md) creates a chat, submits ordered history and follows the answer through status, replay and final delivery. The running server publishes its complete HTTP schema at `/docs/openapi.json` and runnable examples at `/docs`.
+
 Channels supporting server-driven [`prompt.personality.set`](../../backend/docs/personality-settings.md)
 declare it through chat creation or discovery. The command remains hidden from model tools. Style changes
 prefer the current eligible connected channel, otherwise another eligible receiver; no receiver means

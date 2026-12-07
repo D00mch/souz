@@ -1,6 +1,8 @@
 package ru.souz.backend.http.routes
 
+import com.fasterxml.jackson.core.JsonProcessingException
 import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.call
 import io.ktor.server.response.respond
 import io.ktor.server.request.receiveText
@@ -20,6 +22,7 @@ import ru.souz.backend.http.DEFAULT_CHAT_LIMIT
 import ru.souz.backend.http.MAX_CHAT_LIMIT
 import ru.souz.backend.http.clientTypeQueryParameter
 import ru.souz.backend.http.describeV1
+import ru.souz.backend.http.invalidV1Request
 import ru.souz.backend.http.jsonBody
 import ru.souz.backend.http.jsonResponse
 import ru.souz.backend.http.positiveIntQueryParameter
@@ -37,7 +40,7 @@ import ru.souz.backend.http.strictBooleanQueryParameter
 import ru.souz.backend.http.uuidPathParameter
 import ru.souz.backend.http.v1ErrorResponses
 import ru.souz.backend.client.ClientChatDto
-import ru.souz.backend.client.ClientContractException
+import ru.souz.backend.client.LEGACY_CLIENT_INTEGRATION
 import ru.souz.backend.client.CreateClientChatRequest
 import ru.souz.backend.client.CreateClientChatResponse
 import ru.souz.backend.client.PublicThreadStatusResponse
@@ -46,6 +49,7 @@ import ru.souz.backend.http.describePublic
 import ru.souz.backend.http.clientFrameMapper
 import java.util.UUID
 import ru.souz.backend.chat.service.CreateClientChatResult
+import ru.souz.backend.security.canonicalClientUserId
 
 internal fun Route.chatRoutes(deps: BackendHttpDependencies) {
     get(BackendHttpRoutes.CHATS) {
@@ -89,12 +93,14 @@ internal fun Route.chatRoutes(deps: BackendHttpDependencies) {
 
     post(BackendHttpRoutes.CHATS) {
         call.requireJsonContentV1()
+        val body = call.receiveText()
         val request = try {
-            clientFrameMapper.readValue(call.receiveText(), CreateClientChatRequest::class.java)
-        } catch (_: Exception) {
-            throw ru.souz.backend.http.invalidV1Request("Request body does not match CreateChatRequest.")
+            clientFrameMapper.readValue(body, CreateClientChatRequest::class.java)
+                ?: throw invalidV1Request("Chat creation requires a JSON object.")
+        } catch (_: JsonProcessingException) {
+            throw invalidV1Request("Request body does not match CreateChatRequest.")
         }
-        val result = deps.createClientChat(request)
+        val result = call.createClientChat(deps, request)
         call.respond(
             if (result.duplicate) HttpStatusCode.OK else HttpStatusCode.Created,
             CreateClientChatResponse(
@@ -110,14 +116,18 @@ internal fun Route.chatRoutes(deps: BackendHttpDependencies) {
         operationId = "createClientChat",
         tag = BackendOpenApiTags.CHATS,
         summary = "Create a chat",
-        description = "Creates a client chat idempotently by (userId, requestId).",
+        description = "Creates a client chat idempotently by integration, user ID and request ID.",
     ) {
+        parameters { orionIdentityHeaders() }
         requestBody {
-            jsonBody<CreateClientChatRequest>(description = "Trusted client chat creation request.")
+            jsonBody<CreateClientChatRequest>(description = "Provide both trusted identity headers for an integrated chat. The legacy integration also uses parameters.orionDeviceId.") {
+                it.copy(example = OrionRestExamples.create)
+            }
         }
         responses {
             jsonResponse<CreateClientChatResponse>(HttpStatusCode.OK, "An idempotent retry.")
             jsonResponse<CreateClientChatResponse>(HttpStatusCode.Created, "The newly created chat.")
+            jsonResponse<BackendV1ErrorEnvelope>(HttpStatusCode.Unauthorized, "Trusted identity is required for an integrated chat.")
             jsonResponse<BackendV1ErrorEnvelope>(HttpStatusCode.BadRequest, "Invalid request.")
             jsonResponse<BackendV1ErrorEnvelope>(HttpStatusCode.Conflict, "Idempotency conflict.")
             jsonResponse<BackendV1ErrorEnvelope>(HttpStatusCode.InternalServerError, "Internal server error.")
@@ -128,17 +138,13 @@ internal fun Route.chatRoutes(deps: BackendHttpDependencies) {
         val chatId = call.requireChatId()
         val threadId = call.requireThreadId()
         val clientType = call.request.queryParameters["clientType"]?.trim()?.takeIf { it.isNotEmpty() }
-            ?: throw ru.souz.backend.http.invalidV1Request("clientType is required.")
+            ?: throw invalidV1Request("clientType is required.")
         if (clientType !in supportedClientTypes) {
-            throw ru.souz.backend.http.invalidV1Request("clientType must be backend or mobile_app.")
+            throw invalidV1Request("clientType must be backend or mobile_app.")
         }
-        val response = try {
-            val chat = deps.publicClientService.requireChat(chatId, clientType)
-            deps.publicClientService.threadStatus(chat, threadId)
-        } catch (error: ClientContractException) {
-            throw error.toPublicV1Exception()
-        }
-        call.respond(response)
+        val chat = deps.publicClientService.requireChat(chatId, clientType)
+        call.requireClientChatIdentity(deps, chat)
+        call.respond(deps.publicClientService.threadStatus(chat, threadId))
     }.describePublic(
         operationId = "getClientThreadStatus",
         tag = BackendOpenApiTags.CHATS,
@@ -149,6 +155,7 @@ internal fun Route.chatRoutes(deps: BackendHttpDependencies) {
             uuidPathParameter("chatId", "Public chat UUID.")
             uuidPathParameter("threadId", "Thread UUID returned in a message acknowledgement.")
             clientTypeQueryParameter()
+            orionIdentityHeaders()
         }
         responses {
             jsonResponse<PublicThreadStatusResponse>(HttpStatusCode.OK, "Current thread status.")
@@ -280,39 +287,44 @@ internal fun Route.chatRoutes(deps: BackendHttpDependencies) {
     }
 }
 
-internal suspend fun BackendHttpDependencies.createClientChat(
-    request: CreateClientChatRequest,
+internal suspend fun ApplicationCall.createClientChat(
+    deps: BackendHttpDependencies, request: CreateClientChatRequest,
 ): CreateClientChatResult {
+    val device = request.parameters[ORION_DEVICE_PARAM]
+    val credentialIntegration = clientIntegrationId(deps)
+    val integrationId = credentialIntegration.takeUnless { device == null && it == LEGACY_CLIENT_INTEGRATION }
+    if (device != null || integrationId != null) {
+        val identity = clientIdentityUser()
+        if (integrationId == null || identity == null || identity != canonicalClientUserId(request.userId)) {
+            throw BackendV1Exception(HttpStatusCode.Unauthorized, "untrusted_proxy", "Trusted client identity is required.")
+        }
+        if (request.clientType != "backend" || (device != null &&
+                (device.isBlank() || device.length > 256 || device.any(Char::isISOControl)))
+        ) {
+            throw invalidV1Request("Invalid REST client chat binding.")
+        }
+    }
     val userId = request.userId.requireUuid("userId")
     val requestId = request.requestId.trim().takeIf { it.isNotEmpty() }
-        ?: throw ru.souz.backend.http.invalidV1Request("requestId must not be empty.")
+        ?: throw invalidV1Request("requestId must not be empty.")
     if (request.clientType !in supportedClientTypes) {
-        throw ru.souz.backend.http.invalidV1Request("clientType must be backend or mobile_app.")
+        throw invalidV1Request("clientType must be backend or mobile_app.")
     }
-    ensureTrustedUser(userId)
-    return chatService.createClient(
+    deps.ensureTrustedUser(userId)
+    return deps.chatService.createClient(
         userId = userId,
         requestId = requestId,
         clientType = request.clientType,
         title = request.title,
         tools = request.tools,
         parameters = request.parameters,
+        clientIntegrationId = integrationId,
+        initialDeviceId = device,
     )
 }
 
 private fun String.requireUuid(field: String): String = try {
     UUID.fromString(this).toString()
 } catch (_: IllegalArgumentException) {
-    throw ru.souz.backend.http.invalidV1Request("$field must be a UUID.")
+    throw invalidV1Request("$field must be a UUID.")
 }
-
-private fun ClientContractException.toPublicV1Exception(): BackendV1Exception =
-    BackendV1Exception(
-        status = when (code) {
-            "chat_not_found", "thread_not_found" -> HttpStatusCode.NotFound
-            "idempotency_conflict" -> HttpStatusCode.Conflict
-            else -> HttpStatusCode.BadRequest
-        },
-        code = code,
-        message = message,
-    )

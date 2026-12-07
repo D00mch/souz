@@ -198,8 +198,8 @@ class BackendPublicThreadStartupE2eTest {
 
     private suspend fun BackendE2eScope.submitDirectly(chatId: String, submit: String) {
         val service = backend.dependencies.publicClientService
-        service.handleMessage(service.requireChat(UUID.fromString(chatId), "backend"),
-            json.readTree(submit).decodeClientFrame(MessageSubmitFrame::class.java))
+        val frame = json.readTree(submit).decodeClientFrame(MessageSubmitFrame::class.java)
+        service.acceptMessage(service.requireChat(UUID.fromString(chatId), "backend"), frame.requestId, frame.threadId, frame.payload)
     }
 
     private fun BackendE2eScope.rejectStartupMessage() = sql { connection -> connection.createStatement().use {

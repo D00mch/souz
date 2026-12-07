@@ -41,7 +41,7 @@ class BackendChannelToolsTest {
         with(Fixture(backgroundScope)) {
             val skill = skill()
             val subscription = bus.subscribe(target.userId, target.id)
-            registry.register(source, ClientDevice(target.userId, "device", "tv_box", emptySet()))
+            registry.register(source, ClientDevice(target.userId, "device", "tv_box", emptyList()))
             try {
                 val pending = async(start = CoroutineStart.UNDISPATCHED) { skill.invoke(call, meta) }
                 assertFalse(pending.isCompleted)
@@ -158,7 +158,7 @@ class BackendChannelToolsTest {
     @Test
     fun `local concurrent calls retain device context and resolve independently out of order`() = runTest {
         with(Fixture(backgroundScope)) {
-            val device = ClientDevice(target.userId, "speaker", "smart_speaker", emptySet())
+            val device = ClientDevice(target.userId, "speaker", "smart_speaker", emptyList())
             registry.register(source, device)
             val subscription = bus.subscribe(target.userId, target.id)
             try {

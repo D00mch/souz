@@ -4,6 +4,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.response.respond
 import kotlinx.coroutines.CancellationException
+import ru.souz.backend.client.ClientContractException
 import org.slf4j.Logger
 import ru.souz.backend.common.BackendRequestException
 import ru.souz.backend.common.BackendLlmSupport
@@ -70,3 +71,14 @@ internal suspend fun ApplicationCall.respondBackend(
         respond(HttpStatusCode.InternalServerError, ErrorResponse("Internal server error."))
     }
 }
+
+internal fun ClientContractException.httpStatus(): HttpStatusCode = when (code) {
+    "chat_not_found", "thread_not_found" -> HttpStatusCode.NotFound
+    "idempotency_conflict", "delivery_mode_conflict", "thread_already_terminal", "message_rejected" -> HttpStatusCode.Conflict
+    "thread_unavailable" -> HttpStatusCode.ServiceUnavailable
+    "client_device_mismatch" -> HttpStatusCode.Forbidden
+    else -> HttpStatusCode.BadRequest
+}
+
+internal suspend fun ApplicationCall.respondV1Error(status: HttpStatusCode, code: String, message: String) =
+    respond(status, BackendV1ErrorEnvelope(BackendV1Error(code, message)))

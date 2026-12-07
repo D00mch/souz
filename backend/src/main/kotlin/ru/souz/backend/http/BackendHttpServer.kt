@@ -38,6 +38,7 @@ import ru.souz.backend.http.routes.v1Routes
 import ru.souz.backend.http.routes.hookRoutes
 import ru.souz.backend.http.routes.pluginRoutes
 import ru.souz.backend.http.routes.PLUGIN_ADMIN_SECURITY
+import ru.souz.backend.client.ClientContractException
 import ru.souz.backend.security.RequestIdentityPlugin
 import ru.souz.skilloauth.impl.installSkillOAuthRoutes
 
@@ -120,14 +121,8 @@ internal fun Application.configureBackendHttpServer(dependencies: BackendHttpDep
     }
     install(WebSockets)
     install(StatusPages) {
-        exception<BackendV1Exception> { call, cause ->
-            call.respond(
-                cause.status,
-                BackendV1ErrorEnvelope(
-                    error = BackendV1Error(code = cause.code, message = cause.message),
-                ),
-            )
-        }
+        exception<BackendV1Exception> { call, cause -> call.respondV1Error(cause.status, cause.code, cause.message) }
+        exception<ClientContractException> { call, cause -> call.respondV1Error(cause.httpStatus(), cause.code, cause.message) }
         exception<Throwable> { call, cause ->
             if (cause is CancellationException) {
                 throw cause
@@ -150,6 +145,7 @@ internal fun Application.configureBackendHttpServer(dependencies: BackendHttpDep
     }
     install(RequestIdentityPlugin) {
         trustedProxyToken = dependencies.trustedProxyToken
+        isTrustedClientProxy = { dependencies.orionTransport.integrationId(it) != null }
         ensureUser = dependencies.ensureTrustedUser
     }
     registerApiKeySecurityScheme(

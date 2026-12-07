@@ -1,6 +1,7 @@
 package ru.souz.backend.app
 
 import java.net.URI
+import ru.souz.backend.client.OrionRestConfig
 import ru.souz.agent.DEFAULT_ATTACHMENT_HISTORY_LIMIT
 import ru.souz.backend.attachments.AttachmentStorageConfig
 import ru.souz.backend.common.BackendConfigurationException
@@ -162,9 +163,14 @@ data class BackendAppConfig(
     val plugins: PluginRuntimeConfig = PluginRuntimeConfig(),
     val pluginArtifacts: S3PluginArtifactConfig? = null,
     val pluginAdminToken: String? = null,
+    val orionRest: OrionRestConfig = OrionRestConfig(),
 ) {
     fun validate(): BackendAppConfig {
         server.validate()
+        orionRest.validate()
+        if (orionRest.integrations.values.any { it.proxyToken == server.proxyToken?.trim() }) {
+            throw BackendConfigurationException("REST integration tokens must differ from the global trusted proxy token.")
+        }
         postgres.validate()
         if (pluginAdminToken != null && (pluginAdminToken.isBlank() || pluginArtifacts == null)) {
             throw BackendConfigurationException("Plugin administration requires a nonblank admin token and artifact S3 configuration.")
@@ -203,6 +209,7 @@ data class BackendAppConfig(
         fun load(source: BackendConfigSource = SystemBackendConfigSource): BackendAppConfig =
             BackendAppConfig(
                 featureFlags = BackendFeatureFlags.load(source),
+                orionRest = OrionRestConfig.load(source),
                 jevWaitCategoryThreshold = source.env("JEV_WAIT_CATEGORY_THRESHOLD")?.let {
                     it.trim().toDoubleOrNull()
                         ?: throw BackendConfigurationException("JEV_WAIT_CATEGORY_THRESHOLD must be a number within [0, 1].")

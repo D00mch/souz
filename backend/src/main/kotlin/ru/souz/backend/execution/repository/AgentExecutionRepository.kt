@@ -53,7 +53,7 @@ interface AgentExecutionRepository {
         leaseUntil: Instant,
     ): AgentExecution? = null
     suspend fun failInterruptedClientThreads(now: Instant): List<AgentExecution> = emptyList()
-    suspend fun findRecoveredClientThreadsMissingTerminalEvents(): List<AgentExecution> = emptyList()
+    suspend fun findClientThreadsMissingTerminalEvents(): List<AgentExecution> = emptyList()
     suspend fun listByChat(
         userId: String,
         chatId: UUID,

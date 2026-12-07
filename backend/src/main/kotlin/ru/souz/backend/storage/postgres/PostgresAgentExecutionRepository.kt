@@ -126,7 +126,8 @@ class PostgresAgentExecutionRepository(
             val current = connection.findExecution(expected.userId, expected.chatId, expected.id)
                 ?: return@write null
             if (current.status != AgentExecutionStatus.RUNNING || current.cancelRequested ||
-                current.runtimeOwner != expected.runtimeOwner) return@write null
+                current.runtimeOwner != expected.runtimeOwner ||
+                (current.runtimeLeaseUntil != null && !connection.hasLiveLease(current.id))) return@write null
 
             val message = output?.let { content ->
                 val writer = PostgresMessageRepository(dataSource)
@@ -184,6 +185,7 @@ class PostgresAgentExecutionRepository(
             attachment_runtime_id = coalesce(?, attachment_runtime_id)
         where user_id = ? and chat_id = ? and id = ?
           and status = ? and cancel_requested = ? and runtime_owner is not distinct from ?
+          and (runtime_lease_until is null or runtime_lease_until > clock_timestamp())
         returning *
         """.trimIndent()
     ).use { statement ->
@@ -234,6 +236,8 @@ class PostgresAgentExecutionRepository(
                 set user_message_id = ?, status = 'running', started_at = now(),
                     attachment_runtime_id = coalesce(?, attachment_runtime_id)
                 where user_id = ? and chat_id = ? and id = ? and status = 'queued'
+                  and runtime_owner is not distinct from ?
+                  and (runtime_lease_until is null or runtime_lease_until > clock_timestamp())
                 returning *
                 """.trimIndent()
             ).use { statement ->
@@ -242,6 +246,7 @@ class PostgresAgentExecutionRepository(
                 statement.setString(3, execution.userId)
                 statement.setObject(4, execution.chatId)
                 statement.setObject(5, execution.id)
+                statement.setString(6, execution.runtimeOwner)
                 statement.executeQuery().use { resultSet ->
                     if (resultSet.next()) resultSet.toExecution() else null
                 }
@@ -307,7 +312,7 @@ class PostgresAgentExecutionRepository(
             set runtime_owner = ?, runtime_lease_until = ?
             where user_id = ? and chat_id = ? and id = ?
               and status in ('queued', 'running', 'cancelling')
-              and runtime_owner = ? and runtime_lease_until > now()
+              and runtime_owner = ? and runtime_lease_until > clock_timestamp()
             returning *
             """.trimIndent()
         ).use { statement ->
@@ -352,21 +357,25 @@ class PostgresAgentExecutionRepository(
         }
     }
 
-    override suspend fun findRecoveredClientThreadsMissingTerminalEvents(): List<AgentExecution> = dataSource.read { connection ->
+    override suspend fun findClientThreadsMissingTerminalEvents(): List<AgentExecution> = dataSource.read { connection ->
         connection.prepareStatement(
             """
             select execution.*
             from agent_executions execution
             join chats chat on chat.id = execution.chat_id
             where chat.payload_hash not like 'internal:%'
-              and execution.status = 'failed'
-              and execution.error_code = 'process_restarted'
+              and execution.status in ('completed', 'failed', 'cancelled')
+              and (
+                execution.error_code = 'process_restarted'
+                or exists (select 1 from orion_turn_deliveries delivery where delivery.thread_id = execution.id)
+              )
               and not exists (
                 select 1 from agent_events event
                 where event.execution_id = execution.id
                   and event.type in ('thread.completed', 'thread.failed', 'thread.cancelled')
               )
             order by execution.started_at asc
+            limit 100
             """.trimIndent()
         ).use { statement ->
             statement.executeQuery().use { resultSet ->

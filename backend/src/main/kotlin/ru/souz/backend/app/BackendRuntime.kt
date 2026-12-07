@@ -27,10 +27,9 @@ class BackendRuntime private constructor(
         runBlocking {
             httpDependencies.hookService.startScheduledTaskWorker(applicationScope)
         }
-        if (httpDependencies.featureFlags.wsEvents) {
-            runBlocking { clientThreadRecoveryService.recover() }
-            clientThreadRecoveryService.start(applicationScope)
-        }
+        runBlocking { clientThreadRecoveryService.recover() }
+        clientThreadRecoveryService.start(applicationScope)
+        httpDependencies.orionTransport.start(applicationScope)
         di.direct.instanceOrNull<HistoryMemoryWorker>()?.start(applicationScope)
         di.direct.instanceOrNull<AttachmentCleanupWorker>()?.start(applicationScope)
         di.direct.instanceOrNull<PreparedAttachmentWorkspace>()?.start(applicationScope)
