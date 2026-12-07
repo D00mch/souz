@@ -10,16 +10,62 @@ Trusted `GET /v1/me/settings` returns `settings.mcp`. In `PATCH /v1/me/settings`
 {"mcp":{"calendar":{"enabled":true,"description":"Calendar events","url":"https://calendar.example.com/mcp"}}}
 ```
 
-Use HTTP(S) URLs without credentials or fragments. Souz connects to MCP servers without authentication. Legacy command-only entries are inert, and enabled legacy HTTP entries without a description use their ID. `enabledTools` governs compiled tools and JVM plugins independently. See [settings validation](../src/main/kotlin/ru/souz/backend/settings/service/McpSettings.kt) for ID, description, and count limits.
+Use HTTP(S) URLs without credentials or fragments. Open endpoints omit `authProfile`. Legacy command-only entries are inert, and enabled legacy HTTP entries without a description use their ID. `enabledTools` governs compiled tools and JVM plugins independently. See [settings validation](../src/main/kotlin/ru/souz/backend/settings/service/McpSettings.kt) for ID, description, and count limits.
 
 Set `MCP_PRIVATE_ENDPOINT_ALLOWLIST` in the backend environment to allow private destinations. It defaults to empty and accepts comma-separated full URLs. An allowlisted host accepts only the listed normalized URLs and trusts its DNS answers. See [Compose configuration](../../compose.yaml) and [destination policy](../../sharedLogic/src/main/kotlin/ru/souz/mcp/McpNetworkPolicy.kt).
+
+### Static Bearer profiles
+
+Set `SOUZ_MCP_PROFILES_FILE` to a JSON file readable by the backend process. Each profile binds one owner, one server ID, and one exact normalized HTTPS URL. Set the token in the named backend environment variable using the deployment's secret store. The profile file contains the variable name.
+
+```json
+{
+  "calendar-bearer": {
+    "type": "bearer",
+    "owner": "example-owner",
+    "serverId": "calendar",
+    "url": "https://calendar.example.com/mcp",
+    "tokenEnv": "EXAMPLE_CALENDAR_MCP_TOKEN"
+  },
+  "home-bearer": {
+    "type": "bearer",
+    "owner": "example-owner",
+    "serverId": "home",
+    "url": "https://home.example.com/mcp",
+    "tokenEnv": "EXAMPLE_HOME_MCP_TOKEN",
+    "shbe": {
+      "accountId": "example-account",
+      "tools": ["get_homes", "get_devices", "get_device_history", "get_device_timeseries"]
+    }
+  }
+}
+```
+
+Include the matching ID, URL, and profile name in the owner's settings.
+
+```json
+{
+  "mcp": {
+    "home": {
+      "enabled": true,
+      "description": "Smart home",
+      "url": "https://home.example.com/mcp",
+      "authProfile": "home-bearer"
+    }
+  }
+}
+```
+
+Souz applies the token only to requests to the bound HTTPS URL. A configured endpoint requires a matching profile. Souz rejects the corresponding HTTP URL. Missing credentials and mismatches fail before connecting. To rotate a token, update the deployment secret and restart the backend. To remove an owner's connection, omit the entry from the replacement `mcp` map and remove the operator profile when it is no longer needed.
+
+The optional `shbe` policy publishes the intersection of its configured tools and the remote tool list. It hides the `_user` input field and inserts the authorized account when calling a published tool. Treat the profile file and the route providing owner identity as trusted operator inputs.
 
 ## Discovery
 
 The Skill classifier selects servers for preload under a shared deadline. Every enabled server remains explicitly discoverable, including after an empty selection or failed preload. The light route stays tool-free, and steering reuses the active catalogue.
 
 - `LoadMcpTools(serverId, offset?, limit?)` returns `tools`, `totalTools`, and nullable `nextOffset`. Repeated loads reuse the session and cache successful empty listings.
-- `GetSkillByName(skillId)` exposes the SDK-decoded schema. The SDK can omit root keywords such as `additionalProperties`. `RunSkillCommand` forwards arguments to `tools/call` for server-side validation.
+- `GetSkillByName(skillId)` exposes the SDK-decoded schema. The SDK can omit root keywords such as `additionalProperties`. `RunSkillCommand` sends arguments to `tools/call` under the configured integration policy.
 - `GetSkillsNamesByCategory` and `GetSkillsByCategory` page one filtered catalogue snapshot independently of the MCP tool cap. Both return `totalSkills` and nullable `nextOffset`. Detail pages retain per-entry errors and advance past oversized entries with guidance to use exact lookup.
 
 All three paging tools take a nonnegative integer `offset` (default 0) and an integer `limit` from 1 to 50 (default 20). The response byte budget can shorten a page. Continue at `nextOffset` until it is `null`. See [paging validation and budget](../../sharedLogic/src/main/kotlin/ru/souz/tool/skills/SkillDiscoveryPage.kt).

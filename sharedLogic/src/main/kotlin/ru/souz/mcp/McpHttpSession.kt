@@ -3,6 +3,7 @@ package ru.souz.mcp
 import com.fasterxml.jackson.databind.JsonNode
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.timeout
+import io.ktor.client.request.bearerAuth
 import io.ktor.http.HttpMethod
 import io.modelcontextprotocol.kotlin.sdk.client.Client
 import io.modelcontextprotocol.kotlin.sdk.client.StreamableHttpClientTransport
@@ -124,15 +125,27 @@ class McpHttpSession private constructor(
             httpClient: HttpClient,
             url: String,
             timeoutMillis: Long = McpLimits.REQUEST_TIMEOUT_MS,
+            bearerToken: String? = null,
         ): McpHttpSession {
             require(timeoutMillis > 0) { "MCP request timeout must be positive." }
+            val authenticatedEndpoint = bearerToken?.let {
+                McpNetworkPolicy.normalizedEndpoint(url).also { endpoint ->
+                    require(endpoint.startsWith("https://")) { "Authenticated MCP requests require HTTPS." }
+                }
+            }
             val deadline = timeoutMillis.coerceAtMost(McpLimits.REQUEST_TIMEOUT_MS)
             val client = Client(Implementation(name = "souz", version = "1.0"))
             val transport = StreamableHttpClientTransport(
                 httpClient,
-                url,
+                authenticatedEndpoint ?: url,
                 maxInlineSseEventSize = McpLimits.RESPONSE_BYTES.toInt(),
                 requestBuilder = {
+                    if (bearerToken != null) {
+                        require(McpNetworkPolicy.normalizedEndpoint(this.url.buildString()) == authenticatedEndpoint) {
+                            "MCP authorization destination does not match the session."
+                        }
+                        bearerAuth(bearerToken)
+                    }
                     val control = method == HttpMethod.Delete ||
                         headers["Mcp-Method"]?.startsWith("notifications/") == true
                     val requestDeadline = if (control) minOf(deadline, McpLimits.CONTROL_TIMEOUT_MS) else deadline

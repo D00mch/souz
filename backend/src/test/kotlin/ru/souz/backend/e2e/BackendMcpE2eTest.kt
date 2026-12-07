@@ -1,28 +1,16 @@
 package ru.souz.backend.e2e
 
-import com.fasterxml.jackson.databind.JsonNode
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.client.engine.mock.toByteArray
 import io.ktor.client.request.get
 import io.ktor.client.request.patch
-import io.ktor.client.request.post
 import io.ktor.client.statement.bodyAsText
-import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
-import io.ktor.http.headersOf
 import java.util.UUID
-import java.util.concurrent.CopyOnWriteArrayList
-import kotlinx.coroutines.CompletableDeferred
 import ru.souz.agent.skills.SkillClassifier
 import ru.souz.agent.skills.SkillId
 import ru.souz.agent.spi.TaskClassification
 import ru.souz.agent.spi.TaskComplexityClassifier
 import ru.souz.backend.http.BackendHttpRoutes
 import ru.souz.llms.LLMMessageRole
-import ru.souz.llms.http.ProviderHttpClients
-import ru.souz.llms.http.providerHttpClientDefaults
 import ru.souz.llms.restJsonMapper
 import ru.souz.mcp.McpToolCatalog
 import kotlin.test.Test
@@ -38,9 +26,10 @@ class BackendMcpE2eTest {
     fun `MCP tools execute in the same run after negative classification and explicit discovery`() = mcpScenario(preload = false)
 
     private fun mcpScenario(preload: Boolean) {
-        val calls = CopyOnWriteArrayList<JsonNode>()
-        val closed = CompletableDeferred<Unit>()
-        val http = mcpHttp(calls, closed)
+        val mcp = McpE2eServer(
+            listResult = """{"tools":[{"name":"create_event","description":"Create a calendar event","inputSchema":{"type":"object","properties":{"slot_marker":{"anyOf":[{"type":"string"},{"type":"null"}]}},"required":["slot_marker"]}}]}""",
+            callResult = """{"content":[{"type":"text","text":"Created"}],"structuredContent":{"outcome":"created"},"isError":false}""",
+        )
         val skillId = McpToolCatalog.toolId("calendar", "create_event")
         var firstCall = true
         val llm = E2eLlmApi { request ->
@@ -53,7 +42,7 @@ class BackendMcpE2eTest {
             assertFalse(request.functions.any { it.name == skillId })
             if (firstCall) {
                 assertFalse(system.contains("slot_marker"))
-                assertEquals(if (preload) 1 else 0, calls.count { it.path("method").asText() == "tools/list" })
+                assertEquals(if (preload) 1 else 0, mcp.requests.count { it.method == "tools/list" })
                 firstCall = false
             }
             val results = request.messages.filter { it.role == LLMMessageRole.function }
@@ -75,8 +64,7 @@ class BackendMcpE2eTest {
                 }
             }
         }
-        val otherHttp = HttpClient(MockEngine { error("MCP requests must use their dedicated transport") })
-        backendE2eTest("e2e_mcp_$preload", llm = llm, providerClients = ProviderHttpClients(otherHttp, otherHttp, mcp = http),
+        backendE2eTest("e2e_mcp_$preload", llm = llm, providerClients = mcp.providerClients,
             skillClassifier = SkillClassifier { _, descriptions ->
                 assertEquals(setOf(SkillId("calendar"), SkillId("music")), descriptions.keys)
                 if (preload) setOf(SkillId("calendar")) else emptySet()
@@ -88,18 +76,12 @@ class BackendMcpE2eTest {
             assertEquals(HttpStatusCode.OK, client.patch(BackendHttpRoutes.SETTINGS) {
                 trusted(user); jsonBody(configuredServers())
             }.status)
-            val chat = createPublicChat(user)
-            val sent = client.post(BackendHttpRoutes.chatMessages(chat)) {
-                trusted(user); jsonBody("""{"content":"Create a meeting tomorrow at 15:00"}""")
-            }
-            assertEquals(HttpStatusCode.OK, sent.status)
-            backend.awaitExecution(UUID.fromString(sent.jsonBody().path("execution").path("id").asText()))
-            val messages = client.get(BackendHttpRoutes.chatMessages(chat)) { trusted(user) }.jsonBody().path("items")
-            assertEquals("Meeting created", messages.last().path("content").asText())
-            assertEquals(1, calls.count { it.path("method").asText() == "tools/list" })
-            assertEquals(1, calls.count { it.path("method").asText() == "tools/call" })
-            assertEquals("create_event", calls.last { it.path("method").asText() == "tools/call" }.path("params").path("name").asText())
-            assertTrue(closed.isCompleted, "The execution must close its MCP session before completion")
+            assertEquals("Meeting created", runMcpTurn(user, "Create a meeting tomorrow at 15:00"))
+            val requests = mcp.requests
+            assertEquals(listOf("initialize", "notifications/initialized", "tools/list", "tools/call", "DELETE"),
+                requests.map { it.method })
+            val call = requests.single { it.method == "tools/call" }
+            assertEquals("create_event", call.params?.path("name")?.asText())
         }
     }
 
@@ -147,26 +129,6 @@ class BackendMcpE2eTest {
             client.patch(BackendHttpRoutes.SETTINGS) { trusted(user); jsonBody("""{"mcp":{}}""") }
             assertEquals(0, client.get(BackendHttpRoutes.SETTINGS) { trusted(user) }.jsonBody().path("settings").path("mcp").size())
         }
-
-    private fun mcpHttp(calls: MutableList<JsonNode>, closed: CompletableDeferred<Unit>): HttpClient =
-        HttpClient(MockEngine { request ->
-            if (request.method == HttpMethod.Delete) {
-                closed.complete(Unit)
-                return@MockEngine respond("", HttpStatusCode.OK)
-            }
-            if (request.method != HttpMethod.Post) return@MockEngine respond("", HttpStatusCode.MethodNotAllowed)
-            val rpc = restJsonMapper.readTree(request.body.toByteArray())
-            calls.add(rpc)
-            val result = when (rpc.path("method").asText()) {
-                "initialize" -> """{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"calendar","version":"1"}}"""
-                "notifications/initialized", "notifications/cancelled" -> return@MockEngine respond("", HttpStatusCode.Accepted)
-                "tools/list" -> """{"tools":[{"name":"create_event","description":"Create a calendar event","inputSchema":{"type":"object","properties":{"slot_marker":{"anyOf":[{"type":"string"},{"type":"null"}]}},"required":["slot_marker"]}}]}"""
-                "tools/call" -> """{"content":[{"type":"text","text":"Created"}],"structuredContent":{"outcome":"created"},"isError":false}"""
-                else -> error("Unexpected MCP method")
-            }
-            respond("""{"jsonrpc":"2.0","id":${rpc["id"]},"result":$result}""",
-                headers = headersOf("Content-Type" to listOf("application/json"), "Mcp-Session-Id" to listOf("fixture")))
-        }) { providerHttpClientDefaults() }
 
     private fun configuredServers(): String = """{"mcp":{"calendar":{"enabled":true,"description":"Calendar events","url":"$URL"},"music":{"enabled":true,"description":"Music playback","url":"https://music.example.test/mcp"}}}"""
 
