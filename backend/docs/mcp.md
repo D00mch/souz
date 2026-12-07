@@ -20,13 +20,6 @@ Set `SOUZ_MCP_PROFILES_FILE` to a JSON file readable by the backend process. Eac
 
 ```json
 {
-  "calendar-bearer": {
-    "type": "bearer",
-    "owner": "example-owner",
-    "serverId": "calendar",
-    "url": "https://calendar.example.com/mcp",
-    "tokenEnv": "EXAMPLE_CALENDAR_MCP_TOKEN"
-  },
   "home-bearer": {
     "type": "bearer",
     "owner": "example-owner",
