@@ -161,3 +161,12 @@ internal fun ClientToolOutcome.withoutClientAttachments(): ClientToolOutcome {
     sanitized["content"].forEach { (it as? ObjectNode)?.remove("attachment") }
     return copy(result = sanitized)
 }
+
+internal suspend fun ClientImages?.normalizeOutcome(userId: String, key: String, outcome: ClientToolOutcome): ClientToolOutcome {
+    this?.let { return it.store(userId, key, outcome) }
+    val content = outcome.result?.get("content")
+    if (content.exceedsToolResultContentLimits()) return oversizedToolResult()
+    if (content?.any(::isImageContent) == true)
+        return ClientToolOutcome("failed", null, ClientError("tool_image_unavailable", "Image storage is not configured."))
+    return outcome.withoutClientAttachments()
+}

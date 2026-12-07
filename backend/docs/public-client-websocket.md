@@ -2,6 +2,8 @@
 
 Use the [public contract](../../docs/public-souz-contract/README.md) for schemas, errors, limits, and examples.
 
+REST and WS share turn admission, optional ordered history and the receipt key. Integrated chats require trusted proxy and user headers on the WS handshake. See [Public client REST](public-client-rest.md).
+
 ## Invariant
 
 Public Client-Souz routes rely on a trusted network and upstream identity validation. Validate and provision the trusted UUID at chat creation. A multi-chat socket can serve multiple owners. Resolve each frame against its chat and matching client type. The submit device user must match the chat owner. Scope thread reads, subscriptions, catalogues, and tool result correlation to the resolved owner.

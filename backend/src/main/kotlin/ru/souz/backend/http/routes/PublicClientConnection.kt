@@ -39,6 +39,7 @@ import ru.souz.backend.client.MessageSubmitFrame
 import ru.souz.backend.client.ThreadCancelAck
 import ru.souz.backend.client.ThreadCancelFrame
 import ru.souz.backend.client.ToolResultAck
+import ru.souz.backend.client.ThreadStatusFeedback
 import ru.souz.backend.client.ToolResultFrame
 import ru.souz.backend.client.toStatusFrame
 import ru.souz.backend.common.backendLogContext
@@ -138,7 +139,8 @@ internal class PublicClientConnection(
                         when (kind) {
                             "chat.create" -> {
                                 val create = decode(ChatCreateFrame::class.java, "create_chat")
-                                val (created, duplicate) = deps.createClientChat(
+                                val (created, duplicate) = socket.call.createClientChat(
+                                    deps,
                                     CreateClientChatRequest(create.payload.userId, create.requestId, clientType, create.payload.title, create.payload.tools, create.payload.parameters)
                                 )
                                 chat = created
@@ -186,20 +188,21 @@ internal class PublicClientConnection(
                                     stage = "prepare_subscription"
                                     if (kind == "message.submit") pendingStream = prepare(target, null)
                                     when (kind) {
-                                        "message.submit" -> decode(MessageSubmitFrame::class.java).also {
-                                            val capabilities = node.path("payload").path("device").path("capabilities")
-                                            if (capabilities.isArray && capabilities.size() != capabilities.map(JsonNode::asText).distinct().size) {
-                                                throw ClientContractException("invalid_request", "device.capabilities must be unique.")
-                                            }
-                                        }.let { service.handleMessage(target, it) }
-                                        "history.append" -> service.handleHistory(target, decode(HistoryAppendFrame::class.java))
+                                        "message.submit" -> decode(MessageSubmitFrame::class.java).let {
+                                            service.acceptMessage(target, it.requestId, it.threadId, it.payload).toSocketReceipt()
+                                        }
+                                        "history.append" -> decode(HistoryAppendFrame::class.java).let {
+                                            HandledClientFrame(service.appendHistory(target, it.requestId, it.payload))
+                                        }
                                         "tool.result" -> {
                                             val oversized = node.path("result").get("content").exceedsToolResultContentLimits()
                                             // Keep the envelope valid for correlation without rebinding the oversized subtree.
                                             if (oversized) (node as ObjectNode).putObject("result")
                                             service.handleToolResult(target, decode(ToolResultFrame::class.java), oversized)
                                         }
-                                        "thread.cancel" -> service.handleCancel(target, decode(ThreadCancelFrame::class.java))
+                                        "thread.cancel" -> decode(ThreadCancelFrame::class.java).let {
+                                            service.cancelThread(target, it.requestId, it.threadId, it.reason).toSocketReceipt()
+                                        }
                                         else -> throw InvalidClientFrameException("Unsupported frame kind.")
                                     }
                                 }
@@ -362,7 +365,9 @@ internal class PublicClientConnection(
             if (boundChat.id != id) throw ClientContractException("invalid_request", "Frame chatId does not match the socket.")
             return boundChat
         }
-        return service.requireChat(id, clientType)
+        val chat = service.requireChat(id, clientType)
+        socket.call.requireClientChatIdentity(deps, chat)
+        return chat
     }
 
     private fun JsonNode.requireSubscription(requestId: String) {
@@ -397,6 +402,14 @@ internal class PublicClientConnection(
         }
         return HandledClientFrame(response)
     }
+}
+
+private fun ObjectNode.toSocketReceipt(): HandledClientFrame {
+    val threadId = get("threadId") ?: path("thread").get("id")
+    val feedback = if (path("status").asText() == "accepted" && threadId != null) {
+        ThreadStatusFeedback(UUID.fromString(threadId.asText()), path("requestId").asText())
+    } else null
+    return HandledClientFrame(this, statusFeedback = feedback)
 }
 
 // Drop accounting is synchronous; cancellation and send failures immediately propagate.

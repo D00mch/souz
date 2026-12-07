@@ -28,11 +28,13 @@ internal fun Route.eventRoutes(deps: BackendHttpDependencies) {
     get(BackendHttpRoutes.CHAT_EVENTS_PATTERN) {
         requireWsEventsEnabled(deps.featureFlags)
         val limit = call.queryPositiveInt("limit", DEFAULT_EVENT_LIMIT, MAX_EVENT_LIMIT)
+        val chatId = call.requireChatId()
+        val chat = deps.publicClientService.requireChat(chatId).also { call.requireClientChatIdentity(deps, it) }
         call.respond(
             BackendV1EventsResponse(
                 items = deps.eventService.listByChat(
-                    userId = call.requireUserIdFromTrustedProxy(),
-                    chatId = call.requireChatId(),
+                    userId = if (chat.clientIntegrationId == null) call.requireUserIdFromTrustedProxy() else chat.userId,
+                    chatId = chatId,
                     afterSeq = call.queryNonNegativeLong("afterSeq"),
                     limit = limit,
                 ).map { it.toDto() },

@@ -119,7 +119,10 @@ internal class AgentExecutionFinalizer(
                 errorMessage = if (cancelled) "Agent execution was cancelled." else errorMessage,
                 usage = usage,
             )?.let { return@withTerminalTransition it }
-            current = currentExecution(execution.id, execution.userId, execution.chatId)
+            val latest = currentExecution(execution.id, execution.userId, execution.chatId)
+            // PostgreSQL may have rejected an expired lease without changing the execution row.
+            if (latest == current) break
+            current = latest
         }
         current
     }

@@ -79,6 +79,6 @@ class ClientThreadRuntimeRegistryTest {
         userId = UUID.randomUUID().toString(),
         deviceId = id,
         deviceType = "tv_box",
-        capabilities = setOf("speech"),
+        capabilities = listOf("speech"),
     )
 }

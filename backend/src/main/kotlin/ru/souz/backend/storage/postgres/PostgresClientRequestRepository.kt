@@ -3,6 +3,7 @@ package ru.souz.backend.storage.postgres
 import java.sql.Connection
 import java.sql.ResultSet
 import java.time.Clock
+import java.time.Instant
 import java.util.UUID
 import javax.sql.DataSource
 import ru.souz.backend.chat.model.CLIENT_HISTORY_MESSAGE_METADATA_KEY
@@ -39,6 +40,8 @@ class PostgresClientRequestRepository(
         key: ClientRequestKey,
         requestedThreadId: UUID?,
         newExecution: AgentExecution?,
+        initialInput: ClientFollowUpInput?,
+        restOwner: String?,
         acceptedRequest: ClientRequest?,
         rejectedRequest: (AgentExecution?) -> ClientRequest,
     ): ClientRequestResult = serialize(userId, key) {
@@ -48,7 +51,8 @@ class PostgresClientRequestRepository(
             findActiveExecution(userId, key.chatId)
         }
         when {
-            execution != null && execution.status.acceptsInput() -> ClientRequestResult.Continue(execution)
+            execution != null && execution.status.acceptsInput() ->
+                routeToOwner(execution, restOwner) ?: ClientRequestResult.Continue(execution)
             execution != null -> reject(key, execution, rejectedRequest)
             requestedThreadId != null -> reject(key, null, rejectedRequest)
             newExecution == null -> ClientRequestResult.CreateThread
@@ -57,9 +61,18 @@ class PostgresClientRequestRepository(
                 require(newExecution.userId == userId && newExecution.chatId == key.chatId)
                 require(request.threadId == newExecution.id)
                 request.requireKey(key)
-                executionWriter.insert(this, newExecution)
+                val message = initialInput?.let {
+                    validateAttachments(userId, it.attachments)
+                    it.history.forEach { entry -> appendHistory(userId, key.chatId, entry) }
+                    appendSubmittedInput(userId, key.chatId, it)
+                }
+                val accepted = newExecution.copy(userMessageId = message?.id ?: newExecution.userMessageId)
+                executionWriter.insert(this, accepted)
                 insertClientRequest(this, request)
-                ClientRequestResult.Accepted(request, newExecution)
+                if (restOwner != null) {
+                    saveOrionTurn(accepted, key.requestId, key.deliveryMode ?: "event", key.scheduleDelivery)
+                }
+                ClientRequestResult.Accepted(request, accepted, initialMessage = message)
             }
         }
     }
@@ -70,36 +83,36 @@ class PostgresClientRequestRepository(
         threadId: UUID,
         afterSeq: Long,
         input: ClientFollowUpInput?,
+        restOwner: String?,
         acceptedRequest: ClientRequest,
         rejectedRequest: (AgentExecution?) -> ClientRequest,
     ): ClientRequestResult = serialize(userId, key) {
         val execution = findExecution(userId, key.chatId, threadId)
+        routeToOwner(execution, restOwner, input != null)?.let { return@serialize it }
+        val mode = if (restOwner != null && execution != null) orionDeliveryMode(threadId) else null
         if (execution == null || !execution.status.acceptsInput() || input == null) {
             reject(key, execution, rejectedRequest)
+        } else if (restOwner != null && (mode == null || (key.deliveryMode != null && mode != key.deliveryMode))) {
+            ClientRequestResult.DeliveryModeConflict
         } else {
             acceptedRequest.requireKey(key)
             require(acceptedRequest.threadId == threadId)
             validateAttachments(userId, input.attachments)
             val updatedExecution = executionWriter.updateDeviceContext(this, execution, input.latestDeviceContextJson)
-            val message = messageWriter.append(
-                connection = this,
-                userId = userId,
-                chatId = key.chatId,
-                role = ChatRole.USER,
-                content = input.content,
-                attachments = input.attachments,
-                metadata = input.metadata,
-                id = input.messageId,
-                createdAt = input.createdAt,
-            )
+            input.history.forEach { entry -> appendHistory(userId, key.chatId, entry) }
+            val message = appendSubmittedInput(userId, key.chatId, input)
             val messageDelta = listMessages(
                 userId = userId,
                 chatId = key.chatId,
                 afterSeq = afterSeq,
                 throughSeq = message.seq,
             )
-            insertClientRequest(this, acceptedRequest)
-            ClientRequestResult.Accepted(acceptedRequest, updatedExecution, messageDelta)
+            val receipt = if (mode == "tool" && key.inheritedToolPayloadHash != null) {
+                acceptedRequest.copy(payloadHash = key.inheritedToolPayloadHash)
+            } else acceptedRequest
+            insertClientRequest(this, receipt)
+            mode?.let { saveOrionTurn(updatedExecution, key.requestId, it) }
+            ClientRequestResult.Accepted(receipt, updatedExecution, messageDelta)
         }
     }
 
@@ -111,10 +124,16 @@ class PostgresClientRequestRepository(
     ): ClientRequestResult = serialize(userId, key) {
         acceptedRequest.requireKey(key)
         require(acceptedRequest.threadId == null)
+        appendHistory(userId, key.chatId, input)
+        insertClientRequest(this, acceptedRequest)
+        ClientRequestResult.HistoryAccepted(acceptedRequest)
+    }
+
+    private fun Connection.appendHistory(userId: String, chatId: UUID, input: ClientHistoryInput) {
         val message = messageWriter.append(
             connection = this,
             userId = userId,
-            chatId = key.chatId,
+            chatId = chatId,
             role = input.role,
             content = input.content,
             metadata = mapOf(CLIENT_HISTORY_MESSAGE_METADATA_KEY to (input.toolArgumentsJson ?: "true")),
@@ -124,19 +143,32 @@ class PostgresClientRequestRepository(
         if (captureHistoryMemory && input.toolArgumentsJson == null && when (input.role) { ChatRole.USER, ChatRole.ASSISTANT -> true; else -> false }) {
             historyMemory.enqueue(this, message)
         }
-        insertClientRequest(this, acceptedRequest)
-        ClientRequestResult.HistoryAccepted(acceptedRequest)
     }
+
+    private fun Connection.appendSubmittedInput(userId: String, chatId: UUID, input: ClientFollowUpInput): ChatMessage =
+        messageWriter.append(
+            connection = this,
+            userId = userId,
+            chatId = chatId,
+            role = ChatRole.USER,
+            content = input.content,
+            attachments = input.attachments,
+            metadata = input.metadata,
+            id = input.messageId,
+            createdAt = input.createdAt,
+        )
 
     override suspend fun cancel(
         userId: String,
         key: ClientRequestKey,
         threadId: UUID,
         runtimeAvailable: Boolean,
+        restOwner: String?,
         acceptedRequest: ClientRequest,
         rejectedRequest: (AgentExecution?) -> ClientRequest,
     ): ClientRequestResult = serialize(userId, key) {
         val execution = findExecution(userId, key.chatId, threadId)
+        routeToOwner(execution, restOwner, runtimeAvailable)?.let { return@serialize it }
         if (execution == null || !execution.status.acceptsInput() || !runtimeAvailable) {
             reject(key, execution, rejectedRequest)
         } else {
@@ -157,6 +189,53 @@ class PostgresClientRequestRepository(
     }) { connection ->
         connection.lockChat(userId, key.chatId)
         connection.findClientRequest(key.chatId, key.requestId)?.replay(key) ?: connection.mutation()
+    }
+}
+
+private fun Connection.routeToOwner(
+    execution: AgentExecution?, localOwner: String?, runtimeAvailable: Boolean = true,
+): ClientRequestResult.RouteTo? {
+    if (localOwner == null || execution == null || !execution.status.acceptsInput()) return null
+    val owner = execution.runtimeOwner
+    val leaseIsLive = hasLiveLease(execution.id)
+    if (leaseIsLive && owner == localOwner && runtimeAvailable) return null
+    return ClientRequestResult.RouteTo(owner.takeIf { leaseIsLive && owner != localOwner })
+}
+
+internal fun Connection.hasLiveLease(threadId: UUID): Boolean =
+    prepareStatement("select runtime_lease_until > clock_timestamp() from agent_executions where id = ?").use { statement ->
+        statement.setObject(1, threadId)
+        statement.executeQuery().use { rows -> rows.next() && rows.getBoolean(1) }
+    }
+
+private fun Connection.orionDeliveryMode(threadId: UUID): String? =
+    prepareStatement("select mode from orion_turn_deliveries where thread_id = ?").use { statement ->
+        statement.setObject(1, threadId)
+        statement.executeQuery().use { rows -> if (rows.next()) rows.getString(1) else null }
+    }
+
+private fun Connection.saveOrionTurn(execution: AgentExecution, requestId: String, mode: String, scheduleDelivery: Boolean = true) {
+    prepareStatement(
+        """
+        insert into orion_turn_deliveries(thread_id, request_id, mode, destination_set_at, finished_at)
+        values (?, ?, ?, ?, case when ? then null else clock_timestamp() end)
+        on conflict (thread_id) do update set request_id = excluded.request_id, destination_set_at = excluded.destination_set_at
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setObject(1, execution.id)
+        statement.setString(2, requestId)
+        statement.setString(3, mode)
+        // Progress and its destination are stamped by the same runtime owner.
+        statement.setInstant(4, Instant.now())
+        statement.setBoolean(5, scheduleDelivery)
+        statement.executeUpdate()
+    }
+    prepareStatement(
+        "update chats set last_client_device_id = ?::jsonb->>'deviceId' where id = ?",
+    ).use { statement ->
+        statement.setString(1, execution.latestDeviceContextJson)
+        statement.setObject(2, execution.chatId)
+        statement.executeUpdate()
     }
 }
 
@@ -234,7 +313,7 @@ private fun Connection.reject(
 }
 
 private fun ClientRequest.replay(key: ClientRequestKey): ClientRequestResult =
-    if (kind == key.kind && payloadHash == key.payloadHash) {
+    if (kind == key.kind && (payloadHash == key.payloadHash || payloadHash == key.inheritedToolPayloadHash)) {
         ClientRequestResult.Duplicate(this)
     } else {
         ClientRequestResult.Conflict

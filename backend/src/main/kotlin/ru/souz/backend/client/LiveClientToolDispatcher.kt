@@ -16,7 +16,12 @@ internal class LiveClientToolDispatcher(
     private val events: AgentEventService,
     private val metrics: BackendMetrics? = null,
     private val now: () -> Instant = Instant::now,
+    private val orionTools: OrionMcpProvider? = null,
+    private val clientImages: ClientImages? = null,
 ) {
+    suspend fun hasRoute(chat: Chat): Boolean =
+        if (chat.clientIntegrationId != null) orionTools?.hasDevice(chat) == true else events.hasLiveSubscriber(chat.userId, chat.id)
+
     suspend fun call(
         chat: Chat,
         name: String,
@@ -25,9 +30,17 @@ internal class LiveClientToolDispatcher(
         sourceExecution: UUID? = null,
         threadId: UUID = UUID.randomUUID(),
         deviceId: String? = null,
+        bindToTurn: Boolean = true,
     ): ClientToolOutcome {
         val context = ToolCallContext(chat.userId, chat.id.toString(), threadId.toString(), UUID.randomUUID().toString())
         val deadline = now().plus(timeout)
+        if (chat.clientIntegrationId != null) {
+            val outcome = sourceExecution?.let { metrics?.executions?.beginClientWait(it) }.use {
+                orionTools?.call(chat, context, name, arguments, deadline, bindToTurn)
+                    ?: ClientToolOutcome("failed", null, ClientError("tool_unavailable", "Orion MCP is not configured."))
+            }
+            return clientImages.normalizeOutcome(chat.userId, "$threadId:${context.toolCallId}", outcome)
+        }
         return registry.withChannelTool(context, deadline) { pending ->
             val published = events.publishClientToolCall(chat.userId, chat.id, threadId, PublicToolCallStartedPayload(
                 toolCallId = context.toolCallId,

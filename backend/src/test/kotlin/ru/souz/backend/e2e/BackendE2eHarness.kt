@@ -457,11 +457,10 @@ internal class BackendE2eBackend(
         if (startBackgroundServices) {
             val applicationScope: BackendApplicationScope = di.direct.instance()
             runBlocking { di.direct.instanceOrNull<BackendPluginRuntime>()?.start(applicationScope) }
-            if (featureFlags.wsEvents) {
-                val recoveryService: ClientThreadRecoveryService = di.direct.instance()
-                runBlocking { recoveryService.recover() }
-                recoveryService.start(applicationScope)
-            }
+            val recoveryService: ClientThreadRecoveryService = di.direct.instance()
+            runBlocking { recoveryService.recover() }
+            recoveryService.start(applicationScope)
+            dependencies.orionTransport.start(applicationScope)
             di.direct.instanceOrNull<HistoryMemoryWorker>()?.start(applicationScope)
         }
     }

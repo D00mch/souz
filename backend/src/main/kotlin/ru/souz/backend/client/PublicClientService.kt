@@ -64,12 +64,13 @@ internal class PublicClientService(
     private val clientImages: ClientImages? = null,
     private val attachmentStorage: AttachmentStorage? = null,
     private val mapper: ObjectMapper = jacksonObjectMapper().registerKotlinModule(),
+    private val restIntegrations: Map<String, ClientRestIntegration> = emptyMap(),
 ) {
     private val logger = LoggerFactory.getLogger(PublicClientService::class.java)
 
-    suspend fun requireChat(chatId: UUID, clientType: String): Chat {
+    suspend fun requireChat(chatId: UUID, clientType: String? = null): Chat {
         val chat = chatRepository.getById(chatId) ?: throw ClientContractException("chat_not_found", "Chat not found.")
-        if (chat.clientType != clientType) {
+        if (clientType != null && chat.clientType != clientType) {
             throw ClientContractException("invalid_request", "clientType does not match the chat.")
         }
         return chat
@@ -81,65 +82,92 @@ internal class PublicClientService(
         return execution.toPublicThreadStatus(chat.id, now)
     }
 
-    suspend fun handleMessage(chat: Chat, frame: MessageSubmitFrame): HandledClientFrame {
+    suspend fun acceptMessage(
+        chat: Chat, rawRequestId: String, rawThreadId: String?, payload: MessageSubmitPayload,
+    ): ObjectNode {
         val now = Instant.now()
-        val requestId = frame.requestId.required("requestId")
-        validateDevice(chat, frame.payload.device)
-        frame.payload.content?.validatedText()
-        frame.payload.attachments.validateReferences()
-        if (frame.payload.content == null && frame.payload.attachments.isEmpty()) {
+        val requestId = rawRequestId.required("requestId")
+        validateDevice(chat, payload.device)
+        if (chat.clientIntegrationId != null && (requestId.length > 256 || rawRequestId.any(Char::isISOControl))) {
+            throw ClientContractException("invalid_request", "Invalid requestId.")
+        }
+        payload.content?.validatedText()
+        payload.attachments.validateReferences()
+        val mode = payload.deliveryMode ?: "event"
+        if ((mode != "event" && mode != "tool") || (mode == "tool" && chat.clientIntegrationId == null)) {
+            throw ClientContractException("invalid_request", "Unsupported delivery mode for this chat.")
+        }
+        if (payload.history.size > 64) {
+            throw ClientContractException("invalid_request", "A turn accepts at most 64 history entries.")
+        }
+        val history = payload.history.map { it.toHistoryInput() }
+        if (payload.content == null && payload.attachments.isEmpty()) {
             throw ClientContractException("invalid_request", "content or non-empty attachments is required.")
         }
-        val requestedThreadId = frame.threadId?.uuid("threadId")
+        val requestedThreadId = rawThreadId?.uuid("threadId")
+        val kind = "message.submit"
+        val identity = linkedMapOf(
+            "kind" to kind,
+            "threadId" to requestedThreadId?.toString(),
+            "device" to payload.device.copy(capabilities = payload.device.capabilities.sorted()),
+            "content" to payload.content,
+            "meta" to payload.meta,
+        )
+        if (payload.attachments.isNotEmpty()) identity["attachments"] = payload.attachments
+        if (payload.history.isNotEmpty()) {
+            val tree = mapper.valueToTree<JsonNode>(payload.history)
+            identity["historyHash"] = PublicPayloadHash.ofJson(tree)
+        }
+        val integrated = chat.clientIntegrationId != null
         val key = ClientRequestKey(
             chatId = chat.id,
             requestId = requestId,
-            kind = frame.kind,
-            payloadHash = PublicPayloadHash.ofValue(
-                linkedMapOf(
-                    "kind" to frame.kind,
-                    "threadId" to requestedThreadId?.toString(),
-                    "device" to frame.payload.device.copy(capabilities = frame.payload.device.capabilities.toSortedSet()),
-                    "content" to frame.payload.content,
-                    "meta" to frame.payload.meta,
-                ).apply { if (frame.payload.attachments.isNotEmpty()) put("attachments", frame.payload.attachments) }
-            ),
+            kind = kind,
+            payloadHash = PublicPayloadHash.ofValue(if (mode == "tool") identity + ("deliveryMode" to mode) else identity),
+            deliveryMode = payload.deliveryMode.takeIf { integrated },
+            scheduleDelivery = mode == "tool" || restIntegrations[chat.clientIntegrationId]?.webhookUrl != null,
+            inheritedToolPayloadHash = if (integrated && payload.deliveryMode == null) {
+                PublicPayloadHash.ofValue(identity + ("deliveryMode" to "tool"))
+            } else null,
         )
         val result = clientRequestRepository.resolveMessage(
             userId = chat.userId,
             key = key,
             requestedThreadId = requestedThreadId,
+            restOwner = registry.runtimeOwner.takeIf { integrated },
             rejectedRequest = rejectedMessageRequest(key, now),
         )
         // Accepted retries must survive file expiry and storage outages.
         if (result !is ClientRequestResult.Continue && result != ClientRequestResult.CreateThread) {
-            return handledReceipt(result, key, now)
+            return receipt(result)
+        }
+        if (mode == "tool" && restIntegrations[chat.clientIntegrationId]?.deliveryMcpUrl == null) {
+            throw ClientContractException("invalid_request", "Tool delivery is not configured for this chat.")
         }
         return try {
-            val files = frame.payload.attachments.importFiles(chat.userId, attachmentStorage)
-            if (result is ClientRequestResult.Continue) continueThread(chat, frame, key, result.execution, now, files)
-            else startThread(chat, frame, key, now, files)
+            val files = payload.attachments.importFiles(chat.userId, attachmentStorage)
+            if (result is ClientRequestResult.Continue) continueThread(chat, payload, key, result.execution, now, files, history)
+            else startThread(chat, payload, key, now, files, history)
         } catch (error: AttachmentException) {
             throw ClientContractException("invalid_request", "Attachment rejected: ${error.code}.")
         }
     }
 
-    suspend fun handleHistory(chat: Chat, frame: HistoryAppendFrame): HandledClientFrame {
+    suspend fun appendHistory(chat: Chat, rawRequestId: String, payload: HistoryAppendPayload): ObjectNode {
         val now = Instant.now()
-        val requestId = frame.requestId.required("requestId")
-        val role = frame.payload.role.takeIf { it in supportedMessageRoles }
-            ?: throw ClientContractException("invalid_request", "Unsupported message role.")
-        val input = historyInput(role.toChatRole(), frame.payload.content)
+        val requestId = rawRequestId.required("requestId")
+        val input = payload.toHistoryInput()
+        val kind = "history.append"
         val key = ClientRequestKey(
             chatId = chat.id,
             requestId = requestId,
-            kind = frame.kind,
+            kind = kind,
             payloadHash = PublicPayloadHash.ofJson(
                 mapper.valueToTree<JsonNode>(
                     linkedMapOf(
-                        "kind" to frame.kind,
-                        "role" to role,
-                        "content" to frame.payload.content,
+                        "kind" to kind,
+                        "role" to payload.role,
+                        "content" to payload.content,
                     ),
                 ),
             ),
@@ -157,7 +185,7 @@ internal class PublicClientService(
             input = input,
             acceptedRequest = key.request(threadId = null, response = ack, now = now),
         )
-        return handledReceipt(result, key, now)
+        return receipt(result)
     }
 
     suspend fun handleToolResult(chat: Chat, frame: ToolResultFrame, oversized: Boolean = false): HandledClientFrame {
@@ -195,7 +223,7 @@ internal class PublicClientService(
                             if (cause is CancellationException) cancel(cause)
                         }
                         try {
-                            normalized = normalizeImages(chat.userId, "$threadId:$toolCallId", normalized)
+                            normalized = clientImages.normalizeOutcome(chat.userId, "$threadId:$toolCallId", normalized)
                         } finally {
                             cancellation.dispose()
                         }
@@ -208,28 +236,20 @@ internal class PublicClientService(
         return rejectedTool(chat.id, threadId, toolCallId, "tool_call_not_found", "Tool call is not pending.", now)
     }
 
-    private suspend fun normalizeImages(userId: String, key: String, outcome: ClientToolOutcome): ClientToolOutcome {
-        clientImages?.let { return it.store(userId, key, outcome) }
-        val content = outcome.result?.get("content")
-        if (content.exceedsToolResultContentLimits()) return oversizedToolResult()
-        if (content?.any(::isImageContent) == true)
-            return ClientToolOutcome("failed", null, ClientError("tool_image_unavailable", "Image storage is not configured."))
-        return outcome.withoutClientAttachments()
-    }
-
-    suspend fun handleCancel(chat: Chat, frame: ThreadCancelFrame): HandledClientFrame {
+    suspend fun cancelThread(chat: Chat, rawRequestId: String, rawThreadId: String, reason: String?): ObjectNode {
         val now = Instant.now()
-        val requestId = frame.requestId.required("requestId")
-        val threadId = frame.threadId.uuid("threadId")
-        if (frame.reason != null && frame.reason !in supportedCancelReasons) {
-            return rejectedCancel(chat.id, requestId, threadId, "invalid_request", "Unsupported cancellation reason.", now)
+        val requestId = rawRequestId.required("requestId")
+        val threadId = rawThreadId.uuid("threadId")
+        if (reason != null && reason !in supportedCancelReasons) {
+            throw ClientContractException("invalid_request", "Unsupported cancellation reason.")
         }
+        val kind = "thread.cancel"
         val key = ClientRequestKey(
             chatId = chat.id,
             requestId = requestId,
-            kind = frame.kind,
+            kind = kind,
             payloadHash = PublicPayloadHash.ofValue(
-                linkedMapOf("kind" to frame.kind, "threadId" to threadId.toString(), "reason" to frame.reason)
+                linkedMapOf("kind" to kind, "threadId" to threadId.toString(), "reason" to reason)
             ),
         )
         val ack = ThreadCancelAck(
@@ -241,8 +261,8 @@ internal class PublicClientService(
             error = null,
             receivedAt = now.toString(),
         )
-        withTimeoutOrNull(5_000.milliseconds) {
-            registry.awaitRuntimeAvailable(threadId)
+        if (chat.clientIntegrationId == null || registry.contains(threadId)) {
+            withTimeoutOrNull(5_000.milliseconds) { registry.awaitRuntimeAvailable(threadId) }
         }
         val result = withContext(NonCancellable) {
             registry.commitCancellation(
@@ -253,30 +273,32 @@ internal class PublicClientService(
                         key = key,
                         threadId = threadId,
                         runtimeAvailable = runtimeAvailable,
+                        restOwner = registry.runtimeOwner.takeIf { chat.clientIntegrationId != null },
                         acceptedRequest = key.request(threadId, ack, now),
                         rejectedRequest = rejectedCancelRequest(key, threadId, now),
                     )
                 },
             ).also { if (it is ClientRequestResult.Accepted) executionService.propagateCancellation(it.execution) }
         }
-        return handledReceipt(result, key, now, threadId)
+        return receipt(result)
     }
 
     private suspend fun startThread(
         chat: Chat,
-        frame: MessageSubmitFrame,
+        payload: MessageSubmitPayload,
         key: ClientRequestKey,
         now: Instant,
         attachments: List<FileContent>,
-    ): HandledClientFrame {
-        val deviceJson = mapper.writeValueAsString(frame.payload.device)
-        val metadata = inputMetadata(frame)
+        history: List<ClientHistoryInput>,
+    ): ObjectNode {
+        val deviceJson = mapper.writeValueAsString(payload.device)
+        val metadata = inputMetadata(key.requestId, payload)
         val prepared = executionService.prepareChatTurn(
             userId = chat.userId,
             chatId = chat.id,
-            content = frame.payload.content?.text.orEmpty(),
+            content = payload.content?.text.orEmpty(),
             clientMessageId = key.requestId,
-            requestOverrides = requestOverrides(frame.payload.meta),
+            requestOverrides = requestOverrides(payload.meta),
             latestDeviceContextJson = deviceJson,
             userMessageMetadata = metadata,
             clientToolsEnabled = true,
@@ -287,7 +309,7 @@ internal class PublicClientService(
         // The application owns the complete handoff; disconnect only cancels the socket's await.
         val result = applicationScope.async(MDCContext()) {
             withContext(NonCancellable) {
-                registry.register(threadId, frame.payload.device)
+                registry.register(threadId, payload.device)
                 var resolution: ClientRequestResult? = null
                 try {
                     resolution = clientRequestRepository.resolveMessage(
@@ -295,11 +317,24 @@ internal class PublicClientService(
                         key = key,
                         requestedThreadId = null,
                         newExecution = prepared.execution,
+                        restOwner = registry.runtimeOwner.takeIf { chat.clientIntegrationId != null },
+                        initialInput = if (history.isNotEmpty() || chat.clientIntegrationId != null) {
+                            ClientFollowUpInput(
+                                content = prepared.runtimeRequest.prompt,
+                                metadata = prepared.userMessageMetadata,
+                                latestDeviceContextJson = deviceJson,
+                                attachments = attachments,
+                                history = history,
+                            )
+                        } else null,
                         acceptedRequest = key.request(threadId, ack, now),
                         rejectedRequest = rejectedMessageRequest(key, now),
                     )
                     if (resolution is ClientRequestResult.Accepted) {
-                        runCatching { executionService.startPreparedChatTurn(prepared) }.exceptionOrNull()?.let { failure ->
+                        val accepted = resolution
+                        runCatching {
+                            executionService.startPreparedChatTurn(prepared, accepted.initialMessage)
+                        }.exceptionOrNull()?.let { failure ->
                             logger.error("Thread startup failed threadId={}", threadId, failure)
                             executionService.finalizeInterruptedExecution(prepared.execution)
                             if (failure is CancellationException) throw failure
@@ -317,26 +352,28 @@ internal class PublicClientService(
             }
         }.await()
         return if (result is ClientRequestResult.Continue) {
-            continueThread(chat, frame, key, result.execution, now, attachments)
+            continueThread(chat, payload, key, result.execution, now, attachments, history)
         } else {
-            handledReceipt(result, key, now)
+            receipt(result)
         }
     }
 
     private suspend fun continueThread(
         chat: Chat,
-        frame: MessageSubmitFrame,
+        payload: MessageSubmitPayload,
         key: ClientRequestKey,
         execution: AgentExecution,
         now: Instant,
         attachments: List<FileContent>,
-    ): HandledClientFrame {
+        history: List<ClientHistoryInput>,
+    ): ObjectNode {
         val threadId = execution.id
         val input = ClientFollowUpInput(
-            content = frame.payload.content?.text.orEmpty(),
-            metadata = inputMetadata(frame),
-            latestDeviceContextJson = mapper.writeValueAsString(frame.payload.device),
+            content = payload.content?.text.orEmpty(),
+            metadata = inputMetadata(key.requestId, payload),
+            latestDeviceContextJson = mapper.writeValueAsString(payload.device),
             attachments = attachments,
+            history = history,
         )
         suspend fun commit(afterSeq: Long, input: ClientFollowUpInput?) = clientRequestRepository.commitFollowUp(
             userId = chat.userId,
@@ -344,6 +381,7 @@ internal class PublicClientService(
             threadId = threadId,
             afterSeq = afterSeq,
             input = input,
+            restOwner = registry.runtimeOwner.takeIf { chat.clientIntegrationId != null },
             acceptedRequest = key.request(
                 threadId,
                 acceptedMessage(chat.id, key.requestId, threadId, created = false, now = now),
@@ -351,19 +389,18 @@ internal class PublicClientService(
             ),
             rejectedRequest = rejectedMessageRequest(key, now),
         )
-        val runtimeAvailable = withTimeoutOrNull(5_000.milliseconds) {
-            registry.awaitRuntimeAvailable(threadId)
-        } == true
+        val runtimeAvailable = (chat.clientIntegrationId == null || execution.runtimeOwner == registry.runtimeOwner) &&
+            withTimeoutOrNull(5_000.milliseconds) { registry.awaitRuntimeAvailable(threadId) } == true
         val result = if (runtimeAvailable) {
             registry.acceptInput(
                 threadId = threadId,
-                device = frame.payload.device,
+                device = payload.device,
                 commit = { afterSeq -> commit(afterSeq, input) },
             )
         } else {
             null
         } ?: commit(afterSeq = 0L, input = null)
-        return handledReceipt(result, key, now)
+        return receipt(result)
     }
 
     private fun acceptedMessage(
@@ -381,11 +418,11 @@ internal class PublicClientService(
         receivedAt = now.toString(),
     )
 
-    private fun inputMetadata(frame: MessageSubmitFrame): Map<String, String> = buildMap {
-        frame.payload.content?.let { put("source", it.source) }
-        put("device", mapper.writeValueAsString(frame.payload.device))
-        put("requestId", frame.requestId)
-        frame.payload.meta?.let { put("requestMeta", mapper.writeValueAsString(it)) }
+    private fun inputMetadata(requestId: String, payload: MessageSubmitPayload): Map<String, String> = buildMap {
+        payload.content?.let { put("source", it.source) }
+        put("device", mapper.writeValueAsString(payload.device))
+        put("requestId", requestId)
+        payload.meta?.let { put("requestMeta", mapper.writeValueAsString(it)) }
     }
 
     private fun requestOverrides(meta: ClientRequestMeta?): UserSettingsOverrides = UserSettingsOverrides(
@@ -420,7 +457,13 @@ internal class PublicClientService(
             throw ClientContractException("invalid_request", "device.userId does not own the chat.")
         }
         device.deviceId.required("device.deviceId")
+        if (chat.clientIntegrationId != null && (device.deviceId.length > 256 || device.deviceId.any(Char::isISOControl))) {
+            throw ClientContractException("invalid_request", "Invalid device.deviceId.")
+        }
         if (device.deviceType !in supportedDeviceTypes) throw ClientContractException("invalid_request", "Unsupported deviceType.")
+        if (device.capabilities.distinct().size != device.capabilities.size) {
+            throw ClientContractException("invalid_request", "device.capabilities must be unique.")
+        }
         if (!supportedDeviceCapabilities.containsAll(device.capabilities)) {
             throw ClientContractException("invalid_request", "Unsupported device capability.")
         }
@@ -432,6 +475,12 @@ internal class PublicClientService(
             throw ClientContractException("invalid_request", "content.source must be voice or text.")
         }
         return text.required("content.text")
+    }
+
+    private fun HistoryAppendPayload.toHistoryInput(): ClientHistoryInput {
+        val role = role.takeIf { it in supportedMessageRoles }
+            ?: throw ClientContractException("invalid_request", "Unsupported message role.")
+        return historyInput(role.toChatRole(), content)
     }
 
     private fun historyInput(role: ChatRole, content: HistoryAppendContent): ClientHistoryInput = when (content) {
@@ -452,28 +501,16 @@ internal class PublicClientService(
         }
     }
 
-    private fun handledReceipt(
-        result: ClientRequestResult,
-        key: ClientRequestKey,
-        now: Instant,
-        threadId: UUID? = null,
-    ): HandledClientFrame {
-        if (result is ClientRequestResult.Conflict) {
-            val code = "idempotency_conflict"
-            val message = "requestId was used with a different payload."
-            return when (key.kind) {
-                "message.submit" -> rejectedMessage(key.chatId, key.requestId, code, message, now)
-                "history.append" -> rejectedHistory(key.chatId, key.requestId, code, message, now)
-                "thread.cancel" -> rejectedCancel(key.chatId, key.requestId, requireNotNull(threadId), code, message, now)
-                else -> error("Unsupported receipt kind: ${key.kind}")
-            }
+    private fun receipt(result: ClientRequestResult): ObjectNode {
+        if (result is ClientRequestResult.RouteTo) throw ClientThreadRoute(result.owner)
+        if (result == ClientRequestResult.DeliveryModeConflict) {
+            throw ClientContractException("delivery_mode_conflict", "The thread has a different delivery mode.")
         }
-        val request = result.storedRequest()
-        val response = (mapper.readTree(request.ackJson) as ObjectNode)
+        if (result is ClientRequestResult.Conflict) {
+            throw ClientContractException("idempotency_conflict", "requestId was used with a different payload.")
+        }
+        return (mapper.readTree(result.storedRequest().ackJson) as ObjectNode)
             .put("duplicate", result is ClientRequestResult.Duplicate)
-        val feedback = request.threadId?.takeIf { response["status"].asText() == "accepted" }
-            ?.let { ThreadStatusFeedback(it, request.requestId) }
-        return HandledClientFrame(response, statusFeedback = feedback)
     }
 
     private fun rejectedMessageRequest(
@@ -519,17 +556,6 @@ internal class PublicClientService(
         receivedAt = now,
     )
 
-    private fun rejectedMessage(chatId: UUID, requestId: String, code: String, message: String, now: Instant) =
-        HandledClientFrame(MessageSubmitAck.rejected(chatId.toString(), requestId, ClientError(code, message), now))
-
-    private fun rejectedHistory(
-        chatId: UUID,
-        requestId: String,
-        code: String,
-        message: String,
-        now: Instant,
-    ) = HandledClientFrame(HistoryAppendAck.rejected(chatId.toString(), requestId, ClientError(code, message), now))
-
     private fun acceptedTool(chatId: UUID, threadId: UUID, toolCallId: String, duplicate: Boolean, now: Instant) =
         ToolResultAck(
             chatId = chatId.toString(), toolCallId = toolCallId, threadId = threadId.toString(),
@@ -540,12 +566,6 @@ internal class PublicClientService(
         HandledClientFrame(
             ToolResultAck.rejected(chatId.toString(), threadId.toString(), toolCallId, ClientError(code, message), now)
         )
-
-    private fun rejectedCancel(
-        chatId: UUID, requestId: String, threadId: UUID, code: String, message: String, now: Instant,
-    ) = HandledClientFrame(
-        ThreadCancelAck.rejected(chatId.toString(), requestId, threadId.toString(), ClientError(code, message), now)
-    )
 }
 
 private fun ClientRequestResult.storedRequest(): ClientRequest = when (this) {
@@ -556,11 +576,14 @@ private fun ClientRequestResult.storedRequest(): ClientRequest = when (this) {
     else -> error("Request has no stored transport result: $this")
 }
 
-internal class ClientContractException(
+internal open class ClientContractException(
     val code: String,
     override val message: String,
     val details: JsonNode? = null,
 ) : RuntimeException(message)
+
+internal class ClientThreadRoute(val owner: String?) :
+    ClientContractException("thread_unavailable", "The thread owner is temporarily unavailable.")
 
 private fun String.required(field: String): String = trim().takeIf { it.isNotEmpty() }
     ?: throw ClientContractException("invalid_request", "$field must not be empty.")

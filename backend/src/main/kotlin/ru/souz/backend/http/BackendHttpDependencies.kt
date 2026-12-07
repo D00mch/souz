@@ -5,6 +5,8 @@ import ru.souz.backend.metrics.BackendMetrics
 import ru.souz.backend.chat.service.ChatService
 import ru.souz.backend.chat.service.MessageService
 import ru.souz.backend.client.PublicClientService
+import ru.souz.backend.client.OrionRestTransport
+import ru.souz.backend.storage.postgres.PostgresOrionDelivery
 import ru.souz.backend.config.BackendFeatureFlags
 import ru.souz.backend.events.service.AgentEventService
 import ru.souz.backend.execution.service.AgentExecutionService
@@ -39,4 +41,6 @@ internal data class BackendHttpDependencies(
     val featureFlags: BackendFeatureFlags,
     val trustedProxyToken: () -> String?,
     val ensureTrustedUser: suspend (String) -> Unit,
+    val orionTransport: OrionRestTransport,
+    val orionDelivery: PostgresOrionDelivery,
 )

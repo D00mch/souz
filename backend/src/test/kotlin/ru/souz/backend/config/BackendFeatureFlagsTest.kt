@@ -12,9 +12,19 @@ import ru.souz.backend.app.BackendPostgresConfig
 import ru.souz.backend.app.BackendProviderRetryPolicy
 import ru.souz.backend.app.BackendServerConfig
 import ru.souz.backend.common.BackendConfigurationException
+import ru.souz.backend.client.OrionRestConfig
 import ru.souz.llms.runtime.DEFAULT_IMAGE_MODEL
 
 class BackendFeatureFlagsTest {
+    @Test
+    fun `legacy REST callback token must be safe to send in an HTTP header`() {
+        val config = OrionRestConfig(serviceUrl = "https://client.example", serviceToken = "valid-token")
+        config.validate()
+        assertFailsWith<BackendConfigurationException> {
+            config.copy(serviceToken = "invalid-token\n").validate()
+        }
+    }
+
     @Test
     fun `feature flags default to false`() {
         val flags = BackendFeatureFlags.load(MapBackendConfigSource())

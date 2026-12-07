@@ -65,6 +65,8 @@ class ChatService(
         title: String?,
         tools: List<ClientToolDefinition> = emptyList(),
         parameters: Map<String, String> = emptyMap(),
+        clientIntegrationId: String? = null,
+        initialDeviceId: String? = null,
     ): CreateClientChatResult {
         val normalizedTitle = title?.trim()?.takeIf { it.isNotEmpty() }
         val normalizedTools = tools.normalizeClientTools(serverToolNames)
@@ -85,7 +87,7 @@ class ChatService(
             if (parameters.isNotEmpty()) put("parameters", parameters)
             if (normalizedTools.isNotEmpty()) put("tools", normalizedTools)
         })
-        var existing = chatRepository.findByRequestId(userId, requestId)
+        var existing = chatRepository.findByRequestId(userId, requestId, clientIntegrationId)
         if (existing == null) {
             val now = Instant.now()
             val chat = Chat(
@@ -99,15 +101,17 @@ class ChatService(
                 requestId = requestId,
                 payloadHash = payloadHash,
                 yourName = parameters["your_name"],
+                lastClientDeviceId = initialDeviceId,
+                clientIntegrationId = clientIntegrationId,
             )
             try {
                 return CreateClientChatResult(chatRepository.create(chat, normalizedTools, initial), duplicate = false)
             } catch (conflict: ChatRequestConflictException) {
                 if (conflict.userId != userId || conflict.requestId != requestId) throw conflict
-                existing = chatRepository.findByRequestId(userId, requestId) ?: throw conflict
+                existing = chatRepository.findByRequestId(userId, requestId, clientIntegrationId) ?: throw conflict
             }
         }
-        if (existing.payloadHash != payloadHash) {
+        if (existing.payloadHash != payloadHash || existing.clientIntegrationId != clientIntegrationId) {
             throw BackendV1Exception(
                 status = HttpStatusCode.Conflict,
                 code = "idempotency_conflict",
