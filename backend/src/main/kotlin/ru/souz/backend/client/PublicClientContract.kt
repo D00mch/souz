@@ -125,6 +125,11 @@ data class MessageSubmitPayload(
     @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
     val attachments: List<ClientAttachment> = emptyList(),
     val meta: ClientRequestMeta? = null,
+    @param:JsonSetter(nulls = Nulls.FAIL, contentNulls = Nulls.FAIL)
+    @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
+    val history: List<HistoryAppendPayload> = emptyList(),
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val deliveryMode: String? = null,
 )
 
 data class MessageSubmitFrame(

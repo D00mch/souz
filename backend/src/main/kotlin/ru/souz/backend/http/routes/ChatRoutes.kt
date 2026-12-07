@@ -38,6 +38,7 @@ import ru.souz.backend.http.uuidPathParameter
 import ru.souz.backend.http.v1ErrorResponses
 import ru.souz.backend.client.ClientChatDto
 import ru.souz.backend.client.ClientContractException
+import ru.souz.backend.client.LEGACY_CLIENT_INTEGRATION
 import ru.souz.backend.client.CreateClientChatRequest
 import ru.souz.backend.client.CreateClientChatResponse
 import ru.souz.backend.client.PublicThreadStatusResponse
@@ -46,6 +47,7 @@ import ru.souz.backend.http.describePublic
 import ru.souz.backend.http.clientFrameMapper
 import java.util.UUID
 import ru.souz.backend.chat.service.CreateClientChatResult
+import ru.souz.backend.security.canonicalClientUserId
 
 internal fun Route.chatRoutes(deps: BackendHttpDependencies) {
     get(BackendHttpRoutes.CHATS) {
@@ -94,7 +96,21 @@ internal fun Route.chatRoutes(deps: BackendHttpDependencies) {
         } catch (_: Exception) {
             throw ru.souz.backend.http.invalidV1Request("Request body does not match CreateChatRequest.")
         }
-        val result = deps.createClientChat(request)
+        val device = request.parameters[ORION_DEVICE_PARAM]
+        val credentialIntegration = call.clientIntegrationId(deps)
+        val integrationId = credentialIntegration.takeUnless { device == null && it == LEGACY_CLIENT_INTEGRATION }
+        if (device != null || integrationId != null) {
+            val identity = call.clientIdentityUser()
+            if (integrationId == null || identity == null || identity != canonicalClientUserId(request.userId)) {
+                throw BackendV1Exception(HttpStatusCode.Unauthorized, "untrusted_proxy", "Trusted client identity is required.")
+            }
+            if (request.clientType != "backend" || (device != null &&
+                    (device.isBlank() || device.length > 256 || device.any(Char::isISOControl)))
+            ) {
+                throw ru.souz.backend.http.invalidV1Request("Invalid REST client chat binding.")
+            }
+        }
+        val result = deps.createClientChat(request, integrationId, device)
         call.respond(
             if (result.duplicate) HttpStatusCode.OK else HttpStatusCode.Created,
             CreateClientChatResponse(
@@ -110,14 +126,18 @@ internal fun Route.chatRoutes(deps: BackendHttpDependencies) {
         operationId = "createClientChat",
         tag = BackendOpenApiTags.CHATS,
         summary = "Create a chat",
-        description = "Creates a client chat idempotently by (userId, requestId).",
+        description = "Creates a client chat idempotently by integration, user ID and request ID.",
     ) {
+        parameters { orionIdentityHeaders() }
         requestBody {
-            jsonBody<CreateClientChatRequest>(description = "Trusted client chat creation request.")
+            jsonBody<CreateClientChatRequest>(description = "Provide both trusted identity headers for an integrated chat. The legacy integration also uses parameters.orionDeviceId.") {
+                it.copy(example = OrionRestExamples.create)
+            }
         }
         responses {
             jsonResponse<CreateClientChatResponse>(HttpStatusCode.OK, "An idempotent retry.")
             jsonResponse<CreateClientChatResponse>(HttpStatusCode.Created, "The newly created chat.")
+            jsonResponse<BackendV1ErrorEnvelope>(HttpStatusCode.Unauthorized, "Trusted identity is required for an integrated chat.")
             jsonResponse<BackendV1ErrorEnvelope>(HttpStatusCode.BadRequest, "Invalid request.")
             jsonResponse<BackendV1ErrorEnvelope>(HttpStatusCode.Conflict, "Idempotency conflict.")
             jsonResponse<BackendV1ErrorEnvelope>(HttpStatusCode.InternalServerError, "Internal server error.")
@@ -134,6 +154,7 @@ internal fun Route.chatRoutes(deps: BackendHttpDependencies) {
         }
         val response = try {
             val chat = deps.publicClientService.requireChat(chatId, clientType)
+            call.requireClientChatIdentity(deps, chat)
             deps.publicClientService.threadStatus(chat, threadId)
         } catch (error: ClientContractException) {
             throw error.toPublicV1Exception()
@@ -149,6 +170,7 @@ internal fun Route.chatRoutes(deps: BackendHttpDependencies) {
             uuidPathParameter("chatId", "Public chat UUID.")
             uuidPathParameter("threadId", "Thread UUID returned in a message acknowledgement.")
             clientTypeQueryParameter()
+            orionIdentityHeaders()
         }
         responses {
             jsonResponse<PublicThreadStatusResponse>(HttpStatusCode.OK, "Current thread status.")
@@ -282,6 +304,8 @@ internal fun Route.chatRoutes(deps: BackendHttpDependencies) {
 
 internal suspend fun BackendHttpDependencies.createClientChat(
     request: CreateClientChatRequest,
+    integrationId: String? = null,
+    initialDeviceId: String? = null,
 ): CreateClientChatResult {
     val userId = request.userId.requireUuid("userId")
     val requestId = request.requestId.trim().takeIf { it.isNotEmpty() }
@@ -297,6 +321,8 @@ internal suspend fun BackendHttpDependencies.createClientChat(
         title = request.title,
         tools = request.tools,
         parameters = request.parameters,
+        clientIntegrationId = integrationId,
+        initialDeviceId = initialDeviceId,
     )
 }
 
@@ -306,11 +332,13 @@ private fun String.requireUuid(field: String): String = try {
     throw ru.souz.backend.http.invalidV1Request("$field must be a UUID.")
 }
 
-private fun ClientContractException.toPublicV1Exception(): BackendV1Exception =
+internal fun ClientContractException.toPublicV1Exception(): BackendV1Exception =
     BackendV1Exception(
         status = when (code) {
             "chat_not_found", "thread_not_found" -> HttpStatusCode.NotFound
-            "idempotency_conflict" -> HttpStatusCode.Conflict
+            "idempotency_conflict", "delivery_mode_conflict", "thread_already_terminal", "message_rejected" -> HttpStatusCode.Conflict
+            "thread_unavailable" -> HttpStatusCode.ServiceUnavailable
+            "client_device_mismatch" -> HttpStatusCode.Forbidden
             else -> HttpStatusCode.BadRequest
         },
         code = code,

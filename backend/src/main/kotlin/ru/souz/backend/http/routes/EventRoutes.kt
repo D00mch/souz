@@ -4,6 +4,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
+import ru.souz.backend.client.ClientContractException
 import ru.souz.backend.http.BackendHttpDependencies
 import ru.souz.backend.http.BackendHttpRoutes
 import ru.souz.backend.http.BackendEventOpenApiSchemas
@@ -28,11 +29,17 @@ internal fun Route.eventRoutes(deps: BackendHttpDependencies) {
     get(BackendHttpRoutes.CHAT_EVENTS_PATTERN) {
         requireWsEventsEnabled(deps.featureFlags)
         val limit = call.queryPositiveInt("limit", DEFAULT_EVENT_LIMIT, MAX_EVENT_LIMIT)
+        val chatId = call.requireChatId()
+        val chat = try {
+            deps.publicClientService.requireChat(chatId).also { call.requireClientChatIdentity(deps, it) }
+        } catch (error: ClientContractException) {
+            throw error.toPublicV1Exception()
+        }
         call.respond(
             BackendV1EventsResponse(
                 items = deps.eventService.listByChat(
-                    userId = call.requireUserIdFromTrustedProxy(),
-                    chatId = call.requireChatId(),
+                    userId = if (chat.clientIntegrationId == null) call.requireUserIdFromTrustedProxy() else chat.userId,
+                    chatId = chatId,
                     afterSeq = call.queryNonNegativeLong("afterSeq"),
                     limit = limit,
                 ).map { it.toDto() },

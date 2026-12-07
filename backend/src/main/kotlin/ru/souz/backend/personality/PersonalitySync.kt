@@ -45,7 +45,8 @@ internal class PersonalitySync(
                 chat.yourName?.let { parameters.put("your_name", it) }
                 val reply = dispatcher.call(chat, PERSONALITY_SYNC_COMMAND,
                     mapOf("parameters" to parameters, "revision" to snapshot.revision),
-                    Duration.ofSeconds(10), execution, threadId = execution ?: UUID.randomUUID())
+                    Duration.ofSeconds(10), sourceExecution = execution,
+                    threadId = execution ?: UUID.randomUUID(), bindToTurn = false)
                 if (reply.error?.code == "client_tool_busy") busyChannels += chat.id
                 if (reply.error?.code in permanentErrors) return "failed"
                 if (reply.status != "succeeded") return@repeat
@@ -69,7 +70,10 @@ internal class PersonalitySync(
 
     private suspend fun eligibleChannels(userId: String, preferred: UUID?): List<Chat> =
         chats.clientToolChannels(userId)
-            .filter { (chat, tools) -> tools.any { it.name == PERSONALITY_SYNC_COMMAND } && events.hasLiveSubscriber(userId, chat.id) }
+            .filter { (chat, tools) ->
+                tools.any { it.name == PERSONALITY_SYNC_COMMAND } &&
+                    (if (chat.clientIntegrationId != null) dispatcher.hasRoute(chat) else events.hasLiveSubscriber(userId, chat.id))
+            }
             .map { it.chat }
             .sortedWith(compareBy({ it.id != preferred }, { it.id.toString() }))
 

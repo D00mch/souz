@@ -18,7 +18,11 @@ import ru.souz.backend.attachments.PreparedAttachmentRuntime
 import ru.souz.backend.attachments.PreparedAttachmentWorkspace
 import ru.souz.backend.attachments.attachmentToolCatalog
 import ru.souz.backend.attachments.S3AttachmentObjects
+import java.util.UUID
 import ru.souz.backend.client.LiveClientToolDispatcher
+import ru.souz.backend.client.OrionRestTransport
+import ru.souz.backend.client.OrionMcpProvider
+import ru.souz.backend.storage.postgres.PostgresOrionDelivery
 import ru.souz.backend.storage.postgres.PostgresAttachmentRepository
 import ru.souz.backend.metrics.BackendMetrics
 import ru.souz.agent.knowledge.ConversationKnowledgeStore
@@ -258,6 +262,8 @@ fun backendDiModule(
             closeProviderClients = {
                 instance<ProviderHttpClients>().close()
                 instanceOrNull<ClientImages>()?.close()
+                instance<OrionRestTransport>().close()
+                instance<OrionMcpProvider>().close()
             },
             closeSkillOAuthClients = {
                 skillOAuthConfig?.providers?.values.orEmpty().filterIsInstance<AutoCloseable>().forEach { it.close() }
@@ -277,7 +283,13 @@ fun backendDiModule(
         )
     }
     bindSingleton { AgentEventBus(instance()) }
-    bindSingleton { ClientThreadRuntimeRegistry() }
+    bindSingleton {
+        appConfig.orionRest.advertiseUrl?.let { ClientThreadRuntimeRegistry("$it#${UUID.randomUUID()}") }
+            ?: ClientThreadRuntimeRegistry()
+    }
+    bindSingleton { PostgresOrionDelivery(instance<HikariDataSource>()) }
+    bindSingleton { OrionMcpProvider(appConfig.orionRest, instance()) }
+    bindSingleton { OrionRestTransport(appConfig.orionRest, instance(), instance(), instance()) }
     bindSingleton {
         UserProviderKeyService(
             repository = instance(),
@@ -289,6 +301,7 @@ fun backendDiModule(
             chatRepository = instance(),
             eventRepository = instance(),
             eventBus = instance(),
+            orionProgress = instance<OrionRestTransport>()::offerProgress,
         )
     }
     bindSingleton { ExecutionQuotaManager(appConfig.llmLimits) }
@@ -346,7 +359,7 @@ fun backendDiModule(
                 .toolsByCategory.values.flatMap { it.keys }.toSet() + BackendToolCapabilityPolicy.executionBoundToolNames,
         )
     }
-    bindSingleton { LiveClientToolDispatcher(instance(), instance(), instance()) }
+    bindSingleton { LiveClientToolDispatcher(instance(), instance(), instance(), orionTools = instance()) }
     bindSingleton { PersonalitySync(instance(), instance(), instance(), instance()) }
     bindSingleton {
         BackendClientSkills(
@@ -536,6 +549,7 @@ fun backendDiModule(
     bindSingleton {
         PublicClientService(
             namedModelNames = instance<NamedLlmConfig>().models.keys,
+            restIntegrations = appConfig.orionRest.clients,
             clientImages = instanceOrNull(),
             chatRepository = instance(),
             executionRepository = instance(),
@@ -550,6 +564,7 @@ fun backendDiModule(
         ClientThreadRecoveryService(
             executionRepository = instance(),
             eventService = instance(),
+            executionService = instance(),
             clock = instance(),
         )
     }
@@ -589,6 +604,8 @@ fun backendDiModule(
             selectedModel = { settingsResolver.defaultModel() },
             trustedProxyToken = { appConfig.server.proxyToken },
             ensureTrustedUser = userRepository::ensureUser,
+            orionTransport = instance(),
+            orionDelivery = instance(),
         )
     }
 }

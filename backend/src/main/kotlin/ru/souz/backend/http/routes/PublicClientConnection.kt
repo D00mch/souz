@@ -138,6 +138,9 @@ internal class PublicClientConnection(
                         when (kind) {
                             "chat.create" -> {
                                 val create = decode(ChatCreateFrame::class.java, "create_chat")
+                                if (ORION_DEVICE_PARAM in create.payload.parameters) {
+                                    throw ClientContractException("invalid_request", "Orion chat binding requires REST chat creation.")
+                                }
                                 val (created, duplicate) = deps.createClientChat(
                                     CreateClientChatRequest(create.payload.userId, create.requestId, clientType, create.payload.title, create.payload.tools, create.payload.parameters)
                                 )
@@ -362,7 +365,9 @@ internal class PublicClientConnection(
             if (boundChat.id != id) throw ClientContractException("invalid_request", "Frame chatId does not match the socket.")
             return boundChat
         }
-        return service.requireChat(id, clientType)
+        val chat = service.requireChat(id, clientType)
+        socket.call.requireClientChatIdentity(deps, chat)
+        return chat
     }
 
     private fun JsonNode.requireSubscription(requestId: String) {
