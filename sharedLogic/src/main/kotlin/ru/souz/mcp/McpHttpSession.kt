@@ -48,10 +48,13 @@ class McpHttpSession private constructor(
     suspend fun listTools(
         maxTools: Int = McpLimits.TOOLS,
         maxBytes: Long = McpLimits.CATALOG_BYTES,
+        selectTool: ((McpToolDefinition) -> McpToolDefinition?)? = null,
     ): List<McpToolDefinition> = bounded(timeoutMillis) {
-        val definitions = linkedMapOf<String, McpToolDefinition>()
+        val definitions = mutableListOf<McpToolDefinition>()
+        val names = mutableSetOf<String>()
         val cursors = mutableSetOf<String>()
         var cursor: String? = null
+        var listedBytes = 0L
         var retainedBytes = 0L
         do {
             check(cursors.size < McpLimits.LIST_PAGES) { "MCP tool catalogue exceeds the page limit." }
@@ -68,22 +71,26 @@ class McpHttpSession private constructor(
                 ) {
                     "MCP tool description exceeds the size limit."
                 }
-                check(name !in definitions) { "MCP tool catalogue contains duplicate names." }
-                val definition = McpToolDefinition(
+                check(names.add(name)) { "MCP tool catalogue contains duplicate names." }
+                check(names.size <= McpLimits.TOOLS) { "MCP listing exceeds the tool limit." }
+                val listed = McpToolDefinition(
                     name = name,
                     description = description,
                     inputSchema = schemaJson(inputSchema),
                     outputSchema = outputSchema?.let(::schemaJson),
                 )
+                listedBytes += listed.retainedBytes
+                check(listedBytes <= McpLimits.CATALOG_BYTES) { "MCP listing exceeds the byte limit." }
+                val definition = if (selectTool == null) listed else selectTool(listed) ?: continue
                 retainedBytes += definition.retainedBytes
                 check(retainedBytes <= maxBytes) { "MCP catalogue exceeds the byte limit." }
-                definitions[name] = definition
+                definitions.add(definition)
                 check(definitions.size <= maxTools) { "MCP tool catalogue exceeds the tool limit." }
             }
             cursor = page.nextCursor
             check(cursor == null || cursors.add(cursor)) { "MCP tool catalogue repeats a pagination cursor." }
         } while (cursor != null)
-        definitions.values.toList()
+        definitions
     }
 
     /** Tool-level isError is data; protocol and transport failures remain exceptions. */

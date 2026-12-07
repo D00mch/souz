@@ -76,7 +76,7 @@ The [MCP catalogue](../../sharedLogic/src/main/kotlin/ru/souz/mcp/McpToolCatalog
 
 Use the dedicated transport without proxies, redirects, or connection retries. Outside the operator allowlist, reject non-public literals and any DNS set containing a non-public answer. Accept only UTF-8 and identity encoding. Bound JSON and SSE bytes and nesting before SDK buffering. [Transport guards](../../sharedLogic/src/main/kotlin/ru/souz/mcp/McpHttpClient.kt)
 
-Reject duplicate tool names and repeated listing cursors. Cap work time, listing pages, and retained tools and metadata across all servers in an execution. See [MCP limits](../../sharedLogic/src/main/kotlin/ru/souz/mcp/McpLimits.kt).
+Reject duplicate tool names and repeated listing cursors. Bound each remote listing by time, page count, tool count, and metadata bytes. Across all servers, the execution budget counts the tools and metadata retained after integration policy filtering. See [MCP limits](../../sharedLogic/src/main/kotlin/ru/souz/mcp/McpLimits.kt).
 
 ## Results and cleanup
 

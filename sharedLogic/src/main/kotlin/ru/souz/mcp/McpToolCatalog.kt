@@ -90,15 +90,15 @@ class McpToolCatalog(
         loaded[serverId]?.let { return@withLock it.summaries }
         val server = requireNotNull(configured[serverId]) { "MCP server is unavailable." }
         val connection = connectionFor(server)
+        val policy = connection.toolPolicy
         val session = McpHttpSession.connect(httpClient, server.url, timeoutMillis, connection.bearerToken)
         try {
             val definitions = session.listTools(
                 maxTools = McpLimits.TOOLS - loaded.values.sumOf { it.tools.size },
                 maxBytes = McpLimits.CATALOG_BYTES - loaded.values.sumOf { it.bytes },
+                selectTool = policy?.let { it::visibleTool },
             )
-            val policy = connection.toolPolicy
-            val visibleTools = if (policy == null) definitions else definitions.mapNotNull(policy::visibleTool)
-            val record = LoadedServer(session, visibleTools.map { RemoteTool(serverId, it, session, policy) })
+            val record = LoadedServer(session, definitions.map { RemoteTool(serverId, it, session, policy) })
             val records = loaded.values + record
             val snapshot = Snapshot(
                 AgentToolCatalog(mapOf(ToolCategory.APPLICATIONS to records.flatMap { it.tools })),
