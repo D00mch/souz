@@ -52,7 +52,7 @@ class EffectiveSettingsResolver(
     fun advertisedToolNames(pluginCatalog: AgentToolCatalog): Set<String> =
         BackendToolCapabilityPolicy.advertisedToolNames(toolCatalog, pluginCatalog)
 
-    internal suspend fun serverDefaultModel(): String = normalizeModel(baseSettingsProvider.configuredChatModel?.alias) { emptySet() }
+    internal suspend fun defaultModel(): String = normalizeModel(baseSettingsProvider.configuredChatModel?.alias) { emptySet() }
 
     suspend fun isSelectableDefaultModel(userId: String, model: String): Boolean =
         model in namedModelNames || findLLMModel(model)?.let { isSelectableModel(it) { loadUserManagedProviders(userId) } } == true

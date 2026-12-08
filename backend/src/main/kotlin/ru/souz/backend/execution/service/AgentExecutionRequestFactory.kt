@@ -75,7 +75,7 @@ internal class AgentExecutionRequestFactory(
         val routing = modelRouting?.takeIf { configured ->
             requestOverrides.defaultModel == null && effectiveSettingsResolver.isSelectableDefaultModel(userId, configured.simple.model)
         }?.let { configured ->
-            if (effectiveSettings.hasSavedDefaultModel && effectiveSettings.defaultModel != effectiveSettingsResolver.serverDefaultModel()) {
+            if (effectiveSettings.hasSavedDefaultModel && effectiveSettings.defaultModel != effectiveSettingsResolver.defaultModel()) {
                 configured.copy(complex = RoutedModel(effectiveSettings.defaultModel, provider))
             } else configured
         }?.takeIf { effectiveSettingsResolver.isSelectableDefaultModel(userId, it.complex.model) }
