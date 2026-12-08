@@ -6,13 +6,15 @@ The [execution kernel](../src/main/kotlin/ru/souz/agent/AgentExecutionKernel.kt)
 
 ### Model routing
 
-Only confidently tool-free requests qualify for the simple route. Jev sends attachments and oversized current requests directly to complex, without truncating the current request to make it eligible. The simple route advertises and executes no tools and withholds output until selected. Complex and fallback calls retain core tools. Classifier failure uses the turn's configured model. The selected provider and model serve later calls and become the default child route.
+Only confidently tool-free requests qualify for the simple route. Jev requires `simple >= 0.90` and `needs_capability <= 0.10`, checking every outcome of a mixed request. Attachments and oversized current requests go directly to the complex route. Classifier failure uses the turn's configured model. The selected provider and model serve later calls and become the default child route.
 
-Souz calls the simple model in parallel with classification when its prepared request fits the shared context budget. If it exceeds the budget, Souz waits for classification and invokes the selected model through the common [request preparation and compaction](skills-oriented-graph.md#context-budget-and-compaction) path. [Model calls](../src/main/kotlin/ru/souz/agent/nodes/NodesLLM.kt)
+The simple route requests a complete response without tools. When streaming is enabled, it publishes the validated answer as one delta after classification. A structured function call, tool-call finish reason or DSML call opening discards the response and sends the original context to the complex model with tools. Complex and fallback calls can stream normally.
+
+Souz calls the simple model in parallel with classification when its prepared request fits the shared context budget. Otherwise it waits for classification and uses the common [request preparation and compaction](skills-oriented-graph.md#context-budget-and-compaction) path. Escalation and provider retries share one completed compaction for the input revision. If the compacted input plus complex tools still exceeds the budget, the call returns a context-budget error. [Model calls](../src/main/kotlin/ru/souz/agent/nodes/NodesLLM.kt)
 
 Classification receives bounded, untrusted capability hints from the filtered inventory without schemas or additional discovery. Treat earlier dialogue as reference and keep the current request separate. [Jev](../../sharedLogic/src/main/kotlin/ru/souz/llms/runtime/JevClassifier.kt)
 
-Simple routing suppresses `InitialWait` for the execution. Other routes can emit it once with the classifier's category when available. The host owns [best-effort waiting delivery](../../backend/docs/execution-openapi-and-events.md#live-and-replayed-events).
+A validated simple response suppresses `InitialWait` for the execution. Other routes, including escalation, can emit it once before the model call with the classifier's category when available. The host owns [best-effort waiting delivery](../../backend/docs/execution-openapi-and-events.md#live-and-replayed-events).
 
 ## Why this is fragile
 

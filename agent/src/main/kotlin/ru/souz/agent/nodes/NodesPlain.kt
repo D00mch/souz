@@ -19,9 +19,7 @@ internal object NodesPlain {
     fun responseToString(
         name: String = "Response -> String",
     ): Node<LLMResponse.Chat.Ok, String> = Node(name) { ctx ->
-        val content = ctx.input.choices
-            .lastOrNull { it.message.content.isNotBlank() }?.message?.content
-            ?: ctx.input.choices.lastOrNull()?.message?.content
+        val content = ctx.input.answerText()
             ?: run {
                 LoggerFactory.getLogger(NodesPlain::class.java).warn(
                     "LLM returned no choices; using empty response. model={}, created={}",
@@ -68,3 +66,6 @@ internal object NodesPlain {
         val message: LLMRequest.Message,
     )
 }
+
+internal fun LLMResponse.Chat.Ok.answerText(): String? =
+    choices.lastOrNull { it.message.content.isNotBlank() }?.message?.content ?: choices.lastOrNull()?.message?.content
