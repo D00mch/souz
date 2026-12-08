@@ -3,6 +3,7 @@ package ru.souz.backend.execution.service
 import java.time.Instant
 import java.util.UUID
 import ru.souz.agent.spi.ModelRouting
+import ru.souz.agent.spi.RoutedModel
 import ru.souz.agent.spi.AgentToolCatalog
 import ru.souz.backend.plugins.BackendPluginRuntime
 import ru.souz.backend.plugins.PluginBinding
@@ -71,12 +72,13 @@ internal class AgentExecutionRequestFactory(
             throw unsupportedBackendModel()
         }
         val normalizedClientMessageId = clientMessageId?.trim()?.takeIf { it.isNotEmpty() }
-        // Route only turns on the deployment's default model, never a model the user chose for the chat or request.
-        val routing = modelRouting?.takeIf { routing ->
-            requestOverrides.defaultModel == null &&
-                effectiveSettings.defaultModel == effectiveSettingsResolver.defaultModel() &&
-                listOf(routing.simple, routing.complex).all { effectiveSettingsResolver.isSelectableDefaultModel(userId, it.model) }
-        }
+        val routing = modelRouting?.takeIf { configured ->
+            requestOverrides.defaultModel == null && effectiveSettingsResolver.isSelectableDefaultModel(userId, configured.simple.model)
+        }?.let { configured ->
+            if (effectiveSettings.hasSavedDefaultModel && effectiveSettings.defaultModel != effectiveSettingsResolver.serverDefaultModel()) {
+                configured.copy(complex = RoutedModel(effectiveSettings.defaultModel, provider))
+            } else configured
+        }?.takeIf { effectiveSettingsResolver.isSelectableDefaultModel(userId, it.complex.model) }
         // Turning intermediate messages off also drops the narration prompt instruction.
         val narrateSteps = effectiveSettings.narrateSteps && effectiveSettings.intermediateMessages
         val execution = AgentExecution(
