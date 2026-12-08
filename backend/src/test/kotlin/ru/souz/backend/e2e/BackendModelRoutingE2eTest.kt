@@ -7,6 +7,7 @@ import io.ktor.client.engine.mock.toByteArray
 import io.ktor.client.request.get
 import io.ktor.client.request.patch
 import io.ktor.client.request.post
+import io.ktor.client.request.put
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
@@ -23,19 +24,24 @@ import ru.souz.agent.spi.TaskClassification
 import ru.souz.agent.spi.TaskComplexityClassifier
 import ru.souz.backend.http.BackendHttpRoutes
 import ru.souz.backend.llm.withNamedLlmConfig
+import ru.souz.llms.LLMModel
+import ru.souz.llms.LlmProvider
 import ru.souz.llms.http.ProviderHttpClients
 import ru.souz.llms.http.providerHttpClientDefaults
 import ru.souz.llms.restJsonMapper
 
 class BackendModelRoutingE2eTest {
     @Test
-    fun `default-model turns run on the routed model, fall back when it fails and keep chosen models`() = withNamedLlmConfig(ROUTING_CONFIG) { source ->
+    fun `saved models replace the complex target and explicit models bypass routing`() = withNamedLlmConfig(
+        ROUTING_CONFIG, environment = mapOf("OPENAI_MODEL" to "legacy-user-model"),
+    ) { source ->
         val children = CopyOnWriteArrayList<String>()
         val http = HttpClient(MockEngine { request ->
             val body = restJsonMapper.readTree(request.body.toByteArray())
             val model = body["model"].asText()
             val last = body["messages"].last()["content"].asText()
             if (model == "lite-model") assertTrue(body.path("tools").isMissingNode, "Simple provider request must omit tools")
+            if (model == "user-model" || model == "legacy-user-model") assertTrue(body.path("tools").any())
             if (last == "Fail over" && model == "strong-model") return@MockEngine respond("overloaded", HttpStatusCode.ServiceUnavailable)
             if (last == "child task") children += model
             // A parent asked to delegate spawns a child without choosing its model.
@@ -68,15 +74,35 @@ class BackendModelRoutingE2eTest {
             val userId = UUID.randomUUID().toString()
             client.post(BackendHttpRoutes.ONBOARDING_COMPLETE) { trusted(userId); jsonBody("{}") }
 
-            /** Answer text and the model persisted on the execution. */
-            suspend fun turn(content: String, options: String = ""): Pair<String, String?> {
-                val chatId = createPublicChat(userId, requestId = content)
-                client.post(BackendHttpRoutes.chatMessages(chatId)) { trusted(userId); jsonBody("""{"content":"$content"$options}""") }
+            suspend fun turn(
+                content: String, initial: String = "default-chat", explicit: String? = null, user: String = userId,
+            ): Pair<String, String?> {
+                val before = classified.get()
+                val chatId = createPublicChat(user, requestId = content)
+                val options = explicit?.let { ""","options":{"model":"$it"}""" }.orEmpty()
+                client.post(BackendHttpRoutes.chatMessages(chatId)) { trusted(user); jsonBody("""{"content":"$content"$options}""") }
                 val answer = eventually("$content answered") {
-                    client.get(BackendHttpRoutes.chatMessages(chatId)) { trusted(userId) }.jsonBody()["items"]
+                    client.get(BackendHttpRoutes.chatMessages(chatId)) { trusted(user) }.jsonBody()["items"]
                         .last()["content"].asText().takeIf { it.endsWith(" answer") }
                 }
-                return answer to backend.executionRepository.listByChat(userId, UUID.fromString(chatId)).single().model
+                val events = client.get(BackendHttpRoutes.chatEvents(chatId)) { trusted(user) }.jsonBody()["items"]
+                val started = events.single { it["type"].asText() == "execution.started" }["payload"]
+                assertEquals(explicit ?: initial, started["model"].asText(), content)
+                assertEquals(LlmProvider.OPENAI.name, started["provider"].asText(), content)
+                assertEquals(if (explicit == null) 1 else 0, classified.get() - before, content)
+                val execution = backend.executionRepository.listByChat(user, UUID.fromString(chatId)).single()
+                assertEquals(LlmProvider.OPENAI, execution.provider, content)
+                return answer to execution.model
+            }
+
+            suspend fun selectAndCheckRoutes(model: String, complex: Pair<String, String>, user: String = userId) {
+                assertEquals(HttpStatusCode.OK, client.patch(BackendHttpRoutes.SETTINGS) {
+                    trusted(user); jsonBody("""{"defaultModel":"$model"}""")
+                }.status)
+                verdict = { false }
+                assertEquals("lite-model answer" to "route-lite", turn("$model simple", model, user = user))
+                verdict = { true }
+                assertEquals(complex, turn("$model complex", model, user = user))
             }
 
             assertEquals("lite-model answer" to "route-lite", turn("Delegate a simple task"))
@@ -88,10 +114,23 @@ class BackendModelRoutingE2eTest {
             assertEquals("default-model answer" to "default-chat", turn("Anything"))
             assertEquals(listOf("strong-model"), children)
 
-            assertEquals("default-model answer" to "default-chat", turn("Explicit", ""","options":{"model":"default-chat"}"""))
-            client.patch(BackendHttpRoutes.SETTINGS) { trusted(userId); jsonBody("""{"defaultModel":"route-strong"}""") }
-            assertEquals("strong-model answer" to "route-strong", turn("Chosen"))
-            assertEquals(4, classified.get())
+            assertEquals("default-model answer" to "default-chat", turn("Explicit", explicit = "default-chat"))
+            selectAndCheckRoutes("route-user", "user-model answer" to "route-user")
+            verdict = { error("Jev unavailable") }
+            assertEquals("user-model answer" to "route-user", turn("Saved fallback", "route-user"))
+            assertEquals("default-model answer" to "default-chat", turn("Explicit over saved", explicit = "default-chat"))
+            selectAndCheckRoutes("default-chat", "strong-model answer" to "route-strong")
+
+            val keyOwner = UUID.randomUUID().toString()
+            assertEquals(HttpStatusCode.OK, client.put(BackendHttpRoutes.providerKey("openai")) {
+                trusted(keyOwner); jsonBody("""{"apiKey":"user-openai-key"}""")
+            }.status)
+            client.post(BackendHttpRoutes.ONBOARDING_COMPLETE) { trusted(keyOwner); jsonBody("{}") }
+            val custom = LLMModel.OpenAICompatibleCustom.alias
+            assertEquals("strong-model answer" to "route-strong", turn("Inherited complex", custom, user = keyOwner))
+            selectAndCheckRoutes(custom, "legacy-user-model answer" to custom, keyOwner)
+            verdict = { error("Jev unavailable") }
+            assertEquals("legacy-user-model answer" to custom, turn("Legacy fallback", custom, user = keyOwner))
         }
     }
 
@@ -154,7 +193,8 @@ class BackendModelRoutingE2eTest {
           "models": {
             "default-chat": {"connection":"router", "modelId":"default-model"},
             "route-lite": {"connection":"router", "modelId":"lite-model"},
-            "route-strong": {"connection":"router", "modelId":"strong-model"}
+            "route-strong": {"connection":"router", "modelId":"strong-model"},
+            "route-user": {"connection":"router", "modelId":"user-model"}
           },
           "routing": {"simple": {"model":"route-lite"}, "complex": {"model":"route-strong"}}
         }"""
