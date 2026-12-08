@@ -828,7 +828,7 @@ private class OpenAiStreamAccumulator {
             // Handle Finish Reason
             if (finishReason != null) {
                 // If finish reason implies tool calls, emit them now
-                if (state.toolCalls.isNotEmpty()) {
+                if (state.toolCalls.values.any { it.name != null }) {
                     state.toolCalls.forEach { (toolCallIndex, tcState) ->
                         val argsMap = parseFunctionArguments(tcState.arguments.toString())
                         // Emit the full tool call
@@ -851,10 +851,8 @@ private class OpenAiStreamAccumulator {
                             )
                         }
                     }
-                    // Clear tool calls after emitting to avoid duplicate emissions if multiple finish reasons (unlikely)
-                    state = state.copy(toolCalls = emptyMap())
-                } else if (finishReason != LLMResponse.FinishReason.function_call) {
-                    // Signal end of stream
+                } else {
+                    // A bare tool finish is still a tool attempt, even without an executable call.
                     resultChoices.add(
                         LLMResponse.Choice(
                             message = LLMResponse.Message(
@@ -868,6 +866,7 @@ private class OpenAiStreamAccumulator {
                         )
                     )
                 }
+                state = state.copy(toolCalls = emptyMap())
             }
             choicesState[index] = state
         }

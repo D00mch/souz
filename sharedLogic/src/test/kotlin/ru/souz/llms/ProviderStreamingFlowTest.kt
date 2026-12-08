@@ -148,6 +148,23 @@ class ProviderStreamingFlowTest {
     }
 
     @Test
+    fun `streamed tool finish survives without an executable call`() = runTest {
+        val compatible = """data: {"choices":[{"index":0,"delta":{"content":"Hi"},"finish_reason":"tool_calls"}]}""" + "\n\n"
+        val anthropic = ANTHROPIC_STREAM.replace("end_turn", "tool_use")
+        for (stream in listOf(compatible, anthropic)) {
+            streamClient(stream).use { client ->
+                val api = if (stream == compatible) OpenAICompatibleChatAPI(LlmProvider.OPENAI, settings(), client, "key")
+                    else AnthropicChatAPI(settings(), client, "key")
+                val choices = api.messageStream(chatRequest("test")).toList().flatMap { assertIs<LLMResponse.Chat.Ok>(it).choices }
+
+                assertEquals("Hi", choices.joinToString("") { it.message.content })
+                assertEquals(LLMResponse.FinishReason.function_call, choices.last().finishReason)
+                assertFalse(choices.any { it.message.functionCall != null })
+            }
+        }
+    }
+
+    @Test
     fun `Anthropic flow emits cumulative terminal usage`() = runTest {
         val client = streamClient(ANTHROPIC_STREAM)
         val api = AnthropicChatAPI(settings(), client, apiKey = "anthropic-key")

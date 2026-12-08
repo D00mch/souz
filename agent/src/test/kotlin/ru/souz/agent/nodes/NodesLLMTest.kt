@@ -15,6 +15,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
@@ -378,6 +379,210 @@ class NodesLLMTest {
 
         assertEquals("complex", result.settings.model)
         assertEquals("complex answer", result.history.last().content)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["structured", "finish-reason", "<｜｜DSML｜｜ calls>", "<|DSML|function_calls>", "<｜DSML｜invoke name=\"TestTool\">"])
+    fun `tool use on the simple route replays only the original input on the complex route`(signal: String) = runTest {
+        for (streaming in listOf(false, true)) {
+            val events = mutableListOf<AgentRuntimeEvent>()
+            val requests = mutableListOf<LLMRequest.Chat>()
+            val rejectedText = "Already done. "
+            val dsml = signal.takeIf { it.startsWith("<") }.orEmpty()
+            fun attempt(text: String) = block(0, text, tool = signal == "structured",
+                finishReason = LLMResponse.FinishReason.function_call.takeIf { signal == "finish-reason" })
+
+            val api = mockk<LLMChatAPI> {
+                coEvery { message(any()) } answers {
+                    val request = firstArg<LLMRequest.Chat>().also { requests += it }
+                    if (request.model == "simple") attempt(rejectedText + dsml)
+                    else block(0, "heavy answer")
+                }
+                coEvery { messageStream(any()) } answers {
+                    val request = firstArg<LLMRequest.Chat>().also { requests += it }
+                    flow {
+                        if (request.model == "simple") {
+                            emit(block(0, rejectedText + dsml.take(5)))
+                            emit(attempt(dsml.drop(5)))
+                        } else emit(block(0, "heavy answer"))
+                    }
+                }
+            }
+            val nodes = NodesLLM(api, mockk { every { useStreaming } returns streaming },
+                complexityClassifier = { _, _ -> TaskClassification(false, "drafting") },
+                routedTools = { listOf(testTool(it.model)) })
+            val ctx = context(listOf(SYSTEM, LLMRequest.Message(LLMMessageRole.user, "Original request")), recordingSink(events))
+            val firstChunk = if (streaming) async(start = CoroutineStart.UNDISPATCHED) { nodes.sideEffects.first() } else null
+            val result = nodes.chat(streamRevision = 7L).execute(ctx.copy(settings = ctx.settings.copy(routing = ROUTING)), runtime())
+
+            assertEquals(listOf("simple", "complex"), requests.map { it.model })
+            assertEquals(listOf(emptyList(), listOf("complex")), requests.map { request -> request.functions.map { it.name } })
+            assertEquals(requests.first().messages, requests.last().messages)
+            assertEquals("complex", result.settings.model)
+            assertEquals(LlmProvider.ANTHROPIC, result.settings.provider)
+            assertEquals(setOf("complex"), result.settings.tools.byName.keys)
+            assertEquals(ctx.history.map { it.content } + "heavy answer", result.history.map { it.content })
+            assertEquals(listOfNotNull(AgentRuntimeEvent.InitialWait("drafting"),
+                AgentRuntimeEvent.LlmMessageDelta("heavy answer").takeIf { streaming }), events)
+            if (firstChunk != null) assertEquals(AgentStreamChunk("heavy answer", 7L), firstChunk.await())
+        }
+    }
+
+    @Test
+    fun `clean simple stream publishes one delta only after the full response`() = runTest {
+        val events = mutableListOf<AgentRuntimeEvent>()
+        val api = mockk<LLMChatAPI> {
+            coEvery { messageStream(any()) } returns flow {
+                for (text in listOf("Hello, ", "DSML is just a word.")) {
+                    emit(block(0, text))
+                    assertEquals(emptyList(), events)
+                }
+            }
+        }
+        val nodes = NodesLLM(api, mockk { every { useStreaming } returns true },
+            complexityClassifier = { _, _ -> TaskClassification(false) })
+        val ctx = context(listOf(SYSTEM), recordingSink(events))
+        val firstChunk = async(start = CoroutineStart.UNDISPATCHED) { nodes.sideEffects.first() }
+        val result = nodes.chat(streamRevision = 7L).execute(ctx.copy(settings = ctx.settings.copy(routing = ROUTING)), runtime())
+
+        val answer = "Hello, DSML is just a word."
+        assertEquals<List<AgentRuntimeEvent>>(listOf(AgentRuntimeEvent.LlmMessageDelta(answer)), events)
+        assertEquals(AgentStreamChunk(answer, 7L), firstChunk.await())
+        assertEquals(answer, result.history.last().content)
+        assertEquals("simple", result.settings.model)
+        coVerify(exactly = 1) { api.messageStream(match { it.model == "simple" && it.functions.isEmpty() }) }
+    }
+
+    @Test
+    fun `cancelling a selected simple stream discards its unfinished text`() = runTest {
+        val events = mutableListOf<AgentRuntimeEvent>()
+        val started = CompletableDeferred<Unit>()
+        val cancelled = CompletableDeferred<Unit>()
+        val api = mockk<LLMChatAPI> {
+            coEvery { messageStream(any()) } returns flow {
+                try {
+                    emit(block(0, "unfinished simple answer"))
+                    started.complete(Unit)
+                    awaitCancellation()
+                } finally {
+                    cancelled.complete(Unit)
+                }
+            }
+        }
+        val nodes = NodesLLM(api, mockk { every { useStreaming } returns true },
+            complexityClassifier = { _, _ -> TaskClassification(false) })
+        val ctx = context(listOf(SYSTEM), recordingSink(events))
+        val job = async { nodes.chat().execute(ctx.copy(settings = ctx.settings.copy(routing = ROUTING)), runtime()) }
+        started.await()
+        job.cancelAndJoin()
+
+        assertTrue(job.isCancelled)
+        assertTrue(cancelled.isCompleted)
+        assertEquals(emptyList(), events)
+        coVerify(exactly = 1) { api.messageStream(match { it.model == "simple" }) }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["classifier", "simple", "complex"])
+    fun `routing propagates cancellation without fallback`(source: String) = runTest {
+        val events = mutableListOf<AgentRuntimeEvent>()
+        val started = CompletableDeferred<Unit>()
+        val api = mockk<LLMChatAPI> {
+            coEvery { message(any()) } answers {
+                started.complete(Unit)
+                if (firstArg<LLMRequest.Chat>().model == source) throw CancellationException(source)
+                block(0, "discarded")
+            }
+        }
+        val nodes = NodesLLM(api, mockk { every { useStreaming } returns false }, complexityClassifier = { _, _ ->
+            started.await()
+            if (source == "classifier") throw CancellationException(source)
+            TaskClassification(source == "complex")
+        })
+        val ctx = context(listOf(SYSTEM), recordingSink(events))
+
+        val cancellation = assertFailsWith<CancellationException> {
+            nodes.chat().execute(ctx.copy(settings = ctx.settings.copy(routing = ROUTING)), runtime())
+        }
+        assertEquals(source, cancellation.message)
+        coVerify(exactly = 0) { api.message(match { it.model == "test-model" }) }
+        assertEquals(emptyList(), events.filterIsInstance<AgentRuntimeEvent.LlmMessageDelta>())
+    }
+
+    @Test
+    fun `a new stream revision can use the simple route after escalation`() = runTest {
+        val models = mutableListOf<String>()
+        val api = mockk<LLMChatAPI> {
+            coEvery { message(any()) } answers {
+                models += firstArg<LLMRequest.Chat>().model
+                if (models.last() == "complex") throw LLMException(LLMResponse.Chat.Error(503, "retry"))
+                block(0, if (models.size == 1) "<|DSML|calls>" else "clean answer")
+            }
+        }
+        val nodes = NodesLLM(api, mockk { every { useStreaming } returns false },
+            complexityClassifier = { _, _ -> TaskClassification(false) })
+        val ctx = context(listOf(SYSTEM)).let { it.copy(settings = it.settings.copy(routing = ROUTING)) }
+
+        assertFailsWith<LLMException> { nodes.chat(streamRevision = 7L).execute(ctx, runtime()) }
+        val result = nodes.chat(streamRevision = 8L).execute(ctx, runtime())
+
+        assertEquals(listOf("simple", "complex", "simple"), models)
+        assertEquals("simple", result.settings.model)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["simple", "complex"])
+    fun `escalated graph retry reuses one summary and the complex request`(summaryModel: String) = runTest {
+        for (streaming in listOf(false, true)) {
+            val calls = mutableListOf<LLMRequest.Chat>()
+            val events = mutableListOf<AgentRuntimeEvent>()
+            fun response(request: LLMRequest.Chat): LLMResponse.Chat.Ok {
+                calls += request
+                return block(0, when {
+                    request.isSummarization -> "compact history"
+                    request.model == "simple" -> "discarded <｜DSML｜invoke name=\"work\">"
+                    calls.count { it.model == "complex" && !it.isSummarization } == 1 ->
+                        throw LLMException(LLMResponse.Chat.Error(503, "retry"))
+                    else -> "complex answer"
+                })
+            }
+            val api = mockk<LLMChatAPI> {
+                coEvery { message(any()) } answers { response(firstArg()) }
+                coEvery { messageStream(any()) } answers {
+                    val request = firstArg<LLMRequest.Chat>()
+                    flow { emit(response(request)) }
+                }
+            }
+            val nodes = NodesLLM(api, mockk { every { useStreaming } returns streaming },
+                complexityClassifier = { _, _ -> TaskClassification(false, "drafting") },
+                routedTools = { listOf(testTool(it.model)) })
+            val completed = listOf(SYSTEM) + exchange("old ".repeat(18000))
+            val active = activeTurn("result ".repeat(1000))
+            val ctx = context(completed + active, recordingSink(events), activeExchangeStartIndex = completed.size)
+            // At the exact simple-input limit only the complex tool schema forces compaction.
+            val contextSize = if (summaryModel == "complex") {
+                val tokens = ctx.toChatRequest(ctx.history, CHAT_MAX_OUTPUT_TOKENS).estimatedInputTokens()
+                kotlin.math.ceil(tokens / 0.8).toInt()
+            } else ctx.settings.contextSize
+            val graph = buildGraph<String, LLMResponse.Chat> {
+                nodeInput.edgeTo(SteerableChatNode(nodes, ActiveRunInputController())).edgeTo(nodeFinish)
+            }
+            val result = graph.start(ctx.copy(settings = ctx.settings.copy(routing = ROUTING, contextSize = contextSize)))
+
+            assertEquals(listOf(summaryModel), calls.filter { it.isSummarization }.map { it.model })
+            val chats = calls.filterNot { it.isSummarization }
+            assertEquals(listOf("simple", "complex", "complex"), chats.map { it.model })
+            val complex = chats[1]
+            assertTrue(complex.messages.any { "compact history" in it.content })
+            assertTrue(complex.messages.none { "discarded" in it.content })
+            assertEquals(complex, chats.last())
+            assertEquals(active, result.history.drop(result.activeExchangeStartIndex).dropLast(1))
+            assertEquals(listOf("complex"), calls.last().functions.map { it.name })
+            assertEquals("complex answer", result.history.last().content)
+            assertTrue(result.history.none { "discarded" in it.content })
+            assertEquals(listOfNotNull(AgentRuntimeEvent.InitialWait("drafting"),
+                AgentRuntimeEvent.LlmMessageDelta("complex answer").takeIf { streaming }), events)
+        }
     }
 
     @ParameterizedTest

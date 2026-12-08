@@ -1,8 +1,6 @@
 package ru.souz.agent.nodes
 
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -46,6 +44,7 @@ internal class NodesLLM(
 ) {
     private val l = LoggerFactory.getLogger(NodesLLM::class.java)
     private var initialWaitDecided = false
+    private var escalation: Escalation? = null
 
     private val mutableSideEffects = MutableSharedFlow<AgentStreamChunk>(extraBufferCapacity = 16)
     val sideEffects: Flow<AgentStreamChunk> = mutableSideEffects
@@ -65,7 +64,7 @@ internal class NodesLLM(
             val instructions = conversationInstructions()
             val routing = ctx.settings.routing
             if (routing != null && complexityClassifier != null) {
-                route(ctx, routing, complexityClassifier, instructions, streamRevision)
+                route(ctx, routing, complexityClassifier, instructions, streamRevision).also { escalation = null }
             } else {
                 decideInitialWait(ctx, send = true)
                 call(ctx, instructions, streamRevision)
@@ -77,21 +76,25 @@ internal class NodesLLM(
         ctx: AgentContext<String>,
         instructions: String,
         streamRevision: Long,
+        bufferedText: StringBuilder? = null,
+        attempt: Escalation? = null,
     ): AgentContext<LLMResponse.Chat> {
-        var history = ctx.history
-        var request = ctx.prepareChatRequest(instructions)
-        if (request.exceedsContextBudget(ctx.settings.contextSize)) {
+        val compacted = attempt?.compactedHistory
+        var history = compacted ?: ctx.history
+        var request = ctx.prepareChatRequest(instructions, history)
+        if (compacted == null && request.exceedsContextBudget(ctx.settings.contextSize)) {
             history = llmApi.compactHistory(
                 ctx.toChatRequest(history, maxOutputTokens = SUMMARIZATION_MAX_OUTPUT_TOKENS),
                 ctx.activeExchangeStartIndex,
                 attachmentHistoryLimit,
             )
+            attempt?.compactedHistory = history
             request = ctx.prepareChatRequest(instructions, history)
         }
         val response = if (request.exceedsContextBudget(ctx.settings.contextSize)) {
             LLMResponse.Chat.Error(-1, "The conversation, instructions and tools exceed the context budget. " +
                 "Shorten the request or increase the configured context size.")
-        } else request(ctx, request, streamRevision)
+        } else request(ctx, request, streamRevision, bufferedText)
         return ctx.withChatResponse(response, history)
     }
 
@@ -113,8 +116,8 @@ internal class NodesLLM(
         ) { response }
 
     /**
-     * Starts the simple model in parallel when its prepared request fits. The classifier gates its streamed
-     * output and chooses the model whose call may compact history. A classifier failure uses the turn's model.
+     * Starts the simple model in parallel when its prepared request fits, holding output until classification
+     * and tool-call validation. Only the selected call may compact history. Classifier failure uses the turn's model.
      */
     private suspend fun route(
         ctx: AgentContext<String>,
@@ -126,12 +129,15 @@ internal class NodesLLM(
         val normal = ctx.settings.copy(routing = null)
         val simple = ctx.copy(settings = normal.routedTo(routing.simple)).withOnlyTools(emptyList())
         val complex = ctx.on(normal.routedTo(routing.complex))
+        // Provider retries keep the escalation; a steered input has a new revision.
+        val retry = escalation
+        if (retry?.revision == streamRevision) return call(complex, instructions, streamRevision, attempt = retry)
         val simpleRequest = simple.prepareChatRequest(instructions)
         // A failed speculative call matters only when the simple model is chosen.
         return supervisorScope {
-            val decided = CompletableDeferred<Unit>()
+            val bufferedText = StringBuilder()
             val speculative = if (simpleRequest.exceedsContextBudget(simple.settings.contextSize)) null else async {
-                simple.withChatResponse(request(simple, simpleRequest, streamRevision, decided))
+                simple.withChatResponse(request(simple, simpleRequest, streamRevision, bufferedText))
             }
             val started = TimeSource.Monotonic.markNow()
             val classification = try {
@@ -149,14 +155,27 @@ internal class NodesLLM(
             }
             l.info("Model routing class={} model={} waitCategory={} durationMs={}", verdict, target.settings.model,
                 classification?.waitCategory, started.elapsedNow().inWholeMilliseconds)
-            decideInitialWait(ctx, send = target !== simple, classification?.waitCategory)
-            if (target === simple && speculative != null) {
-                decided.complete(Unit)
-                speculative.await()
-            } else {
+            if (target !== simple) {
+                decideInitialWait(ctx, send = true, classification?.waitCategory)
                 speculative?.cancelAndJoin()
-                call(target, instructions, streamRevision)
+                return@supervisorScope call(target, instructions, streamRevision)
             }
+            val attempt = Escalation(streamRevision)
+            val candidate = speculative?.await() ?: call(simple, instructions, streamRevision, bufferedText, attempt)
+            val response = candidate.input
+            if (response is LLMResponse.Chat.Ok && response.attemptsToolCall()) {
+                escalation = attempt
+                l.info("Tool call in simple response; escalating to model={}", complex.settings.model)
+                decideInitialWait(ctx, send = true, classification?.waitCategory)
+                return@supervisorScope call(complex, instructions, streamRevision, attempt = attempt)
+            }
+            decideInitialWait(ctx, send = false)
+            if (response is LLMResponse.Chat.Ok && bufferedText.isNotEmpty()) {
+                val text = bufferedText.toString()
+                ctx.runtimeEventSink.emit(AgentRuntimeEvent.LlmMessageDelta(text))
+                mutableSideEffects.tryEmit(AgentStreamChunk(text, streamRevision))
+            }
+            candidate
         }
     }
 
@@ -178,12 +197,12 @@ internal class NodesLLM(
             maxOutputTokens = CLASSIFICATION_MAX_OUTPUT_TOKENS,
         ).copy(functions = emptyList())
 
-    /** Runs one LLM call; a streamed call holds its deltas until [release] completes. */
+    /** Runs one LLM call, collecting speculative text privately when [bufferedText] is supplied. */
     private suspend fun request(
         ctx: AgentContext<*>,
         request: LLMRequest.Chat,
         streamRevision: Long,
-        release: Deferred<Unit>? = null,
+        bufferedText: StringBuilder? = null,
     ): LLMResponse.Chat {
         l.debug("LLM input is {}", ctx.input)
         val response = withContext(Dispatchers.IO) {
@@ -192,7 +211,7 @@ internal class NodesLLM(
                     request = request.copy(stream = true),
                     eventSink = ctx.runtimeEventSink,
                     streamRevision = streamRevision,
-                    release = release,
+                    bufferedText = bufferedText,
                 )
             } else {
                 llmApi.message(request)
@@ -206,12 +225,11 @@ internal class NodesLLM(
         request: LLMRequest.Chat,
         eventSink: AgentRuntimeEventSink,
         streamRevision: Long,
-        release: Deferred<Unit>?,
+        bufferedText: StringBuilder?,
     ): LLMResponse.Chat {
         var lastResponse: LLMResponse.Chat = LLMResponse.Chat.Error(-1, "Connection error")
         val choices = sortedMapOf<Int, ChoiceAccumulator>()
         val pending = StringBuilder()
-        val held = mutableListOf<String>()
         var chunkSize = 20
 
         suspend fun publish(content: String) {
@@ -231,18 +249,12 @@ internal class NodesLLM(
             response as LLMResponse.Chat.Ok
             val content = response.choices.firstOrNull()?.message?.content.orEmpty()
             if (content.isNotEmpty()) {
-                held += content
-                if (release?.isCompleted != false) {
-                    held.forEach { publish(it) }
-                    held.clear()
-                }
+                if (bufferedText != null) bufferedText.append(content) else publish(content)
             }
             response.choices.forEach { choice ->
                 choices.getOrPut(choice.index) { ChoiceAccumulator(choice.message.role) }.merge(choice)
             }
         }
-        release?.await()
-        held.forEach { publish(it) }
         if (pending.isNotEmpty()) {
             mutableSideEffects.tryEmit(AgentStreamChunk(pending.toString(), streamRevision))
         }
@@ -251,6 +263,9 @@ internal class NodesLLM(
             else -> response
         }
     }
+
+    /** Only pre-response history can cross the light/complex boundary or a provider retry. */
+    private class Escalation(val revision: Long, var compactedHistory: List<LLMRequest.Message>? = null)
 
     private class ChoiceAccumulator(
         var role: LLMMessageRole,
@@ -280,3 +295,10 @@ internal class NodesLLM(
         )
     }
 }
+
+private fun LLMResponse.Chat.Ok.attemptsToolCall(): Boolean = choices.any {
+    it.message.functionCall != null || it.finishReason == LLMResponse.FinishReason.function_call ||
+        DSML_CALL.containsMatchIn(it.message.content)
+}
+
+private val DSML_CALL = Regex("""<[|｜]{1,2}DSML[|｜]{1,2}\s*(?:(?:function_)?calls\s*>|invoke\s+name\s*=)""")
