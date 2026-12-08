@@ -329,6 +329,7 @@ fun backendDiModule(
         UserSettingsService(
             userSettingsRepository = instance(),
             effectiveSettingsResolver = instance(),
+            mcpProfiles = appConfig.mcpProfiles,
         )
     }
     bindSingleton {
@@ -391,6 +392,7 @@ fun backendDiModule(
     bindSingleton {
         BackendConversationRuntimeFactory(
             userSettingsRepository = instance(),
+            mcpProfiles = appConfig.mcpProfiles,
             personalitySync = instance(),
             llmConfig = instance(),
             skillClassifier = instance(),

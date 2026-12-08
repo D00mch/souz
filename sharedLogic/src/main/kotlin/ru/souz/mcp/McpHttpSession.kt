@@ -3,6 +3,7 @@ package ru.souz.mcp
 import com.fasterxml.jackson.databind.JsonNode
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.timeout
+import io.ktor.client.request.bearerAuth
 import io.ktor.http.HttpMethod
 import io.modelcontextprotocol.kotlin.sdk.client.Client
 import io.modelcontextprotocol.kotlin.sdk.client.StreamableHttpClientTransport
@@ -47,10 +48,13 @@ class McpHttpSession private constructor(
     suspend fun listTools(
         maxTools: Int = McpLimits.TOOLS,
         maxBytes: Long = McpLimits.CATALOG_BYTES,
+        selectTool: ((McpToolDefinition) -> McpToolDefinition?)? = null,
     ): List<McpToolDefinition> = bounded(timeoutMillis) {
-        val definitions = linkedMapOf<String, McpToolDefinition>()
+        val definitions = mutableListOf<McpToolDefinition>()
+        val names = mutableSetOf<String>()
         val cursors = mutableSetOf<String>()
         var cursor: String? = null
+        var listedBytes = 0L
         var retainedBytes = 0L
         do {
             check(cursors.size < McpLimits.LIST_PAGES) { "MCP tool catalogue exceeds the page limit." }
@@ -67,22 +71,26 @@ class McpHttpSession private constructor(
                 ) {
                     "MCP tool description exceeds the size limit."
                 }
-                check(name !in definitions) { "MCP tool catalogue contains duplicate names." }
-                val definition = McpToolDefinition(
+                check(names.add(name)) { "MCP tool catalogue contains duplicate names." }
+                check(names.size <= McpLimits.TOOLS) { "MCP listing exceeds the tool limit." }
+                val listed = McpToolDefinition(
                     name = name,
                     description = description,
                     inputSchema = schemaJson(inputSchema),
                     outputSchema = outputSchema?.let(::schemaJson),
                 )
+                listedBytes += listed.retainedBytes
+                check(listedBytes <= McpLimits.CATALOG_BYTES) { "MCP listing exceeds the byte limit." }
+                val definition = if (selectTool == null) listed else selectTool(listed) ?: continue
                 retainedBytes += definition.retainedBytes
                 check(retainedBytes <= maxBytes) { "MCP catalogue exceeds the byte limit." }
-                definitions[name] = definition
+                definitions.add(definition)
                 check(definitions.size <= maxTools) { "MCP tool catalogue exceeds the tool limit." }
             }
             cursor = page.nextCursor
             check(cursor == null || cursors.add(cursor)) { "MCP tool catalogue repeats a pagination cursor." }
         } while (cursor != null)
-        definitions.values.toList()
+        definitions
     }
 
     /** Tool-level isError is data; protocol and transport failures remain exceptions. */
@@ -124,15 +132,27 @@ class McpHttpSession private constructor(
             httpClient: HttpClient,
             url: String,
             timeoutMillis: Long = McpLimits.REQUEST_TIMEOUT_MS,
+            bearerToken: String? = null,
         ): McpHttpSession {
             require(timeoutMillis > 0) { "MCP request timeout must be positive." }
+            val authenticatedEndpoint = bearerToken?.let {
+                McpNetworkPolicy.normalizedEndpoint(url).also { endpoint ->
+                    require(endpoint.startsWith("https://")) { "Authenticated MCP requests require HTTPS." }
+                }
+            }
             val deadline = timeoutMillis.coerceAtMost(McpLimits.REQUEST_TIMEOUT_MS)
             val client = Client(Implementation(name = "souz", version = "1.0"))
             val transport = StreamableHttpClientTransport(
                 httpClient,
-                url,
+                authenticatedEndpoint ?: url,
                 maxInlineSseEventSize = McpLimits.RESPONSE_BYTES.toInt(),
                 requestBuilder = {
+                    if (bearerToken != null) {
+                        require(McpNetworkPolicy.normalizedEndpoint(this.url.buildString()) == authenticatedEndpoint) {
+                            "MCP authorization destination does not match the session."
+                        }
+                        bearerAuth(bearerToken)
+                    }
                     val control = method == HttpMethod.Delete ||
                         headers["Mcp-Method"]?.startsWith("notifications/") == true
                     val requestDeadline = if (control) minOf(deadline, McpLimits.CONTROL_TIMEOUT_MS) else deadline

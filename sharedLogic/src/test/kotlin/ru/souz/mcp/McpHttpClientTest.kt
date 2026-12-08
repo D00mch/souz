@@ -60,6 +60,20 @@ class McpHttpClientTest {
     }
 
     @Test
+    fun `a Bearer session refuses an allowlisted HTTP endpoint before connecting`() = runBlocking {
+        MockWebServer().use { server ->
+            server.start(InetAddress.getByName("127.0.0.1"), 0)
+            val url = "http://127.0.0.1:${server.port}/mcp"
+            createMcpHttpClient(McpNetworkPolicy(setOf(url))).use { http ->
+                assertFailsWith<IllegalArgumentException> {
+                    McpHttpSession.connect(http, url, bearerToken = "fixture-only-token")
+                }
+                assertEquals(0, server.requestCount)
+            }
+        }
+    }
+
+    @Test
     fun `real HTTP client blocks literal and DNS private destinations before reaching a socket`() = runBlocking {
         MockWebServer().use { server ->
             server.start(InetAddress.getByName("127.0.0.1"), 0)

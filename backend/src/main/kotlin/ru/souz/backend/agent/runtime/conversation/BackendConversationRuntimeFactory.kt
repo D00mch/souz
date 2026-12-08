@@ -36,6 +36,7 @@ import ru.souz.backend.llm.BackendExecutionLlmChatApi
 import ru.souz.backend.llm.ModelFailureMemory
 import ru.souz.backend.llm.ProviderCredentialResolver
 import ru.souz.backend.llm.quota.ExecutionQuotaManager
+import ru.souz.backend.mcp.McpConnectionProfiles
 import ru.souz.backend.metrics.BackendMetrics
 import ru.souz.backend.personality.personalityInstructions
 import ru.souz.backend.personality.PersonalitySync
@@ -72,6 +73,7 @@ import ru.souz.backend.llm.ImageModelRoute
 /** Builds a request-scoped backend runtime on top of the shared agent kernel. */
 internal class BackendConversationRuntimeFactory(
     private val userSettingsRepository: UserSettingsRepository,
+    private val mcpProfiles: McpConnectionProfiles,
     private val personalitySync: PersonalitySync,
     private val baseSettingsProvider: SettingsProvider,
     private val credentialResolver: ProviderCredentialResolver,
@@ -175,13 +177,15 @@ internal class BackendConversationRuntimeFactory(
             visionGateway = executionApi.visionGateway,
             imageGenerationGateway = imageGenerationGateway,
         )
+        val mcpSettings = userSettingsRepository.get(key.userId)?.mcp.orEmpty()
         val mcp = McpToolCatalog(
             owner = key.userId,
-            servers = userSettingsRepository.get(key.userId)?.mcp.orEmpty().mapNotNull { (id, server) ->
+            servers = mcpSettings.mapNotNull { (id, server) ->
                 server.url?.takeIf { server.enabled }?.let { McpServerConfig(id, server.description.ifBlank { id }, it) }
             },
             httpClient = providerHttpClients.mcp,
             timeoutMillis = request.requestTimeoutMillis ?: settingsProvider.requestTimeoutMillis,
+            connectionFor = { mcpProfiles.connection(key.userId, it.id, mcpSettings.getValue(it.id)) },
         )
         val pluginCatalog = pluginBinding?.catalog ?: AgentToolCatalog()
         val serverNames = toolCatalog.toolsByCategory.values.flatMap { it.keys }.toSet() +
