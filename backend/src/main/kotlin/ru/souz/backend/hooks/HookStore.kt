@@ -1,13 +1,17 @@
 package ru.souz.backend.hooks
 
+import com.fasterxml.jackson.module.kotlin.readValue
 import io.ktor.http.HttpStatusCode
 import java.sql.Connection
 import java.sql.ResultSet
 import java.util.UUID
 import javax.sql.DataSource
 import ru.souz.backend.http.BackendV1Exception
+import ru.souz.backend.storage.postgres.postgresStorageMapper
 import ru.souz.backend.storage.postgres.read
+import ru.souz.backend.storage.postgres.validateAttachments
 import ru.souz.backend.storage.postgres.write
+import ru.souz.llms.FileContent
 
 internal data class HookReceipt(
     val id: UUID,
@@ -20,25 +24,51 @@ internal data class HookReceipt(
     val errorCode: String?,
     val llmCalls: Int,
     val totalTokens: Long,
+    val attachments: List<FileContent>,
 )
 
 internal class HookStore(private val dataSource: DataSource, private val config: HookConfig) {
-    suspend fun accept(snapshot: LoadedHook, payload: String, key: String?): HookAccepted = dataSource.write { c ->
+    suspend fun checkAdmission(hook: HookDefinition, hash: String, key: String?): HookAccepted? = dataSource.read { c ->
+        c.checkAdmission(hook, hash, key)
+    }
+
+    suspend fun accept(
+        snapshot: LoadedHook, payload: String, key: String?,
+        attachments: List<FileContent> = emptyList(), hash: String = sha256(payload.toByteArray()),
+    ): HookAccepted = dataSource.write { c ->
         val hook = snapshot.definition
         // Serialize admission for this owner without blocking foreign-key checks on users.
         c.prepare("select id from users where id = ? for no key update", hook.ownerUserId).use { s ->
             s.executeQuery().use { if (!it.next()) throw hookError(503, "hook_owner_unavailable") }
         }
-        val hash = sha256(payload.toByteArray())
-        if (key != null) c.prepare("select id, user_id, payload_hash from hook_receipts where hook_id = ? and event_key = ?", hook.hookId, key).use { s ->
+        c.checkAdmission(hook, hash, key)?.let { return@write it }
+        c.validateAttachments(hook.ownerUserId, attachments)
+        val chatId = UUID.randomUUID()
+        c.prepare("""
+            insert into chats(id, user_id, client_type, request_id, payload_hash, title)
+            values (?, ?, 'hook', ?, ?, ?)
+        """, chatId, hook.ownerUserId, "internal:$chatId", "internal:$chatId", "Hook: ${hook.hookId}").use { s ->
+            s.executeUpdate()
+        }
+        c.prepare("""
+            insert into hook_receipts(id, hook_id, user_id, chat_id, event_key, payload_hash, payload, revision, attachments)
+            values (?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb) returning id
+        """, UUID.randomUUID(), hook.hookId, hook.ownerUserId, chatId, key, hash, payload, snapshot.revision,
+            postgresStorageMapper.writeValueAsString(attachments)).use { s ->
+            s.executeQuery().use { it.next(); HookAccepted(it.getObject("id", UUID::class.java), duplicate = false) }
+        }
+    }
+
+    private fun Connection.checkAdmission(hook: HookDefinition, hash: String, key: String?): HookAccepted? {
+        if (key != null) prepare("select id, user_id, payload_hash from hook_receipts where hook_id = ? and event_key = ?", hook.hookId, key).use { s ->
             s.executeQuery().use { rows ->
                 if (rows.next()) {
                     if (rows.getString("user_id") != hook.ownerUserId || rows.getString("payload_hash") != hash) throw hookError(409, "idempotency_conflict")
-                    return@write HookAccepted(rows.getObject("id", UUID::class.java), duplicate = true)
+                    return HookAccepted(rows.getObject("id", UUID::class.java), duplicate = true)
                 }
             }
         }
-        c.prepare("""
+        prepare("""
             select
               (select count(*) from hook_receipts where hook_id = ? and status in ('pending', 'running')) as pending,
               (select count(*) from hook_receipts where user_id = ?
@@ -51,19 +81,7 @@ internal class HookStore(private val dataSource: DataSource, private val config:
                 }
             }
         }
-        val chatId = UUID.randomUUID()
-        c.prepare("""
-            insert into chats(id, user_id, client_type, request_id, payload_hash, title)
-            values (?, ?, 'hook', ?, ?, ?)
-        """, chatId, hook.ownerUserId, "internal:$chatId", "internal:$chatId", "Hook: ${hook.hookId}").use { s ->
-            s.executeUpdate()
-        }
-        c.prepare("""
-            insert into hook_receipts(id, hook_id, user_id, chat_id, event_key, payload_hash, payload, revision)
-            values (?, ?, ?, ?, ?, ?, ?, ?) returning id
-        """, UUID.randomUUID(), hook.hookId, hook.ownerUserId, chatId, key, hash, payload, snapshot.revision).use { s ->
-            s.executeQuery().use { it.next(); HookAccepted(it.getObject("id", UUID::class.java), duplicate = false) }
-        }
+        return null
     }
 
     suspend fun find(userId: String, id: UUID): HookReceipt? = dataSource.read { c ->
@@ -132,6 +150,7 @@ private fun ResultSet.receipt() = HookReceipt(
     revision = getString("revision"), status = getString("status"),
     errorCode = getString("error_code"),
     llmCalls = getInt("llm_calls"), totalTokens = getLong("total_tokens"),
+    attachments = postgresStorageMapper.readValue(getString("attachments")),
 )
 
 internal fun hookError(status: Int, code: String) = BackendV1Exception(HttpStatusCode.fromValue(status), code, code.replace('_', ' ') + ".")
