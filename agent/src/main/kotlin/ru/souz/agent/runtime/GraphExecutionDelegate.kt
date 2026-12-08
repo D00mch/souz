@@ -36,8 +36,8 @@ internal class GraphExecutionDelegate(
         cancelActiveJob()
         val newContext = coroutineScope {
             val result: Deferred<AgentContext<String>> = async {
-                withSubagentTasks(subagentTaskTimeout) {
-                    graph.start(ctx) { step, node, from, to ->
+                withSubagentTasks(subagentTaskTimeout, ctx.runtimeEventSink) { events ->
+                    graph.start(ctx.copy(runtimeEventSink = events)) { step, node, from, to ->
                         val fromCtx = from as AgentContext<Any?>
                         val toCtx = to as AgentContext<Any?>
                         val prettyInput = runCatching {
@@ -50,7 +50,7 @@ internal class GraphExecutionDelegate(
             }
             runningJob.store(result)
             try {
-                result.await()
+                result.await().copy(runtimeEventSink = ctx.runtimeEventSink)
             } finally {
                 runningJob.compareAndSet(result, null)
             }
