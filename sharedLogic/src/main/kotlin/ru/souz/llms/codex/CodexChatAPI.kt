@@ -74,8 +74,6 @@ class CodexChatAPI(
                 val channel = response.bodyAsChannel()
                 var pendingEvent: String? = null
                 val collectedItems = mutableListOf<JsonNode>()
-                var usageNode: JsonNode? = null
-                var terminalEventReceived = false
                 val created = System.currentTimeMillis() / 1000
 
                 while (!channel.isClosedForRead) {
@@ -96,18 +94,13 @@ class CodexChatAPI(
                                         collectedItems.add(item)
                                     }
                                     "response.completed" -> {
-                                        terminalEventReceived = true
                                         val resp = node["response"] ?: node
-                                        usageNode = resp["usage"]
-                                        val result = buildChatOkFromItems(collectedItems, usageNode, body.model, created)
-                                        send(result)
+                                        send(buildChatOkFromItems(collectedItems, resp["usage"], body.model, created))
+                                        return@execute
                                     }
-                                    "response.failed", "response.incomplete" -> {
-                                        terminalEventReceived = true
-                                        val err = node["response"]?.get("error")?.asText()
-                                            ?: node["error"]?.asText()
-                                            ?: "Stream error: $eventType"
-                                        send(LLMResponse.Chat.Error(-1, err))
+                                    "error", "response.failed", "response.incomplete" -> {
+                                        send(streamFailure(node, eventType))
+                                        return@execute
                                     }
                                 }
                             } catch (cancellation: CancellationException) {
@@ -121,7 +114,7 @@ class CodexChatAPI(
                 }
 
                 // fallback: if response.completed never fired but items were collected
-                if (!terminalEventReceived && collectedItems.isNotEmpty() && usageNode == null) {
+                if (collectedItems.isNotEmpty()) {
                     send(buildChatOkFromItems(collectedItems, null, body.model, created))
                 }
             }
@@ -131,6 +124,15 @@ class CodexChatAPI(
             l.error("Codex stream error", t)
             send(LLMResponse.Chat.Error(-1, "Codex stream error: ${t.message}"))
         }
+    }
+
+    private fun streamFailure(node: JsonNode, eventType: String): LLMResponse.Chat.Error {
+        val response = node["response"]
+        val error = response?.get("error")?.takeUnless { it.isNull } ?: node["error"] ?: node
+        val code = error["code"]?.textValue()
+        val message = error["message"]?.textValue() ?: error.textValue() ?: code
+            ?: response?.get("incomplete_details")?.get("reason")?.textValue() ?: "Stream error: $eventType"
+        return LLMResponse.Chat.Error(if (code == "server_is_overloaded") 503 else -1, message)
     }
 
     override suspend fun embeddings(body: LLMRequest.Embeddings): LLMResponse.Embeddings =

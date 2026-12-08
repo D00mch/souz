@@ -42,22 +42,21 @@ class CodexChatAPIRequestTest {
     }
 
     @Test
-    fun `terminal stream failure is not followed by fallback success`() = runTest {
-        HttpClient(responseEngine(CODEX_FAILED_STREAM)) { providerHttpClientDefaults() }.use { client ->
-            val responses = createApi(client).messageStream(chatRequest()).toList()
-
-            val error = assertIs<LLMResponse.Chat.Error>(responses.single())
-            assertEquals("terminal failure", error.message)
-        }
-    }
-
-    @Test
-    fun `message does not mask terminal stream failure with partial output`() = runTest {
-        HttpClient(responseEngine(CODEX_FAILED_STREAM)) { providerHttpClientDefaults() }.use { client ->
-            val response = createApi(client).message(chatRequest())
-
-            val error = assertIs<LLMResponse.Chat.Error>(response)
-            assertEquals("terminal failure", error.message)
+    fun `terminal errors discard buffered items and preserve the Codex overload status`() = runTest {
+        val overload = """{"code":"server_is_overloaded","message":"busy"}"""
+        val busy = LLMResponse.Chat.Error(503, "busy")
+        for ((terminal, expected) in listOf(
+            """{"type":"error","code":"server_is_overloaded","message":"busy"}""" to busy,
+            """{"type":"response.failed","response":{"error":$overload}}""" to busy,
+            """{"type":"response.failed","response":{"error":"terminal failure"}}""" to LLMResponse.Chat.Error(-1, "terminal failure"),
+            """{"type":"response.incomplete","response":{"incomplete_details":{"reason":"limit"}}}""" to LLMResponse.Chat.Error(-1, "limit"),
+        )) {
+            val stream = "$PARTIAL_ITEM\n\ndata: $terminal\n\n$CODEX_COMPLETED_STREAM"
+            HttpClient(responseEngine(stream)) { providerHttpClientDefaults() }.use { client ->
+                val api = createApi(client)
+                assertEquals(listOf(expected), api.messageStream(chatRequest()).toList())
+                assertEquals(expected, api.message(chatRequest()))
+            }
         }
     }
 
@@ -185,16 +184,7 @@ class CodexChatAPIRequestTest {
             data: [DONE]
 
             """.trimIndent() + "\n\n"
-        val CODEX_FAILED_STREAM =
-            """
-            event: response.output_item.done
-            data: {"type":"response.output_item.done","item":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"partial"}]}}
-
-            event: response.failed
-            data: {"type":"response.failed","response":{"error":"terminal failure"}}
-
-            data: [DONE]
-
-            """.trimIndent()
+        const val PARTIAL_ITEM =
+            """data: {"type":"response.output_item.done","item":{"type":"message","content":[{"type":"output_text","text":"partial"}]}}"""
     }
 }

@@ -82,7 +82,7 @@ internal class BackendExecutionLlmChatApi(
         val response = when (val route = chatRoute(request)) {
             is ChatRoute.Ready -> {
                 val api = apiFor(route.provider, route.namedModel)
-                retryChat { callProvider(route.provider, route.request, api) }
+                callProvider(route.provider, route.request, api)
             }
             is ChatRoute.Rejected -> route.error
         }
@@ -109,7 +109,7 @@ internal class BackendExecutionLlmChatApi(
                 requestParameters = settingsProvider.openaiSummarizationParameters,
             )
             val request = prepareImages(body.copy(model = summarizationModel, provider = LlmProvider.OPENAI))
-            return retryChat { callProvider(LlmProvider.OPENAI, request, api) }
+            return callProvider(LlmProvider.OPENAI, request, api)
         }
         val primary = when (val route = chatRoute(body)) {
             is ChatRoute.Ready -> prepareVision(route)
@@ -138,7 +138,7 @@ internal class BackendExecutionLlmChatApi(
     private suspend fun chat(route: ChatRoute.Ready): LLMResponse.Chat {
         val request = prepareImages(route.request)
         val api = apiFor(route.provider, route.namedModel)
-        return retryChat { callProvider(route.provider, request, api) }
+        return callProvider(route.provider, request, api)
     }
 
     private suspend fun prepareImages(body: LLMRequest.Chat): LLMRequest.Chat =
@@ -282,29 +282,22 @@ internal class BackendExecutionLlmChatApi(
         return credentials.getValue(provider) ?: error("Missing configured credential for provider $provider.")
     }
 
-    private suspend fun retryChat(request: suspend () -> LLMResponse.Chat): LLMResponse.Chat {
-        var attempt = 0
-        while (true) {
-            val response = request()
-            if (response !is LLMResponse.Chat.Error || response.status != TOO_MANY_REQUESTS) {
-                return response
-            }
-            if (attempt == retryPolicy.max429Retries) return response
-            delayMillis(backoffForAttempt(attempt, response.message))
-            attempt += 1
-        }
-    }
-
     private suspend fun callProvider(provider: LlmProvider, body: LLMRequest.Chat, api: LLMChatAPI): LLMResponse.Chat {
         val request = hookBudget?.limitRequest(body) ?: body
         if (request.exceedsContextBudget(settingsProvider.contextSize, includeImageReferences = false)) return contextBudgetError()
-        return withProviderCall(hookBudget, provider) {
-            measureAttempt(provider, request.model) { outcome ->
-                api.message(request).also { response ->
-                    outcome(responseMetricOutcome((response as? LLMResponse.Chat.Error)?.status))
-                    if (response is LLMResponse.Chat.Ok) recordUsage(provider, request.model, response.usage)
+        var attempt = 0
+        while (true) {
+            val response = withProviderCall(hookBudget, provider) {
+                measureAttempt(provider, request.model) { outcome ->
+                    api.message(request).also { response ->
+                        outcome(responseMetricOutcome((response as? LLMResponse.Chat.Error)?.status))
+                        if (response is LLMResponse.Chat.Ok) recordUsage(provider, request.model, response.usage)
+                    }
                 }
             }
+            if (response !is LLMResponse.Chat.Error || !shouldRetry(provider, response, attempt)) return response
+            delayMillis(backoffForAttempt(attempt, response.message))
+            attempt += 1
         }
     }
 
@@ -326,8 +319,9 @@ internal class BackendExecutionLlmChatApi(
                     measureAttempt(provider, request.model) { outcome ->
                         api.messageStream(request).collect { response ->
                             if (response is LLMResponse.Chat.Error) outcome(responseMetricOutcome(response.status))
-                            if (!emitted && response is LLMResponse.Chat.Error && response.status == TOO_MANY_REQUESTS &&
-                                attempt < retryPolicy.max429Retries) throw RetryFirstStreaming429(response)
+                            if (!emitted && response is LLMResponse.Chat.Error && shouldRetry(provider, response, attempt)) {
+                                throw RetryStream(response)
+                            }
                             if (response is LLMResponse.Chat.Ok) {
                                 val delta = response.usage.deltaFrom(previousUsage)
                                 recordUsage(provider, request.model, delta)
@@ -339,7 +333,7 @@ internal class BackendExecutionLlmChatApi(
                     }
                 }
                 return@flow
-            } catch (retry: RetryFirstStreaming429) {
+            } catch (retry: RetryStream) {
                 delayMillis(backoffForAttempt(attempt, retry.error.message))
                 attempt += 1
             }
@@ -370,6 +364,10 @@ internal class BackendExecutionLlmChatApi(
             metrics?.llmAttempt(provider, model, outcome, System.nanoTime() - started)
         }
     }
+
+    private fun shouldRetry(provider: LlmProvider, error: LLMResponse.Chat.Error, attempt: Int): Boolean =
+        attempt < retryPolicy.max429Retries && (error.status == TOO_MANY_REQUESTS ||
+            (provider == LlmProvider.CODEX && error.status == 503))
 
     private fun backoffForAttempt(attempt: Int, message: String): Long {
         val retryAfter = RETRY_AFTER.find(message)?.groupValues?.getOrNull(1)?.toLongOrNull()
@@ -406,7 +404,7 @@ private fun LLMResponse.Chat.Error.isProviderFailure(): Boolean =
         status == 408 ||
         status == 429
 
-private class RetryFirstStreaming429(val error: LLMResponse.Chat.Error) : Exception("retry", null, false, false)
+private class RetryStream(val error: LLMResponse.Chat.Error) : Exception("retry", null, false, false)
 
 private fun ModelResolution<*>.description(): String = when (this) {
     is ModelResolution.Resolved -> value.toString()
