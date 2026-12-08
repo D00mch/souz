@@ -19,7 +19,7 @@ Finalize in a non-cancellable scope. Fence the commit against cancellation and l
 
 - Keep proxy `message.delta` live-only. Follow the [public delivery contract](../../docs/public-souz-contract/README.md#delivery-and-retries) and [attachment snapshot rules](attachments.md#websocket-transport) for public replay.
 - Keep waiting publication in the execution scope. Narration, a parent tool start, or a turn outcome can close pending delivery immediately. Publication and cancellation must be ordered without blocking on a stalled lookup. Preserve separate narration blocks, custom prompts, and the memory notice. [Progress contract](../../docs/public-souz-contract/README.md#intermediate-assistant-messages)
-- Sanitize tool audit previews once without mutating the source. Persist them regardless of event settings. [Event sink](../src/main/kotlin/ru/souz/backend/agent/runtime/BackendAgentRuntimeEventSink.kt)
+- Sanitize tool audit previews once without mutating the source. Persist them regardless of event settings. When proxy tool events are enabled, commit the audit row and its start event in one transaction before publishing the event. [Event sink](../src/main/kotlin/ru/souz/backend/agent/runtime/BackendAgentRuntimeEventSink.kt)
 
 ### OpenAPI
 

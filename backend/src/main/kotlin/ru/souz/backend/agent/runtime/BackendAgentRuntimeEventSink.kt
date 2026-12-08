@@ -165,23 +165,16 @@ internal class BackendAgentRuntimeEventSink(
 
     private suspend fun onToolCallStarted(event: AgentRuntimeEvent.ToolCallStarted) {
         closeInitialWait()
-        val argumentsPreviewNode = toolCallPreviewer.argumentsPreview(event.arguments)
-        toolCallRepository.started(
-            context = toolCallContext(event.toolCallId.toString()),
+        val start = ToolCallStartedPayload(
+            toolCallId = event.toolCallId,
             name = event.name,
-            argumentsPreview = toolCallPreviewer.serializePreview(argumentsPreviewNode),
+            argumentKeys = event.arguments.keys.sorted(),
+            argumentsPreview = toolCallPreviewer.argumentsPreview(event.arguments),
         )
-        if (!publicClientThread && toolEventsEnabled) {
-            appendDurableEvent(
-                type = AgentEventType.TOOL_CALL_STARTED,
-                payload = ToolCallStartedPayload(
-                    toolCallId = event.toolCallId,
-                    name = event.name,
-                    argumentKeys = event.arguments.keys.sorted(),
-                    argumentsPreview = argumentsPreviewNode,
-                ),
-            )
-        }
+        val committed = toolCallRepository.started(
+            userId, chatId, executionId, start, includeEvent = !publicClientThread && toolEventsEnabled,
+        )
+        if (committed != null) eventService.publishCommitted(committed)
     }
 
     private suspend fun onToolCallFinished(event: AgentRuntimeEvent.ToolCallFinished) {
