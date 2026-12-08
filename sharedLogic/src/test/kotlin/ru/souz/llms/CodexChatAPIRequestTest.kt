@@ -101,7 +101,8 @@ class CodexChatAPIRequestTest {
             val api = createApi(client)
             val response = assertIs<LLMResponse.Chat.Ok>(api.message(chatRequest()))
 
-            val choice = response.choices.single()
+            val (text, choice) = response.choices
+            assertEquals("<|DSML|calls>", text.message.content)
             assertTrue(choice.message.content.isEmpty())
             assertEquals("call_123", choice.message.functionsStateId)
             assertEquals(
@@ -176,6 +177,9 @@ class CodexChatAPIRequestTest {
             "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{}}\n\ndata: [DONE]\n\n"
         val CODEX_TOOL_STREAM =
             """
+            event: response.output_item.done
+            data: {"type":"response.output_item.done","item":{"type":"message","content":[{"type":"output_text","text":"<|DS"},{"type":"output_text","text":"ML|calls>"}]}}
+
             event: response.output_item.done
             data: {"type":"response.output_item.done","item":{"type":"function_call","call_id":"call_123","name":"RunSkillCommand","arguments":"{\"skillId\":\"InternetSearch\",\"arguments\":{\"query\":\"Kotlin coroutines\"}}"}}
 

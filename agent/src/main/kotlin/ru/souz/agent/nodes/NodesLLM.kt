@@ -75,8 +75,7 @@ internal class NodesLLM(
     private suspend fun call(
         ctx: AgentContext<String>,
         instructions: String,
-        streamRevision: Long,
-        bufferedText: StringBuilder? = null,
+        streamRevision: Long? = null,
         attempt: Escalation? = null,
     ): AgentContext<LLMResponse.Chat> {
         val compacted = attempt?.compactedHistory
@@ -94,7 +93,7 @@ internal class NodesLLM(
         val response = if (request.exceedsContextBudget(ctx.settings.contextSize)) {
             LLMResponse.Chat.Error(-1, "The conversation, instructions and tools exceed the context budget. " +
                 "Shorten the request or increase the configured context size.")
-        } else request(ctx, request, streamRevision, bufferedText)
+        } else request(ctx, request, streamRevision)
         return ctx.withChatResponse(response, history)
     }
 
@@ -135,9 +134,8 @@ internal class NodesLLM(
         val simpleRequest = simple.prepareChatRequest(instructions)
         // A failed speculative call matters only when the simple model is chosen.
         return supervisorScope {
-            val bufferedText = StringBuilder()
             val speculative = if (simpleRequest.exceedsContextBudget(simple.settings.contextSize)) null else async {
-                simple.withChatResponse(request(simple, simpleRequest, streamRevision, bufferedText))
+                simple.withChatResponse(request(simple, simpleRequest))
             }
             val started = TimeSource.Monotonic.markNow()
             val classification = try {
@@ -161,7 +159,7 @@ internal class NodesLLM(
                 return@supervisorScope call(target, instructions, streamRevision)
             }
             val attempt = Escalation(streamRevision)
-            val candidate = speculative?.await() ?: call(simple, instructions, streamRevision, bufferedText, attempt)
+            val candidate = speculative?.await() ?: call(simple, instructions, attempt = attempt)
             val response = candidate.input
             if (response is LLMResponse.Chat.Ok && response.attemptsToolCall()) {
                 escalation = attempt
@@ -170,8 +168,8 @@ internal class NodesLLM(
                 return@supervisorScope call(complex, instructions, streamRevision, attempt = attempt)
             }
             decideInitialWait(ctx, send = false)
-            if (response is LLMResponse.Chat.Ok && bufferedText.isNotEmpty()) {
-                val text = bufferedText.toString()
+            val text = (response as? LLMResponse.Chat.Ok)?.finalTextOrNull()
+            if (settingsProvider.useStreaming && !text.isNullOrEmpty()) {
                 ctx.runtimeEventSink.emit(AgentRuntimeEvent.LlmMessageDelta(text))
                 mutableSideEffects.tryEmit(AgentStreamChunk(text, streamRevision))
             }
@@ -197,21 +195,19 @@ internal class NodesLLM(
             maxOutputTokens = CLASSIFICATION_MAX_OUTPUT_TOKENS,
         ).copy(functions = emptyList())
 
-    /** Runs one LLM call, collecting speculative text privately when [bufferedText] is supplied. */
+    /** A call without a stream revision fetches the complete response without emitting deltas. */
     private suspend fun request(
         ctx: AgentContext<*>,
         request: LLMRequest.Chat,
-        streamRevision: Long,
-        bufferedText: StringBuilder? = null,
+        streamRevision: Long? = null,
     ): LLMResponse.Chat {
         l.debug("LLM input is {}", ctx.input)
         val response = withContext(Dispatchers.IO) {
-            if (settingsProvider.useStreaming) {
+            if (streamRevision != null && settingsProvider.useStreaming) {
                 streamResponse(
                     request = request.copy(stream = true),
                     eventSink = ctx.runtimeEventSink,
                     streamRevision = streamRevision,
-                    bufferedText = bufferedText,
                 )
             } else {
                 llmApi.message(request)
@@ -225,7 +221,6 @@ internal class NodesLLM(
         request: LLMRequest.Chat,
         eventSink: AgentRuntimeEventSink,
         streamRevision: Long,
-        bufferedText: StringBuilder?,
     ): LLMResponse.Chat {
         var lastResponse: LLMResponse.Chat = LLMResponse.Chat.Error(-1, "Connection error")
         val choices = sortedMapOf<Int, ChoiceAccumulator>()
@@ -248,9 +243,7 @@ internal class NodesLLM(
         }.collect { response ->
             response as LLMResponse.Chat.Ok
             val content = response.choices.firstOrNull()?.message?.content.orEmpty()
-            if (content.isNotEmpty()) {
-                if (bufferedText != null) bufferedText.append(content) else publish(content)
-            }
+            if (content.isNotEmpty()) publish(content)
             response.choices.forEach { choice ->
                 choices.getOrPut(choice.index) { ChoiceAccumulator(choice.message.role) }.merge(choice)
             }

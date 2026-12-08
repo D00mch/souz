@@ -95,7 +95,6 @@ class AnthropicChatAPI(
         val toolBlocks = mutableMapOf<Int, ToolUseBlock>()
         val streamUsage = AnthropicStreamUsage()
         var streamModel = body.model
-        var emittedToolCall = false
 
         try {
             client.sse(
@@ -181,7 +180,6 @@ class AnthropicChatAPI(
                                 block.initialInput
                             }
                             val args = parseFunctionArguments(jsonArgs)
-                            emittedToolCall = true
                             send(toToolChunk(block.name, args, block.id, streamModel, index, streamUsage.snapshot()))
                         }
 
@@ -192,8 +190,7 @@ class AnthropicChatAPI(
                                 ?.get("stop_reason")
                                 ?.asText()
                                 .toAnthropicFinishReason()
-                            val duplicateToolFinish = emittedToolCall && finishReason == LLMResponse.FinishReason.function_call
-                            if (finishReason != null && !duplicateToolFinish) {
+                            if (finishReason != null && finishReason != LLMResponse.FinishReason.function_call) {
                                 send(toFinishChunk(finishReason, streamModel, streamUsage.snapshot()))
                             } else if (usageNode != null) {
                                 send(toUsageChunk(streamModel, streamUsage.snapshot()))

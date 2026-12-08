@@ -50,7 +50,8 @@ class ProviderStreamingFlowTest {
             val anthropic = selected.provider == LlmProvider.ANTHROPIC
             listOf(false, true).forEach { streaming ->
                 val content = when {
-                    !streaming -> if (anthropic) ANTHROPIC_REPLY else COMPATIBLE_REPLY
+                    !streaming && anthropic -> ANTHROPIC_REPLY.replace("end_turn", "tool_use")
+                    !streaming -> COMPATIBLE_REPLY.replace("stop", "tool_calls")
                     anthropic -> ANTHROPIC_STREAM
                     else -> "data: $COMPATIBLE_REPLY\n\ndata: [DONE]\n\n"
                 }
@@ -69,6 +70,11 @@ class ProviderStreamingFlowTest {
                         val request = chatRequest(input)
                         val response = if (streaming) api.messageStream(request).toList().last() else api.message(request)
                         assertIs<LLMResponse.Chat.Ok>(response)
+                        if (!streaming) {
+                            val choice = response.choices.single()
+                            assertEquals("Hi", choice.message.content)
+                            assertEquals(LLMResponse.FinishReason.function_call, choice.finishReason)
+                        }
                         assertEquals(1, requests)
                     }
                 }
@@ -144,23 +150,6 @@ class ProviderStreamingFlowTest {
             assertEquals(LLMResponse.Usage(7, 3, 10, 0), chunks.last().usage)
             assertEquals(emptyList(), chunks.last().choices)
             client.close()
-        }
-    }
-
-    @Test
-    fun `streamed tool finish survives without an executable call`() = runTest {
-        val compatible = """data: {"choices":[{"index":0,"delta":{"content":"Hi"},"finish_reason":"tool_calls"}]}""" + "\n\n"
-        val anthropic = ANTHROPIC_STREAM.replace("end_turn", "tool_use")
-        for (stream in listOf(compatible, anthropic)) {
-            streamClient(stream).use { client ->
-                val api = if (stream == compatible) OpenAICompatibleChatAPI(LlmProvider.OPENAI, settings(), client, "key")
-                    else AnthropicChatAPI(settings(), client, "key")
-                val choices = api.messageStream(chatRequest("test")).toList().flatMap { assertIs<LLMResponse.Chat.Ok>(it).choices }
-
-                assertEquals("Hi", choices.joinToString("") { it.message.content })
-                assertEquals(LLMResponse.FinishReason.function_call, choices.last().finishReason)
-                assertFalse(choices.any { it.message.functionCall != null })
-            }
         }
     }
 
