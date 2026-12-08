@@ -6,6 +6,7 @@ import io.ktor.client.request.post
 import io.ktor.http.HttpStatusCode
 import java.util.UUID
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -160,6 +161,33 @@ class BackendExecutionE2eTest {
             }.jsonBody()["items"]
             assertEquals(listOf("user"), messages.map { it["role"].asText() })
         }
+
+    @Test
+    fun `rejected tool start event rolls back its audit row`() = backendE2eTest(
+        schemaPrefix = "e2e_tool_start_rollback",
+        featureFlags = BackendFeatureFlags(wsEvents = true, toolEvents = true),
+        llm = E2eLlmApi().apply { requestSkill("ListActiveChannels", emptyMap()) },
+    ) {
+        val owner = UUID.randomUUID().toString()
+        val chat = createPublicChat(owner)
+        backend.sql { connection ->
+            connection.createStatement().use {
+                it.execute("alter table agent_events add constraint reject_tool_start check (type <> 'tool.call.started')")
+            }
+        }
+        val sent = client.post(BackendHttpRoutes.chatMessages(chat)) {
+            trusted(owner)
+            jsonBody("""{"content":"list channels","options":{"model":"${E2E_MODEL.alias}"}}""")
+        }
+        assertEquals(HttpStatusCode.OK, sent.status)
+        val execution = sent.jsonBody()["execution"]["id"].asText()
+        backend.awaitExecution(UUID.fromString(execution))
+        val events = client.get(BackendHttpRoutes.chatEvents(chat)) { trusted(owner) }.jsonBody()["items"]
+        assertEquals("execution.failed", events.last()["type"].asText())
+        assertContains(events.last()["payload"]["errorMessage"].asText(), "reject_tool_start")
+        assertTrue(events.none { it["type"].asText().startsWith("tool.call.") })
+        assertTrue(backend.toolCallRepository.listByExecution(ToolCallContext(owner, chat, execution, "")).isEmpty())
+    }
 
     @Test
     fun `tool previews stay redacted and persisted with or without audit events`() = listOf(true, false).forEach { toolEvents ->

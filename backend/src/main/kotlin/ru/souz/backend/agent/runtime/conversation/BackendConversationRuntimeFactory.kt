@@ -17,6 +17,7 @@ import ru.souz.agent.spi.TaskComplexityClassifier
 import ru.souz.backend.agent.model.AgentConversationKey
 import ru.souz.backend.agent.model.BackendConversationTurnRequest
 import ru.souz.backend.agent.model.chatId
+import ru.souz.backend.agent.runtime.narrationInstructions
 import ru.souz.backend.agent.runtime.BackendAgentErrorMessages
 import ru.souz.backend.agent.runtime.BackendConversationSettingsProvider
 import ru.souz.backend.agent.runtime.BackendRequestRuntimeEnvironment
@@ -256,6 +257,7 @@ internal class BackendConversationRuntimeFactory(
             configuredModels = settingsProvider.subagentModels,
             commandToolNamesProvider = { catalog -> catalog.toolsByCategory.values.flatMap { it.keys }.toSet() - serverNames },
             commandInstructions = "$channelInstructions $CLIENT_TOOL_ROUTING_INSTRUCTIONS",
+            narrationInstructions = request.narrationInstructions(),
         )
         val kernel = AgentExecutionKernelFactory(
             attachmentHistoryLimit = attachmentHistoryLimit,
