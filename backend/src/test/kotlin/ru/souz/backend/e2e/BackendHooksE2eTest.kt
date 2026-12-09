@@ -84,16 +84,22 @@ class BackendHooksE2eTest {
     @Test
     fun `multipart files are owned durable visible to vision and deduplicated by content`() = withNamedLlmConfig { source ->
         writeHook()
-        val frame = BufferedImage(320, 240, BufferedImage.TYPE_INT_RGB)
+        val frame = BufferedImage(512, 512, BufferedImage.TYPE_INT_RGB)
         val random = java.util.Random(42)
         for (y in 0 until frame.height) for (x in 0 until frame.width) frame.setRGB(x, y, random.nextInt())
-        val image = ByteArrayOutputStream().also { ImageIO.write(frame, "png", it) }.toByteArray()
-        assertTrue(image.size > 131_072)
-        val files = listOf("frame.png" to image, "notes.md" to "# Event notes".toByteArray())
+        fun encode(format: String) = ByteArrayOutputStream().also { check(ImageIO.write(frame, format, it)) }.toByteArray()
+        val png = encode("png")
+        val jpeg = encode("jpeg")
+        val webp = Base64.getDecoder().decode("UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=")
+        assertTrue(jpeg.size > 131_072)
+        val files = listOf("frame.png" to png, "frame.jpg" to jpeg, "frame.webp" to webp, "notes.md" to "# Event notes".toByteArray())
+        val expectedUrls = listOf("png" to png, "jpeg" to jpeg, "webp" to webp).map { (format, bytes) ->
+            "data:image/$format;base64," + Base64.getEncoder().encodeToString(bytes)
+        }
         val http = HttpClient(MockEngine { request ->
             val body = restJsonMapper.readTree(request.body.toByteArray())
-            val pixels = body["messages"].flatMap { it["content"].toList() }.single { it.has("image_url") }
-            assertEquals("data:image/png;base64," + Base64.getEncoder().encodeToString(image), pixels["image_url"]["url"].asText())
+            val pixels = body["messages"].flatMap { it["content"].toList() }.mapNotNull { it["image_url"]?.get("url")?.asText() }
+            assertEquals(expectedUrls, pixels)
             respond("""{"choices":[{"index":0,"message":{"role":"assistant","content":"frame received"},"finish_reason":"stop"}],"created":1}""",
                 headers = headersOf(HttpHeaders.ContentType, "application/json"))
         }) { providerHttpClientDefaults() }
@@ -108,16 +114,16 @@ class BackendHooksE2eTest {
             val chat = status["execution"]["chatId"].asText()
             val messages = client.get(BackendHttpRoutes.chatMessages(chat)) { trusted(owner) }.jsonBody()["items"]
             val attachments = messages.first()["attachments"]
-            assertEquals(listOf("frame.png", "notes.md"), attachments.map { it["name"].asText() })
-            assertEquals(listOf("image", "document"), attachments.map { it["presentation"].asText() })
+            assertEquals(files.map { it.first }, attachments.map { it["name"].asText() })
+            assertEquals(listOf("image", "image", "image", "document"), attachments.map { it["presentation"].asText() })
             val fileId = UUID.fromString(attachments[0]["fileId"].asText())
-            assertContentEquals(image, backend.attachmentStorage.read(owner, fileId))
+            assertContentEquals(png, backend.attachmentStorage.read(owner, fileId))
             assertFailsWith<AttachmentException> {
                 backend.attachmentStorage.read(other, fileId)
             }
             assertEquals(409, multipart(files, payload = "{\"different\":true}", key = "camera-event").status.value)
             assertEquals(409, multipart(files.reversed(), key = "camera-event").status.value)
-            assertEquals(409, multipart(listOf(files.first(), "notes.md" to byteArrayOf(1)), key = "camera-event").status.value)
+            assertEquals(409, multipart(files.dropLast(1) + ("notes.md" to byteArrayOf(1)), key = "camera-event").status.value)
             assertEquals(409, invoke(key = "camera-event").status.value)
             // A committed receipt remains acknowledgeable even after its evidence expires.
             sql { c -> c.createStatement().use { it.executeUpdate("update stored_attachments set expires_at = now() - interval '1 day'") } }

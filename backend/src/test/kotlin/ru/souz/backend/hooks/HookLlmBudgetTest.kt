@@ -10,13 +10,18 @@ import ru.souz.llms.LLMRequest
 
 class HookLlmBudgetTest {
     @Test
-    fun `inline camera image has its own bounded budget across messages`() {
-        val prefix = "data:image/png;base64,"
-        val image = prefix + "A".repeat(7_000_000 - prefix.length)
-        val message = LLMRequest.Message(LLMMessageRole.user, "frame", attachments = listOf(image))
-        val request = LLMRequest.Chat(messages = listOf(message, message))
-        HookLlmBudget.checkRequestSize(request)
-        reject(request.copy(messages = listOf(message, message.copy(attachments = listOf(image + "A")))))
+    fun `PNG JPEG and WebP share one image budget across messages`() {
+        val pixels = "A".repeat(4_666_644)
+        val png = "data:image/png;base64,$pixels"
+        val jpeg = "data:image/jpeg;base64,$pixels"
+        val webp = "data:image/webp;base64,$pixels"
+        val first = LLMRequest.Message(LLMMessageRole.user, "first frame", attachments = listOf(png))
+        val next = LLMRequest.Message(LLMMessageRole.user, "next frames", attachments = listOf(jpeg, webp))
+
+        assertEquals(14_000_000, png.length + jpeg.length + webp.length)
+        HookLlmBudget.checkRequestSize(LLMRequest.Chat(messages = listOf(first, next)))
+        // The JPEG prefix is one byte longer than the PNG prefix for the same Base64 payload.
+        reject(LLMRequest.Chat(messages = listOf(first.copy(attachments = listOf(jpeg)), next)))
     }
 
     @Test
@@ -27,7 +32,10 @@ class HookLlmBudgetTest {
         val full = message.copy(content = message.content + padding)
         HookLlmBudget.checkRequestSize(empty.copy(messages = listOf(full)))
         reject(empty.copy(messages = listOf(full.copy(content = full.content + "я"))))
-        reject(empty.copy(messages = listOf(message.copy(attachments = listOf("reference" + "x".repeat(131_072))))))
+        for (reference in listOf("file-reference", "data:image/jpeg;base64,")) {
+            val nonAscii = reference + "я".repeat(65_536)
+            reject(empty.copy(messages = listOf(message.copy(attachments = listOf(nonAscii)))))
+        }
     }
 
     private fun reject(request: LLMRequest.Chat) {

@@ -4,6 +4,7 @@ import ru.souz.backend.llm.quota.ExecutionQuotaManager
 import ru.souz.backend.storage.postgres.postgresStorageMapper
 import ru.souz.llms.LLMRequest
 import ru.souz.llms.LlmProvider
+import ru.souz.llms.runtime.ImageSource
 
 /** Applied at the execution API, including retries, nested tools and resumed options. */
 internal class HookLlmBudget(
@@ -22,15 +23,16 @@ internal class HookLlmBudget(
     }
 
     companion object {
-        /** Canonical PNG data URLs are produced by attachment preparation, independently of text. */
         internal fun checkRequestSize(request: LLMRequest.Chat) {
             var imageBytes = 0L
             val control = request.copy(messages = request.messages.map { message ->
                 message.copy(attachments = message.attachments?.map { attachment ->
-                    if (attachment.startsWith(INLINE_PNG_PREFIX)) {
-                        imageBytes += attachment.toByteArray(Charsets.UTF_8).size
+                    val prefix = INLINE_IMAGE_PREFIXES.firstOrNull(attachment::startsWith)
+                    if (prefix != null && attachment.all { it.code < 128 }) {
+                        // Base64 data URLs are ASCII, so each character counts as one byte.
+                        imageBytes += attachment.length
                         if (imageBytes > MAX_INLINE_IMAGE_BYTES) throw hookError(429, "hook_llm_input_limit")
-                        INLINE_PNG_PREFIX
+                        prefix
                     } else attachment
                 })
             })
@@ -39,7 +41,7 @@ internal class HookLlmBudget(
             }
         }
 
-        private const val INLINE_PNG_PREFIX = "data:image/png;base64,"
+        private val INLINE_IMAGE_PREFIXES = ImageSource.MIME_TYPES.map { "data:$it;base64," }
         private const val MAX_CONTROL_BYTES = 131_072
         private const val MAX_INLINE_IMAGE_BYTES = 14_000_000L
 
