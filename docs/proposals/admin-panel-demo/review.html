@@ -39,10 +39,10 @@
     </header>
     <div class="review-shell">
       <nav class="activity-rail" aria-label="Workspace navigation">
-        <a id="open-chat" href="#chat" data-section="chat" aria-label="Chat" title="Chat" hidden>
+        <a id="open-chat" href="#chat" data-section="chat" aria-label="Chat" title="Chat" aria-controls="chat-menu" aria-expanded="false" hidden>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5h14A1.5 1.5 0 0 1 20.5 6v9a1.5 1.5 0 0 1-1.5 1.5H10l-6.5 4V6A1.5 1.5 0 0 1 5 4.5ZM8 9h8m-8 3h6"/></svg>
         </a>
-        <a id="open-scenarios" href="#scenarios" data-section="scenarios" aria-label="Scenarios" title="Scenarios" aria-current="page">
+        <a id="open-scenarios" href="#scenarios" data-section="scenarios" aria-label="Scenarios" title="Scenarios" aria-controls="scenario-menu" aria-expanded="false" aria-current="page">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h8l4 4V20a.5.5 0 0 1-.5.5h-11A.5.5 0 0 1 6 20zM14 3.5v4h4M9 11h6M9 14h6M9 17h4"/></svg>
         </a>
         <a id="open-models" href="#statistics" data-section="statistics" aria-label="Statistics" title="Statistics">
@@ -51,16 +51,32 @@
         <a id="open-history" href="#history" data-section="history" aria-label="History" title="History">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 1 1 .8 6.2M4 5.5V10h4.5M12 7.5V12l3 2"/></svg>
         </a>
-        <a id="open-workspace" href="#settings" data-section="settings" aria-label="Settings" title="Settings">
+        <a id="open-workspace" href="#settings" data-section="settings" aria-label="Settings" title="Settings" aria-controls="settings-menu" aria-expanded="false">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h5m4 0h7M4 12h10m4 0h2M4 18h2m4 0h10"/><circle cx="11" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></svg>
         </a>
       </nav>
+      <aside class="section-drawer" id="section-drawer" aria-label="Section menu" hidden>
+        <div id="chat-menu" class="drawer-menu" hidden>
+          <label>Model<select id="chat-model"></select></label>
+        </div>
+        <div id="scenario-menu" class="drawer-menu" role="group" aria-label="Scenario type" hidden>
+          <button id="simple-mode" type="button" aria-pressed="true">Simple scenarios</button>
+          <button id="compound-mode" type="button" aria-pressed="false">Compound scenarios</button>
+        </div>
+        <div id="settings-menu" class="drawer-menu" role="group" aria-label="Settings categories" hidden>
+          <button type="button" data-settings-section="general" aria-controls="settings-general" aria-pressed="true">General</button>
+          <button type="button" data-settings-section="user" aria-controls="settings-user" aria-pressed="false" hidden>User</button>
+          <button type="button" data-settings-section="model" aria-controls="settings-model" aria-pressed="false">Model</button>
+          <button type="button" data-settings-section="agent" aria-controls="settings-agent" aria-pressed="false" hidden>Agent</button>
+          <button type="button" data-settings-section="tools" aria-controls="settings-tools" aria-pressed="false" hidden>Tools</button>
+          <button type="button" data-settings-section="skills" aria-controls="settings-skills" aria-pressed="false" hidden>Skills</button>
+          <button type="button" data-settings-section="mcp" aria-controls="settings-mcp" aria-pressed="false" hidden>MCP</button>
+          <button type="button" data-settings-section="messages" aria-controls="settings-messages" aria-pressed="false" hidden>Messages</button>
+        </div>
+      </aside>
+      <div class="drawer-backdrop" id="drawer-backdrop" hidden></div>
       <main class="review-main" aria-labelledby="section-title">
         <section class="review-view" id="view-scenarios">
-          <div class="scenario-modes" role="group" aria-label="Scenario type">
-            <button id="simple-mode" type="button" aria-pressed="true">Simple scenarios</button>
-            <button id="compound-mode" type="button" aria-pressed="false">Compound scenarios</button>
-          </div>
           <div class="library-controls" id="simple-controls">
            <div class="scenario-picker">
             <span id="scenario-label">Choose scenario</span>
@@ -112,25 +128,11 @@
             <ol id="sequence-parts"></ol>
             <button id="append-part" type="button">Add step</button>
           </section>
-          <div class="launch-scenario">
-            <p id="archive-caption" class="aux" hidden></p>
-            <div class="launch-actions">
-              <button id="launch-run" type="button" class="primary">
-                Run demo
-              </button>
-              <button id="stop-run" type="button" hidden>Stop run</button>
-              <button id="repeat-run" type="button" class="primary" hidden>Repeat run</button>
-              <button id="return-current" type="button" hidden>Back to scenario</button>
-              <label class="auto-replies"
-                ><input type="checkbox" id="auto-replies" />Scripted replies</label
-              >
-              <span id="launch-status" role="status" aria-atomic="true"></span>
-            </div>
-            <p class="notice" id="scenario-prerequisites" hidden></p>
-          </div>
           <div class="review-layout" id="conversation-layout">
             <section id="run-conversation" aria-labelledby="conversation-heading">
               <h2 id="conversation-heading">Conversation</h2>
+              <p id="archive-caption" class="aux" hidden></p>
+              <p class="notice" id="scenario-prerequisites" hidden></p>
               <p id="part-status" class="aux" hidden></p>
               <div id="chat-scroll" tabindex="0"
                 role="log"
@@ -139,18 +141,23 @@
               >
                 <ol id="run-messages"></ol>
               </div>
-              <form id="run-reply" hidden>
-                <div class="reply-controls">
-                  <textarea id="reply-text" name="reply" aria-label="Reply" rows="1" required maxlength="120" autocomplete="off"></textarea>
-                  <button type="button" class="reply-icon" id="suggest-reply"
-                    aria-label="Insert scripted reply" title="Insert scripted reply">
-                    <span class="script-icon" aria-hidden="true"></span>
-                  </button>
-                  <button class="primary reply-icon" type="submit" aria-label="Send reply" title="Send reply">
-                    <span aria-hidden="true">↑</span>
-                  </button>
-                </div>
-              </form>
+              <template id="thinking-bubble">
+                <li class="from-agent">
+                  <strong class="message-author">Союз</strong>
+                  <span class="thinking-dots" role="img"><span></span><span></span><span></span></span>
+                </li>
+              </template>
+              <template id="conversation-outcome">
+                <li class="conversation-outcome">
+                  <div class="outcome-line">
+                    <span class="outcome-pulse" aria-hidden="true">
+                      <svg viewBox="0 0 32 16"><path d="M0 8h7l4-4 4 9 5-11 4 6h8"/></svg>
+                    </span>
+                    <span class="outcome-label"></span>
+                  </div>
+                  <small class="outcome-detail" hidden></small>
+                </li>
+              </template>
               <div id="delivery-choice" class="reply-controls" hidden>
                 <button type="button" id="allow-delivery" class="primary">
                   Send booking links
@@ -159,6 +166,36 @@
                   Finish without sending
                 </button>
               </div>
+              <form id="run-reply" class="reply-controls" data-mode="scenario">
+                <textarea id="reply-text" name="reply" aria-label="Reply" rows="1" required maxlength="120" autocomplete="off" disabled hidden></textarea>
+                <div class="reply-actions">
+                  <button type="button" class="reply-icon" id="suggest-reply"
+                    aria-label="Insert scripted reply" title="Insert scripted reply" hidden>
+                    <span class="script-icon" aria-hidden="true"></span>
+                  </button>
+                  <button type="button" class="reply-icon" id="stop-run" aria-label="Stop run" title="Stop run" hidden>
+                    <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="5" y="5" width="10" height="10" rx="1"/></svg>
+                  </button>
+                  <button type="button" class="reply-icon" id="new-chat" data-chat-action aria-label="New chat" title="New chat">
+                    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16.5 9a6.5 6.5 0 1 0-1.6 5.3M16.5 4.5V9H12"/></svg>
+                  </button>
+                  <button id="auto-replies" class="reply-icon" type="button" data-scenario-action aria-pressed="false" aria-label="Scripted replies" title="Scripted replies">
+                    <span aria-hidden="true">A</span>
+                  </button>
+                  <button class="primary reply-icon" type="submit" aria-label="Send reply" title="Send reply" hidden>
+                    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M17.5 2.5 12.5 17.5 8.5 11.5 2.5 7.5 17.5 2.5Zm0 0-9 9"/></svg>
+                  </button>
+                  <button id="return-current" type="button" data-scenario-action hidden>Back to scenario</button>
+                  <button id="launch-run" class="primary reply-icon" type="button" data-scenario-action aria-label="Run demo" title="Run demo">
+                    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 3.25 17 10 6 16.75Z" fill="currentColor"/></svg>
+                  </button>
+                  <button id="repeat-run" class="primary reply-icon" type="button" data-scenario-action aria-label="Repeat run" title="Repeat run" hidden>
+                    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 3.25 17 10 6 16.75Z" fill="currentColor"/></svg>
+                  </button>
+                </div>
+              </form>
+              <p id="launch-status" class="conversation-status" role="status" aria-atomic="true"></p>
+              <p id="chat-status" class="conversation-status" role="status" aria-atomic="true" hidden></p>
             </section>
             <aside id="review-inspector" aria-labelledby="run-details-heading">
               <div class="review-inspector-head">
@@ -236,14 +273,7 @@
             </p>
           </div>
         </section>
-        <section id="view-chat" class="review-view" hidden>
-          <div class="chat-toolbar">
-            <button type="button" id="new-chat">New chat</button>
-            <label>Model<select id="chat-model"></select></label>
-            <button type="button" id="stop-chat" hidden>Stop reply</button>
-            <span class="aux" id="chat-status" role="status" aria-atomic="true"></span>
-          </div>
-        </section>
+        <section id="view-chat" class="review-view" hidden></section>
         <section id="view-statistics" class="review-view" hidden>
           <h2 id="models-heading">Model ranking</h2>
           <div class="stats-controls">
@@ -264,16 +294,6 @@
           <div id="history-items"></div>
         </section>
         <section id="view-settings" class="review-view" hidden>
-          <div class="settings-categories" role="group" aria-label="Settings categories">
-            <button type="button" data-settings-section="general" aria-controls="settings-general" aria-pressed="true">General</button>
-            <button type="button" data-settings-section="user" aria-controls="settings-user" aria-pressed="false" hidden>User</button>
-            <button type="button" data-settings-section="model" aria-controls="settings-model" aria-pressed="false">Model</button>
-            <button type="button" data-settings-section="agent" aria-controls="settings-agent" aria-pressed="false" hidden>Agent</button>
-            <button type="button" data-settings-section="tools" aria-controls="settings-tools" aria-pressed="false" hidden>Tools</button>
-            <button type="button" data-settings-section="skills" aria-controls="settings-skills" aria-pressed="false" hidden>Skills</button>
-            <button type="button" data-settings-section="mcp" aria-controls="settings-mcp" aria-pressed="false" hidden>MCP</button>
-            <button type="button" data-settings-section="messages" aria-controls="settings-messages" aria-pressed="false" hidden>Messages</button>
-          </div>
           <div id="settings-general" class="settings-panel" data-settings-panel="general">
             <div class="workspace-profile" id="demo-profile">
               <span><span>Demo profile</span> · <strong id="profile-name"></strong></span>

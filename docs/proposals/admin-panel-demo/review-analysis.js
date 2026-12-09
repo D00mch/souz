@@ -232,7 +232,7 @@ window.addEventListener("storage", (e) => {
 const guideKey = "souz.review.v1." + demoActor + ".tour";
 const reviewGuide = setupTour([
   ["#scenario-trigger", "Choose a scenario", "Open the list and choose a scenario to see the conversation before the first model call."],
-  [".launch-actions", "Run a conversation", liveOwner
+  ["#run-reply", "Run a conversation", liveOwner
     ? "Run a scenario on the selected model. Reply yourself or turn on scripted replies."
     : "Start the demo and reply in Russian, or enable scripted replies. The run records the conversation and each model call."],
   ["#create-copy", "Make a personal copy", "Choose a template, name your scenario and edit the first message and scripted reply."],
@@ -243,6 +243,7 @@ const reviewGuide = setupTour([
     : "Compare the same scenarios across three demo models. Check the results when you want a success rate."],
 ], () => {
   navigateReview("scenarios");
+  if (compactDrawer.matches) setSectionDrawer(false);
   if (selected.dataset.scenario === "sequence") selectOption(lastSimple);
   closeList();
 }, () => remember("localStorage", guideKey, "seen"));

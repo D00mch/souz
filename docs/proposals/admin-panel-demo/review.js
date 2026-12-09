@@ -200,6 +200,8 @@ document.addEventListener("scroll", positionScenarioList, {
 });
 
 const launchButton = document.querySelector("#launch-run");
+const archiveCaption = document.querySelector("#archive-caption");
+const prerequisiteNotice = document.querySelector("#scenario-prerequisites");
 let previewParts = null;
 const launchStatus = document.querySelector("#launch-status");
 const reviewRuns = new Map();
@@ -210,6 +212,12 @@ const repeatButton = document.querySelector("#repeat-run");
 const returnButton = document.querySelector("#return-current");
 const autoReplies = document.querySelector("#auto-replies");
 const messages = document.querySelector("#run-messages");
+const thinkingBubble = document.querySelector("#thinking-bubble").content.firstElementChild.cloneNode(true);
+const thinkingDots = thinkingBubble.querySelector(".thinking-dots");
+const outcomeTemplate = document.querySelector("#conversation-outcome");
+const outcomeLabels = { completed:"Run completed", cancelled:"Run stopped", failed:"Execution failed" };
+let renderedMessageCount = 0;
+let renderedOutcomeCount = 0;
 const replyForm = document.querySelector("#run-reply");
 const replyInput = document.querySelector("#reply-text");
 const replySubmit = replyForm.querySelector('[type="submit"]');
@@ -217,8 +225,9 @@ const suggestReply = document.querySelector("#suggest-reply");
 const deliveryChoice = document.querySelector("#delivery-choice");
 const metrics = document.querySelector("#review-metrics");
 let preferAutoReplies = false;
-autoReplies.onchange = () => {
-  preferAutoReplies = autoReplies.checked;
+autoReplies.onclick = () => {
+  preferAutoReplies = !preferAutoReplies;
+  autoReplies.setAttribute("aria-pressed", String(preferAutoReplies));
 };
 
 function renderMessages(run) {
@@ -226,10 +235,24 @@ function renderMessages(run) {
   const follow = messages.dataset.run !== run.id || viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 32;
   if (!run.id || messages.dataset.run !== run.id) {
     messages.replaceChildren();
+    renderedMessageCount = 0;
+    renderedOutcomeCount = 0;
     if (run.id) messages.dataset.run = run.id;
     else delete messages.dataset.run;
   }
-  for (const m of run.messages.slice(messages.childElementCount)) {
+  const thinking = run.state === "running" && !run.stopRequested;
+  if (!thinking) thinkingBubble.remove();
+  const indicator = thinkingBubble.parentElement === messages ? thinkingBubble : null;
+  const outcomes = run.outcomes ?? (isTerminal(run) ? [
+    { after:run.messages.length, state:run.state, detail:run.liveError },
+  ] : []);
+  const visibleOutcomes = run.manual ? outcomes.filter(({state}) => state !== "completed") : outcomes;
+  function appendOutcomes() {
+    while (visibleOutcomes[renderedOutcomeCount]?.after === renderedMessageCount)
+      messages.insertBefore(renderConversationOutcome(visibleOutcomes[renderedOutcomeCount++]), indicator);
+  }
+  for (const m of run.messages.slice(renderedMessageCount)) {
+    appendOutcomes();
     const row = document.createElement("li");
     const who = document.createElement("strong");
     const fromUser = m.who === "You";
@@ -250,10 +273,29 @@ function renderMessages(run) {
       row.append(step);
     }
     row.append(who, body);
-    messages.append(row);
+    messages.insertBefore(row, indicator);
+    renderedMessageCount++;
+  }
+  appendOutcomes();
+  if (thinking) {
+    const label = t("Preparing a reply");
+    if (thinkingDots.getAttribute("aria-label") !== label) thinkingDots.setAttribute("aria-label", label);
+    if (!indicator) messages.append(thinkingBubble);
   }
   if (!run.id) viewport.scrollTop = 0;
   else if (follow) viewport.scrollTop = viewport.scrollHeight;
+}
+
+function renderConversationOutcome(outcome) {
+  const row = outcomeTemplate.content.firstElementChild.cloneNode(true);
+  row.dataset.state = outcome.state;
+  row.querySelector(".outcome-label").textContent = t(outcomeLabels[outcome.state]);
+  const detail = row.querySelector(".outcome-detail");
+  if (outcome.state === "failed" && outcome.detail) {
+    detail.textContent = outcome.detail;
+    detail.hidden = false;
+  }
+  return row;
 }
 
 function renderConversation(run) {
@@ -264,21 +306,21 @@ function renderConversation(run) {
     parts: previewParts,
     dialogueLocale: "ru",
   });
-  replyForm.hidden = run?.state !== "waiting" || hasScriptedReply(run);
-  setComposerMode(false);
-  replySubmit.disabled = false;
+  const active = !!run && !isTerminal(run);
+  const canReply = run?.state === "waiting" && !hasScriptedReply(run);
+  setComposerMode(false, { showReply:active, canReply });
   deliveryChoice.hidden = run?.state !== "delivery" || hasScriptedReply(run);
   if (!run) {
     document.querySelector("#part-status").hidden = true;
     return;
   }
-  if (!replyForm.hidden) {
+  if (active) {
     if (replyInput.dataset.run !== run.id) {
       replyInput.setCustomValidity("");
       replyInput.dataset.run = run.id;
     }
     replyInput.inputMode = (currentPart(run)?.base ?? fixtureBase(run.key)) === "doctor" ? "numeric" : "text";
-    suggestReply.disabled = !proposedTurn(run);
+    suggestReply.disabled = !canReply || !proposedTurn(run);
     if (replyInput.value !== (run.draft || ""))
       replyInput.value = run.draft || "";
     fitReply();
@@ -288,14 +330,22 @@ function renderConversation(run) {
   if (!progress.hidden) progress.textContent = (run.partIndex + 1) + " / " + run.parts.length + " · " + partName(currentPart(run));
 }
 
-function setComposerMode(manual) {
+function setComposerMode(manual, { showReply = true, canReply = true } = {}) {
+  replyForm.dataset.mode = manual ? "chat" : "scenario";
+  launchStatus.hidden = manual;
+  document.querySelector("#chat-status").hidden = !manual;
+  if (manual) archiveCaption.hidden = prerequisiteNotice.hidden = true;
+  replyInput.hidden = replySubmit.hidden = !showReply;
+  replyInput.disabled = replySubmit.disabled = !canReply;
   replyInput.maxLength = liveOwner ? 3000 : 120;
   replyInput.placeholder = t(manual ? "Message…" : "Reply…");
   replyInput.setAttribute("aria-label", t(manual ? "Message" : "Reply"));
   const caption = t(manual ? "Send message" : "Send reply");
   replySubmit.title = caption;
   replySubmit.setAttribute("aria-label", caption);
-  suggestReply.hidden = manual;
+  stopButton.title = t(manual ? "Stop reply" : "Stop run");
+  stopButton.setAttribute("aria-label", stopButton.title);
+  suggestReply.hidden = manual || !showReply;
 }
 
 function renderLaunch() {
@@ -310,43 +360,42 @@ function renderLaunch() {
   const run = openedRecord || latest;
   const bases = run?.parts?.map((part) => part.base) ?? (key === "sequence" ? sequenceKeys : [key]).map(fixtureBase);
   const enabledTools = liveOwner ? liveBootstrap?.settings.enabledTools : null;
-  const prerequisite = bases.includes("budget-report") && enabledTools &&
-      ["Calculator", "NewFile", "SearchFileContent"].some((tool) => !enabledTools.includes(tool))
-    ? "The budget report requires Calculator, NewFile and SearchFileContent."
-    : bases.some((base) => ["clinic", "doctor", "train", "theatre"].includes(base))
-      ? "Search and delivery depend on the stand's integrations." : "";
-  const prerequisiteNotice = document.querySelector("#scenario-prerequisites");
-  prerequisiteNotice.hidden = !liveOwner || !prerequisite || !!openedRecord;
-  prerequisiteNotice.textContent = t(prerequisite);
+  const missingBudgetTools = bases.includes("budget-report") && enabledTools &&
+    ["Calculator", "NewFile", "SearchFileContent"].some((tool) => !enabledTools.includes(tool));
+  prerequisiteNotice.hidden = !missingBudgetTools || !!openedRecord;
+  if (missingBudgetTools) prerequisiteNotice.textContent = t("The budget report requires Calculator, NewFile and SearchFileContent.");
   document.querySelector("#edit-copy").hidden = !scenarios[key].base || !!openedRecord;
   if (key === "sequence") renderSequence(run, busy);
+  const focused = document.activeElement;
   launchButton.disabled = busy || !!openedRecord || unavailable;
   launchButton.hidden = busy || !!openedRecord;
-  launchButton.textContent = t(isTerminal(run) ? "Run again" : liveOwner ? "Run scenario" : "Run demo");
+  launchButton.title = t(isTerminal(run) ? "Run again" : liveOwner ? "Run scenario" : "Run demo");
+  launchButton.setAttribute("aria-label", launchButton.title);
   stopButton.hidden = !busy || !!openedRecord;
+  stopButton.disabled = !!latest?.stopRequested;
+  if (focused === launchButton && !stopButton.hidden) stopButton.focus();
+  if (focused === stopButton && stopButton.hidden && !launchButton.disabled) launchButton.focus();
   repeatButton.hidden = !openedRecord;
   repeatButton.disabled = busy || unavailable;
   returnButton.hidden = !openedRecord;
-  const caption = document.querySelector("#archive-caption");
-  caption.hidden = !openedRecord;
-  if (openedRecord) caption.textContent = t("Saved run") + " · " + runName(run) + " · " + runStamp(run);
-  autoReplies.parentElement.hidden = !!openedRecord;
+  archiveCaption.hidden = !openedRecord;
+  if (openedRecord) archiveCaption.textContent = t("Saved run") + " · " + runName(run) + " · " + runStamp(run);
+  autoReplies.hidden = !!openedRecord;
   autoReplies.disabled = busy;
-  autoReplies.checked = busy ? latest.autoReply : preferAutoReplies;
+  autoReplies.setAttribute("aria-pressed", String(busy ? latest.autoReply : preferAutoReplies));
   renderConversation(run);
   renderRunInspector(run);
   launchStatus.dataset.state = run?.state || "idle";
   const waitingLabel = run && hasScriptedReply(run) ? "Replaying scripted reply" : "";
   const statusLabels = {
-    running: "Running",
+    running: run?.stopRequested ? "Stopping…" : "",
     waiting: waitingLabel,
     delivery: waitingLabel,
-    completed: "Run completed",
-    cancelled: "Run stopped",
-    failed: "Execution failed",
+    completed: "",
+    cancelled: "",
+    failed: "",
   };
-  const status = [t(statusLabels[run?.state] || (liveOwner ? liveProblem : "")), run?.liveError]
-    .filter(Boolean).join(" · ");
+  const status = t(statusLabels[run?.state] ?? (liveOwner ? liveProblem : ""));
   if (launchStatus.textContent !== status) launchStatus.textContent = status;
 }
 
@@ -477,6 +526,7 @@ function hasScriptedReply(run) {
 
 function recordStep(run) {
   if (run.manual) {
+    rememberChatOutcome(run);
     saveManualChat();
     if (reviewSection === "chat") renderManualChat();
     scheduleStep(run);
@@ -518,26 +568,43 @@ const nativeReplySizing = CSS.supports("field-sizing", "content");
 let replyResizeFrame;
 
 function fitReply() {
-  if (nativeReplySizing) return;
   cancelAnimationFrame(replyResizeFrame);
   replyResizeFrame = requestAnimationFrame(() => {
-    if (replyForm.hidden) return;
-    replyInput.style.height = "auto";
-    const borders = replyInput.offsetHeight - replyInput.clientHeight;
-    replyInput.style.height = replyInput.scrollHeight + borders + "px";
-    // Some textarea layouts only count a trailing blank line after the resize.
-    if (replyInput.scrollHeight > replyInput.clientHeight)
+    if (!replyInput.getClientRects().length) return;
+    const scrollTop = replyInput.scrollTop;
+    // Measure with the inline buttons so stacking cannot change its own threshold.
+    replyForm.removeAttribute("data-reply-stacked");
+    if (!nativeReplySizing) {
+      replyInput.style.height = "auto";
+      const borders = replyInput.offsetHeight - replyInput.clientHeight;
       replyInput.style.height = replyInput.scrollHeight + borders + "px";
+      // Some textarea layouts only count a trailing blank line after the resize.
+      if (replyInput.scrollHeight > replyInput.clientHeight)
+        replyInput.style.height = replyInput.scrollHeight + borders + "px";
+    }
+    if (replyForm.dataset.mode === "chat") {
+      const {lineHeight, paddingTop, paddingBottom} = getComputedStyle(replyInput);
+      const textHeight = replyInput.scrollHeight - parseFloat(paddingTop) - parseFloat(paddingBottom);
+      const lines = Math.round(textHeight / parseFloat(lineHeight));
+      replyForm.toggleAttribute("data-reply-stacked", lines >= 3);
+    }
+    replyInput.scrollTop = scrollTop;
   });
 }
 
-window.addEventListener("resize", fitReply);
+let replyFormWidth;
+new ResizeObserver(([entry]) => {
+  const width = entry.contentRect.width;
+  if (width === replyFormWidth) return;
+  replyFormWidth = width;
+  fitReply();
+}).observe(replyForm);
 replyInput.oninput = () => {
   fitReply();
   replyInput.setCustomValidity("");
   if (reviewSection === "chat") {
     manualDraft = replyInput.value;
-    newChatButton.disabled = !manualChat && !manualDraft;
+    updateNewChatButton();
     saveManualChat();
     return;
   }
@@ -551,12 +618,13 @@ replyInput.oninput = () => {
 replyInput.onkeydown = (e) => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
-    if (!e.repeat) replyForm.requestSubmit();
+    if (!e.repeat && !replySubmit.disabled) replyForm.requestSubmit();
   }
 };
 
 replyForm.onsubmit = (e) => {
   e.preventDefault();
+  if (replySubmit.disabled) return;
   if (reviewSection === "chat") {
     const text = replyInput.value.trim();
     if (text) sendManualMessage(text);
@@ -609,7 +677,7 @@ function launchRun(source = null) {
       : { bundle: settings.bundle, mcp: settings.mcp, destination: deliveryDestination() },
     outcome: source?.outcome ?? "pass",
     inputText: source?.inputText ?? previewParts?.[0].turns[0] ?? scenarios[key].prompt,
-    autoReply: source?.autoReply ?? autoReplies.checked,
+    autoReply: source?.autoReply ?? preferAutoReplies,
     scriptedReply: source?.scriptedReply ?? scenarios[key].initial,
   });
   if (source) {
@@ -633,8 +701,9 @@ function launchRun(source = null) {
 launchButton.onclick = () => launchRun();
 repeatButton.onclick = () => { if (openedRecord) launchRun(openedRecord); };
 stopButton.onclick = () => {
-  const run = reviewRuns.get(selected.dataset.scenario);
-  if (openedRecord || !run || isTerminal(run)) return;
+  const manual = reviewSection === "chat";
+  const run = manual ? manualChat : reviewRuns.get(selected.dataset.scenario);
+  if (!run || isTerminal(run) || run.stopRequested || (manual ? !run.pendingTurn : openedRecord)) return;
   if (run.live && run.pendingTurn) {
     run.stopRequested = true;
     recordStep(run);
@@ -665,6 +734,10 @@ returnButton.onclick = () => {
 
 const sectionLinks = [...document.querySelectorAll(".activity-rail [data-section]")];
 const sectionTitle = document.querySelector("#section-title");
+const sectionDrawer = document.querySelector("#section-drawer");
+const drawerBackdrop = document.querySelector("#drawer-backdrop");
+const reviewMain = document.querySelector(".review-main");
+const compactDrawer = matchMedia("(max-width: 720px)");
 const sections = {
   scenarios: {title: "Scenarios", view: document.querySelector("#view-scenarios"), render: renderLaunch},
   statistics: {title: "Statistics", view: statisticsView, render: renderAnalysis},
@@ -681,7 +754,47 @@ function renderSectionTitle() {
   document.title = title + " · " + t("Souz");
 }
 
-function showReviewSection(section) {
+function setSectionDrawer(open) {
+  let visible = false;
+  for (const link of sectionLinks) {
+    const menuId = link.getAttribute("aria-controls");
+    if (!menuId) continue;
+    const expanded = open && link.dataset.section === reviewSection;
+    document.getElementById(menuId).hidden = !expanded;
+    link.setAttribute("aria-expanded", String(expanded));
+    visible ||= expanded;
+  }
+  sectionDrawer.hidden = !visible;
+  drawerBackdrop.hidden = !visible || !compactDrawer.matches;
+  if (!drawerBackdrop.hidden && reviewMain.contains(document.activeElement))
+    sectionLinks.find((link) => link.dataset.section === reviewSection)?.focus({ preventScroll:true });
+  reviewMain.inert = !drawerBackdrop.hidden;
+}
+
+function dismissSectionDrawer() {
+  setSectionDrawer(false);
+  sectionLinks.find((link) => link.dataset.section === reviewSection)?.focus({ preventScroll:true });
+}
+
+drawerBackdrop.onclick = dismissSectionDrawer;
+compactDrawer.addEventListener("change", () => setSectionDrawer(!sectionDrawer.hidden));
+sectionDrawer.addEventListener("click", (event) => {
+  if (compactDrawer.matches && !sectionDrawer.hidden && event.target.closest("#scenario-menu button, #settings-menu button"))
+    dismissSectionDrawer();
+});
+sectionDrawer.addEventListener("change", (event) => {
+  if (compactDrawer.matches && !sectionDrawer.hidden && event.target.id === "chat-model")
+    dismissSectionDrawer();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || event.defaultPrevented || sectionDrawer.hidden || document.querySelector("dialog[open]")) return;
+  if (!compactDrawer.matches && !sectionDrawer.contains(document.activeElement) &&
+      !sectionLinks.includes(document.activeElement)) return;
+  event.preventDefault();
+  dismissSectionDrawer();
+});
+
+function showReviewSection(section, openDrawer = !compactDrawer.matches) {
   if (reviewSection === section) return;
   if (reviewSection === "settings") bundleError.hidden = true;
   reviewSection = section;
@@ -692,16 +805,17 @@ function showReviewSection(section) {
     if (link.dataset.section === section) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
+  setSectionDrawer(openDrawer);
   closeList();
   renderSectionTitle();
   sections[section].render();
   window.scrollTo(0, 0);
 }
 
-function navigateReview(section) {
+function navigateReview(section, openDrawer) {
   if (reviewSection === section) return;
   history.pushState(null, "", "#" + section);
-  showReviewSection(section);
+  showReviewSection(section, openDrawer);
 }
 
 function restoreReviewSection() {
@@ -713,10 +827,15 @@ for (const link of sectionLinks) {
   link.addEventListener("click", (e) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
     e.preventDefault();
-    if (reviewSection !== link.dataset.section) {
-      navigateReview(link.dataset.section);
-      if (e.detail === 0) sectionTitle.focus();
-    }
+    const section = link.dataset.section;
+    const menuId = link.getAttribute("aria-controls");
+    const switching = reviewSection !== section;
+    if (switching) navigateReview(section, true);
+    else if (menuId) setSectionDrawer(sectionDrawer.hidden);
+    if (e.detail !== 0) return;
+    if (menuId && !sectionDrawer.hidden)
+      document.getElementById(menuId).querySelector("button:not(:disabled, [hidden]), select:not(:disabled)")?.focus();
+    else if (switching && !menuId) sectionTitle.focus();
   });
 }
 window.addEventListener("hashchange", restoreReviewSection);

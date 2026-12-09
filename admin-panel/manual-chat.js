@@ -3,7 +3,6 @@
 const manualChatStorage = "souz.panel." + liveOwner + ".chat";
 const chatModel = document.querySelector("#chat-model");
 const newChatButton = document.querySelector("#new-chat");
-const stopChatButton = document.querySelector("#stop-chat");
 const chatStatus = document.querySelector("#chat-status");
 let manualChat;
 let manualDraft = "";
@@ -30,6 +29,18 @@ function saveManualChat() {
   }));
 }
 
+function rememberChatOutcome(run) {
+  if (!isTerminal(run) || run.state === "completed") return;
+  const outcomes = run.outcomes ??= [];
+  const after = run.messages.length;
+  if (outcomes.at(-1)?.after !== after)
+    outcomes.push({ after, state:run.state, detail:run.liveError });
+}
+
+function updateNewChatButton() {
+  newChatButton.disabled = manualChat?.state === "running" || (!manualChat && !manualDraft);
+}
+
 function renderManualChat() {
   const run = manualChat;
   const running = run?.state === "running";
@@ -45,23 +56,18 @@ function renderManualChat() {
     chatModel.dataset.options = signature;
   }
   chatModel.value = model;
+  chatModel.title = chatModel.selectedOptions[0]?.textContent ?? "";
   chatModel.disabled = !!run || !available.length;
-  newChatButton.disabled = running || (!run && !manualDraft);
-  stopChatButton.hidden = !running;
-  stopChatButton.disabled = !!run?.stopRequested;
-  const status = [
-    t(running ? run.stopRequested ? "Stopping…" : "Running" : ({
-      cancelled: "Run stopped", failed: "Execution failed",
-    })[run?.state] || liveProblem),
-    run?.liveError,
-  ].filter(Boolean).join(" · ");
+  updateNewChatButton();
+  stopButton.hidden = !running;
+  stopButton.disabled = !!run?.stopRequested;
+  const status = t(run?.stopRequested && running ? "Stopping…" : running || isTerminal(run) ? "" : liveProblem);
   if (chatStatus.textContent !== status) chatStatus.textContent = status;
 
   document.querySelector("#conversation-heading").textContent = t("Conversation");
   document.querySelector("#part-status").hidden = true;
   deliveryChoice.hidden = true;
   renderMessages(run ?? {messages:[]});
-  replyForm.hidden = false;
   setComposerMode(true);
   replyInput.inputMode = "text";
   if (replyInput.dataset.run !== (run?.id ?? "new-chat")) {
@@ -87,6 +93,7 @@ function sendManualMessage(content) {
       started:Date.now(), elapsed:0, messages:[], events:[], calls:[], results:[], liveTurns:[],
     };
   }
+  rememberChatOutcome(manualChat);
   manualDraft = "";
   delete manualChat.stopRequested;
   delete manualChat.liveError;
@@ -96,6 +103,7 @@ function sendManualMessage(content) {
 }
 
 chatModel.onchange = () => {
+  chatModel.title = chatModel.selectedOptions[0]?.textContent ?? "";
   requestedChatModel = chatModel.value;
   saveManualChat();
 };
@@ -106,9 +114,4 @@ newChatButton.onclick = () => {
   saveManualChat();
   renderManualChat();
   replyInput.focus();
-};
-stopChatButton.onclick = () => {
-  if (manualChat?.state !== "running" || !manualChat.pendingTurn) return;
-  manualChat.stopRequested = true;
-  recordStep(manualChat);
 };
