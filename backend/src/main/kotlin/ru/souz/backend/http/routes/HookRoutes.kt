@@ -9,6 +9,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.openapi.JsonSchema
 import io.ktor.openapi.JsonType
 import io.ktor.openapi.ReferenceOr
+import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.call
 import io.ktor.server.request.contentType
 import io.ktor.server.request.path
@@ -19,6 +20,7 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.utils.io.readRemaining
 import java.util.UUID
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.readByteArray
 import okhttp3.MultipartReader
@@ -47,27 +49,8 @@ internal fun Route.hookRoutes(service: HookService) {
     post("/hooks/{hookId}") {
         val authorization = call.request.headers.getAll("Authorization")?.singleOrNull()
         val accepted = service.withRequest(call.parameters["hookId"].orEmpty(), authorization) { definition ->
-            val isBearer = definition.definition.auth != null
-            val contentType = call.request.contentType()
-            val multipart = contentType.match(ContentType.MultiPart.FormData)
-            if (multipart && !isBearer) throw hookError(415, "hook_multipart_requires_bearer")
-            if (isBearer && !multipart && !contentType.match(ContentType.Application.Json)) throw hookError(400, "hook_json_required")
-            val headers = call.request.headers.entries().associate { it.key.lowercase() to it.value }
-            if (headers.size > 32 || headers.entries.sumOf { (name, values) -> name.length + values.sumOf(String::length) } > 16_384) {
-                throw hookError(400, "hook_headers_too_large")
-            }
-            val limit = if (multipart) MAX_HOOK_MULTIPART_BYTES else HookDefinitions.MAX_BODY_BYTES
-            val body = withTimeoutOrNull(if (multipart) 15_000 else 5_000) {
-                call.receiveChannel().readRemaining(limit + 1L).use { it.readByteArray() }
-            } ?: throw hookError(408, "hook_body_timeout")
-            if (body.size > limit) throw hookError(413, "hook_payload_too_large")
-            val keys = call.request.headers.getAll("Idempotency-Key")
-            if (isBearer && keys != null && keys.size != 1) throw hookError(400, "invalid_idempotency_key")
-            val request = HookRequest(
-                call.request.local.method.value, call.request.path(),
-                headers.filterKeys { it != "host" && it != "x-user-id" && it != "x-souz-proxy-auth" }, body,
-            )
-            service.accept(definition, if (multipart) request.unpackMultipart(contentType) else request, keys?.singleOrNull())
+            val request = call.receiveHookRequest(isBearer = definition.definition.auth != null)
+            service.accept(definition, request, request.headers["idempotency-key"]?.singleOrNull())
         }
         call.respond(if (accepted.duplicate) HttpStatusCode.OK else HttpStatusCode.Accepted, accepted)
     }.describePublic("invokeHook", "Hooks", "Invoke a workspace hook", "Authenticates with the configured Bearer secret or verifier in the owner's sandbox before admission. Verifiers receive raw body bytes and supply the event ID. 202 means persisted, not completed.") {
@@ -113,37 +96,62 @@ internal fun Route.hookRoutes(service: HookService) {
     }
 }
 
+private suspend fun ApplicationCall.receiveHookRequest(isBearer: Boolean): HookRequest {
+    val contentType = request.contentType()
+    val multipart = contentType.match(ContentType.MultiPart.FormData)
+    if (multipart && !isBearer) throw hookError(415, "hook_multipart_requires_bearer")
+    if (isBearer && !multipart && !contentType.match(ContentType.Application.Json)) throw hookError(400, "hook_json_required")
+    val headers = request.headers.entries().associate { it.key.lowercase() to it.value }
+    if (headers.size > 32 || headers.entries.sumOf { (name, values) -> name.length + values.sumOf(String::length) } > 16_384) {
+        throw hookError(400, "hook_headers_too_large")
+    }
+    val limit = if (multipart) MAX_HOOK_MULTIPART_BYTES else HookDefinitions.MAX_BODY_BYTES
+    val body = withTimeoutOrNull(if (multipart) 15.seconds else 5.seconds) {
+        receiveChannel().readRemaining(limit + 1L).use { it.readByteArray() }
+    } ?: throw hookError(408, "hook_body_timeout")
+    if (body.size > limit) throw hookError(413, "hook_payload_too_large")
+    val keys = headers["idempotency-key"]
+    if (isBearer && keys != null && keys.size != 1) throw hookError(400, "invalid_idempotency_key")
+    val hookRequest = HookRequest(
+        request.local.method.value, request.path(),
+        headers.filterKeys { it != "host" && it != "x-user-id" && it != "x-souz-proxy-auth" }, body,
+    )
+    return if (multipart) hookRequest.unpackMultipart(contentType) else hookRequest
+}
+
 private fun HookRequest.unpackMultipart(type: ContentType): HookRequest = try {
     val boundary = requireNotNull(type.parameter("boundary"))
     require(boundary.isNotBlank() && boundary.length <= 70)
-    MultipartReader(body.inputStream().source().buffer(), boundary).use { reader ->
-        var payload: ByteArray? = null
-        val files = mutableListOf<Pair<String, ByteArray>>()
-        for (part in generateSequence(reader::nextPart)) {
-            val disposition = ContentDisposition.parse(part.headers.values(HttpHeaders.ContentDisposition).single())
-            require(disposition.disposition.equals("form-data", ignoreCase = true))
-            val filename = disposition.parameter(FileName)
-            when (disposition.parameter(Name)) {
-                "payload" -> {
-                    require(filename == null && payload == null)
-                    if (part.body.request(HookDefinitions.MAX_BODY_BYTES + 1L)) throw hookError(413, "hook_payload_too_large")
-                    payload = part.body.readByteArray()
-                }
-                "files" -> {
-                    requireNotNull(filename)
-                    if (files.size == MAX_HOOK_FILES) throw hookError(400, "invalid_hook_files")
-                    val bytes = part.body.readByteArray()
-                    if (bytes.isEmpty()) throw hookError(400, "empty_hook_file")
-                    files += attachmentName(filename) to bytes
-                }
-                else -> throw hookError(400, "invalid_hook_multipart")
-            }
-        }
-        if (files.isEmpty()) throw hookError(400, "hook_files_required")
-        copy(body = payload ?: throw hookError(400, "hook_payload_required"), files = files)
-    }
+    MultipartReader(body.inputStream().source().buffer(), boundary).use { reader -> readParts(reader) }
 } catch (error: BackendV1Exception) {
     throw error
 } catch (_: Exception) {
     throw hookError(400, "invalid_hook_multipart")
+}
+
+private fun HookRequest.readParts(reader: MultipartReader): HookRequest {
+    var payload: ByteArray? = null
+    val files = mutableListOf<Pair<String, ByteArray>>()
+    for (part in generateSequence(reader::nextPart)) {
+        val disposition = ContentDisposition.parse(part.headers.values(HttpHeaders.ContentDisposition).single())
+        require(disposition.disposition.equals("form-data", ignoreCase = true))
+        val filename = disposition.parameter(FileName)
+        when (disposition.parameter(Name)) {
+            "payload" -> {
+                require(filename == null && payload == null)
+                if (part.body.request(HookDefinitions.MAX_BODY_BYTES + 1L)) throw hookError(413, "hook_payload_too_large")
+                payload = part.body.readByteArray()
+            }
+            "files" -> {
+                requireNotNull(filename)
+                if (files.size == MAX_HOOK_FILES) throw hookError(400, "invalid_hook_files")
+                val bytes = part.body.readByteArray()
+                if (bytes.isEmpty()) throw hookError(400, "empty_hook_file")
+                files += attachmentName(filename) to bytes
+            }
+            else -> throw hookError(400, "invalid_hook_multipart")
+        }
+    }
+    if (files.isEmpty()) throw hookError(400, "hook_files_required")
+    return copy(body = payload ?: throw hookError(400, "hook_payload_required"), files = files)
 }

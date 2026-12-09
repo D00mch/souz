@@ -23,18 +23,19 @@ internal class HookLlmBudget(
     }
 
     companion object {
-        private val inlineImage = Regex("(data:(?:${ImageSource.MIME_TYPES.joinToString("|")});base64,)[A-Za-z0-9+/]++={0,2}")
+        private val imagePrefixes = ImageSource.MIME_TYPES.joinToString("|") { Regex.escape("data:$it;base64,") }
+        private val inlineImage = Regex("($imagePrefixes)[A-Za-z0-9+/]++={0,2}")
 
         internal fun checkRequestSize(request: LLMRequest.Chat) {
             var imageBytes = 0L
             val control = request.copy(messages = request.messages.map { message ->
-                val attachments = message.attachments?.map { url ->
+                val attachments = message.attachments ?: return@map message
+                message.copy(attachments = attachments.map { url ->
                     inlineImage.matchEntire(url)?.let { image ->
                         imageBytes += url.length // The matched data URL is ASCII.
                         image.groupValues[1]
                     } ?: url
-                }
-                message.copy(attachments = attachments)
+                })
             })
             if (imageBytes > 14_000_000 || postgresStorageMapper.writeValueAsBytes(control).size > 131_072) {
                 throw hookError(429, "hook_llm_input_limit")
