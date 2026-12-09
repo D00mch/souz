@@ -25,6 +25,7 @@ import ru.souz.llms.AI_TUNNEL_MAX_ATTEMPTS
 import ru.souz.llms.retryRequest
 import ru.souz.llms.retryChatStream
 import ru.souz.llms.LLMChatAPI
+import ru.souz.llms.LLMModel
 import ru.souz.llms.LLMRequest
 import ru.souz.llms.LLMResponse
 import ru.souz.llms.LlmProvider
@@ -249,7 +250,10 @@ internal class BackendExecutionLlmChatApi(
         settingsProvider.executionModelId(settingsProvider.gigaModel)
     ]
 
-    private fun chatRoute(body: LLMRequest.Chat): ChatRoute {
+    private fun chatRoute(request: LLMRequest.Chat): ChatRoute {
+        val body = if (request.provider == LlmProvider.OPENAI && request.model == LLMModel.OpenAICompatibleCustom.alias) {
+            request.copy(model = settingsProvider.executionModelId(LLMModel.OpenAICompatibleCustom))
+        } else request
         if (body.provider == null || body.provider == LlmProvider.OPENAI) {
             llmConfig.models[body.model]?.let { model ->
                 return ChatRoute.Ready(LlmProvider.OPENAI, body.copy(model = model.modelId, provider = LlmProvider.OPENAI), model)
