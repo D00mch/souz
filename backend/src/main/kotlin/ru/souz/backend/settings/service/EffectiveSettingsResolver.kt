@@ -51,10 +51,8 @@ class EffectiveSettingsResolver(
     fun advertisedToolNames(pluginCatalog: AgentToolCatalog): Set<String> =
         BackendToolCapabilityPolicy.advertisedToolNames(toolCatalog, pluginCatalog)
 
-    internal suspend fun defaultModel(
-        userManagedProviders: suspend () -> Set<LlmProvider> = { emptySet() },
-    ): String = normalizeModel(baseSettingsProvider.configuredChatModel?.alias) {
-        hasProviderAccess(it, userManagedProviders)
+    internal suspend fun defaultModel(): String = normalizeModel(baseSettingsProvider.configuredChatModel?.alias) {
+        hasProviderAccess(it) { emptySet() }
     }
 
     // Health is a liveness probe and uses deployment configuration without stored credentials.
@@ -77,7 +75,7 @@ class EffectiveSettingsResolver(
             loadedProviders ?: loadUserManagedProviders(userId).also { loadedProviders = it }
         }
         val persisted = userSettingsRepository.get(userId)
-            ?: userSettingsRepository.save(defaultsFor(userId, providers))
+            ?: userSettingsRepository.save(defaultsFor(userId))
 
         val defaultLocale = baseSettingsProvider.defaultLocale
         val locale = (requestOverrides?.locale ?: persisted.locale)?.takeIf { it.language.isNotBlank() } ?: defaultLocale
@@ -109,6 +107,7 @@ class EffectiveSettingsResolver(
             userId = userId,
             reasoningEffort = persisted.reasoningEffort,
             defaultModel = defaultModel,
+            hasSavedDefaultModel = persisted.defaultModel != null,
             temperature = requestOverrides?.temperature ?: persisted.temperature ?: baseSettingsProvider.temperature,
             locale = locale,
             timeZone = timeZone,
@@ -126,15 +125,11 @@ class EffectiveSettingsResolver(
         )
     }
 
-    private suspend fun defaultsFor(
-        userId: String,
-        userManagedProviders: suspend () -> Set<LlmProvider>,
-    ): UserSettings {
+    private fun defaultsFor(userId: String): UserSettings {
         val locale = baseSettingsProvider.defaultLocale
         val now = Instant.now()
         return UserSettings(
             userId = userId,
-            defaultModel = defaultModel(userManagedProviders),
             temperature = baseSettingsProvider.temperature,
             locale = locale,
             timeZone = ZoneId.systemDefault(),
