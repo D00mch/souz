@@ -1,3 +1,5 @@
+import { searchWithPolza, webSearchTool } from "./web-search.mjs";
+
 const clientType = "backend";
 const timeoutMs = 12_000;
 const idleMs = 300_000;
@@ -46,7 +48,7 @@ export function souzChats(backend, verifyOwner, RequestError) {
         socket.addEventListener("close", failed, {once:true});
       });
 
-      socket.addEventListener("message", ({data}) => {
+      socket.addEventListener("message", async ({data}) => {
         let frame;
         try { frame = JSON.parse(data); }
         catch { socket.close(); return; }
@@ -71,10 +73,17 @@ export function souzChats(backend, verifyOwner, RequestError) {
         if (frame.kind !== "event") return;
         refresh();
         if (frame.type !== "tool.call.started" || frame.seq !== null) return;
-        const {toolCallId, name} = frame.payload;
-        // The panel can describe its own empty device catalogue. Other live device tools need a provider.
-        const result = name === "orion.tools.list" ? {status:"succeeded", result:{tools:[]}} :
-          {status:"failed", error:{code:"client_tool_unavailable", message:"This panel does not supply the requested device tool."}};
+        const {toolCallId, name, arguments:args} = frame.payload;
+        if (toolResults.has(toolCallId)) return;
+        toolResults.set(toolCallId, null);
+        let result;
+        if (name === webSearchTool.name) result = await searchWithPolza(args?.query);
+        else if (name === "orion.tools.list") result = {status:"succeeded", result:{tools:[webSearchTool]}};
+        else result = {status:"failed", error:{code:"client_tool_unavailable", message:"This panel does not supply the requested device tool."}};
+        if (socket.readyState !== WebSocket.OPEN) {
+          toolResults.delete(toolCallId);
+          return;
+        }
         toolResults.set(toolCallId, {type:"tool.call.finished", executionId:frame.threadId, createdAt:frame.createdAt,
           payload:{toolCallId, name, resultPreview:result.result ?? result}});
         if (socket.readyState === WebSocket.OPEN)

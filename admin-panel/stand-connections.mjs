@@ -25,17 +25,20 @@ async function manifest(revision) {
   return JSON.parse(await readFile(join(directory, revision, "manifest.json"), "utf8"));
 }
 
-export async function activeStandModelLabels() {
-  if (!directory || !secretDirectory) return new Map();
-  const applied = (await readOptional(join(directory, "applied"))).trim();
-  if (!revisionId.test(applied)) return new Map();
-  let items;
+export async function activeStandConnections() {
+  if (!directory || !secretDirectory) return {items:[]};
+  const revision = (await readOptional(join(directory, "applied"))).trim();
+  if (!revisionId.test(revision)) return {items:[]};
   try {
-    items = await manifest(applied);
+    return {revision, items:await manifest(revision)};
   } catch (error) {
-    if (error.code === "ENOENT") return new Map();
+    if (error.code === "ENOENT") return {items:[]};
     throw error;
   }
+}
+
+export async function activeStandModelLabels() {
+  const {items} = await activeStandConnections();
   const labels = items.map(({modelId, baseUrl}) => modelId + " · " + new URL(baseUrl).host);
   return new Map(items.map(({alias}, index) => {
     const label = labels[index];
@@ -187,18 +190,24 @@ function keyFile(id) {
   return "PANEL_MODEL_KEY_" + id.replaceAll("-", "") + ".enc";
 }
 
+export async function readStandConnectionKey(revision, id) {
+  if (!revisionId.test(revision) || !connectionId.test(id)) return null;
+  const contents = await readOptional(join(directory, revision, keyFile(id)));
+  if (!contents) return null;
+  const [nonce, ...encrypted] = contents.split("\n");
+  const material = pbkdf2Sync(await keyPassword() + "-" + nonce, "", 100000, 48, "sha256");
+  const decipher = createDecipheriv("aes-256-cbc", material.subarray(0, 32), material.subarray(32));
+  return Buffer.concat([decipher.update(Buffer.from(encrypted.join(""), "base64")), decipher.final()]).toString("utf8");
+}
+
 export async function checkStandConnection(id) {
   if (!connectionId.test(id)) return {issue:"connection_not_found"};
   const state = await standConnectionState();
   if (!state.enabled || state.busy) return {issue:"connection_in_progress"};
   const connection = state.items.find((item) => item.id === id && !item.pendingRemoval);
   if (!connection) return {issue:"connection_not_found"};
-  const contents = await readOptional(join(directory, state.desiredRevision, keyFile(id)));
-  if (!contents) return {issue:"connection_in_progress"};
-  const [nonce, ...encrypted] = contents.split("\n");
-  const material = pbkdf2Sync(await keyPassword() + "-" + nonce, "", 100000, 48, "sha256");
-  const decipher = createDecipheriv("aes-256-cbc", material.subarray(0, 32), material.subarray(32));
-  const key = Buffer.concat([decipher.update(Buffer.from(encrypted.join(""), "base64")), decipher.final()]).toString("utf8");
+  const key = await readStandConnectionKey(state.desiredRevision, id);
+  if (!key) return {issue:"connection_in_progress"};
   const issue = await probe(connection, key);
   return issue ? {issue} : {verified:true};
 }

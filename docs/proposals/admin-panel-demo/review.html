@@ -420,13 +420,11 @@
               <label class="settings-check"><input type="checkbox" name="useFewShotExamples"><span>Tool call examples</span></label>
             </fieldset>
           </div>
-          <div id="settings-skills" class="settings-panel" data-settings-panel="skills" data-live-preferences hidden>
-            <fieldset class="settings-fields">
-              <ul id="skill-list" aria-label="Installed skills"></ul>
-            </fieldset>
-            <p class="settings-hint" id="skills-loading" role="status">Loading skills…</p>
-            <p class="settings-hint" id="skills-empty" hidden>No skills installed.</p>
-            <p class="notice" id="skills-error" role="status" hidden>Could not load installed skills.</p>
+          <div id="settings-skills" class="settings-panel" data-settings-panel="skills" hidden>
+            <div class="settings-fields">
+              <strong>polza-web-search</strong>
+              <p class="settings-hint">Web search built into the admin panel. Uses Polza via web_search_options.</p>
+            </div>
           </div>
           <div id="settings-mcp" class="settings-panel" data-settings-panel="mcp" data-live-preferences hidden>
             <fieldset class="settings-fields">

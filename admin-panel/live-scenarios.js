@@ -12,8 +12,6 @@ const settingsStatus = document.querySelector("#settings-status");
 const settingsForms = [...document.querySelectorAll("[data-live-preferences]")];
 const toolForm = document.querySelector("#settings-tools");
 const toolList = document.querySelector("#tool-list");
-const skillsForm = document.querySelector("#settings-skills");
-const skillList = document.querySelector("#skill-list");
 const mcpForm = document.querySelector("#settings-mcp");
 const mcpList = document.querySelector("#mcp-list");
 const mcpTemplate = document.querySelector("#mcp-server-template");
@@ -39,7 +37,6 @@ let changingKey = false;
 let savedTheme = document.documentElement.dataset.theme;
 let draftInterfaceLanguage;
 let pendingPreferences = false;
-let installedSkills;
 const liveWorkspaceReady = new Promise((resolve) => {
   document.addEventListener("DOMContentLoaded", () => {
     const entry = document.querySelector("#demo-entry");
@@ -226,7 +223,6 @@ function showPreferences(form) {
     }
   }
   if (form === toolForm) showTools();
-  if (form === skillsForm) showSkills();
   if (form === mcpForm) {
     mcpList.replaceChildren();
     for (const [id, server] of Object.entries(settings.mcp ?? {})) addMcpServer(id, server);
@@ -250,27 +246,6 @@ function showTools() {
   }));
   document.querySelector("#tool-actions").hidden = !names.length;
   document.querySelector("#tools-empty").hidden = !!names.length;
-}
-
-function showSkills() {
-  if (!installedSkills || !liveBootstrap) return;
-  const disabled = new Set(liveBootstrap.settings.disabledSkills);
-  if (!skillList.children.length) skillList.replaceChildren(...installedSkills.map(({id, description}) => {
-    const row = document.createElement("li");
-    const checkbox = document.createElement("input");
-    const details = document.createElement("details");
-    const name = document.createElement("summary");
-    const text = document.createElement("p");
-    checkbox.type = "checkbox";
-    checkbox.value = id;
-    checkbox.setAttribute("aria-label", id);
-    name.textContent = id;
-    text.textContent = description;
-    details.append(name, text);
-    row.append(checkbox, details);
-    return row;
-  }));
-  for (const checkbox of skillList.querySelectorAll("input")) checkbox.checked = !disabled.has(checkbox.value);
 }
 
 function updateMcpEditor() {
@@ -340,16 +315,6 @@ function collectPreferences(form, validate = false) {
     const enabledTools = [...toolList.querySelectorAll("input:checked")].map((input) => input.value);
     if (JSON.stringify(enabledTools) !== JSON.stringify([...(settings.enabledTools ?? [])].sort()))
       changes.enabledTools = enabledTools;
-  }
-  if (form === skillsForm && installedSkills) {
-    const previous = new Set(settings.disabledSkills);
-    const disabled = new Set(previous);
-    for (const checkbox of skillList.querySelectorAll("input")) {
-      if (checkbox.checked) disabled.delete(checkbox.value);
-      else disabled.add(checkbox.value);
-    }
-    if (disabled.size !== previous.size || [...disabled].some((id) => !previous.has(id)))
-      changes.disabledSkills = [...disabled].sort();
   }
   if (form === mcpForm) {
     try {
@@ -617,17 +582,6 @@ populateTimeZones();
 renderLiveSettingsLabels();
 refreshSettingsControls();
 void liveWorkspaceReady.then(loadLiveOwner);
-void liveWorkspaceReady.then(async () => {
-  try {
-    ({items:installedSkills} = await liveApi("skills"));
-    document.querySelector("#skills-empty").hidden = installedSkills.length > 0;
-    showSkills();
-  } catch {
-    document.querySelector("#skills-error").hidden = false;
-  } finally {
-    document.querySelector("#skills-loading").hidden = true;
-  }
-});
 
 function prepareLiveRun(run, source, preview) {
   run.live = true;

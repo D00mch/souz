@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { activeStandModelLabels, checkStandConnection, checkStandConnectionDraft, saveStandConnection, standConnectionState } from "./stand-connections.mjs";
 import { souzChats } from "./souz-chat.mjs";
+import { webSearchTool } from "./web-search.mjs";
 
 const panelDir = fileURLToPath(new URL(".", import.meta.url));
 const demoDir = process.env.DEMO_DIR || join(panelDir, "../docs/proposals/admin-panel-demo");
@@ -146,7 +147,6 @@ async function api(request, url) {
     const {items} = await souz(tester, "/v1/me/provider-keys");
     return {providers:keyProviders, configured:items.filter(({configured}) => configured).map(({provider}) => provider)};
   }
-  if (method === "GET" && pathname === "/api/skills") return souz(tester, "/v1/me/skills");
   const provider = pathname.match(/^\/api\/provider-keys\/([a-z_]+)$/)?.[1];
   if (keyProviders.includes(provider)) {
     const path = "/v1/me/provider-keys/" + provider;
@@ -182,7 +182,7 @@ async function api(request, url) {
     if (typeof requestId !== "string" || !uuid.test(requestId) || typeof title !== "string" || title.length > 160)
       throw new RequestError(400, "invalid_chat_request");
     const data = await souz(tester, "/v1/chats", "POST", {
-      userId:tester.id, requestId, clientType:"backend", title,
+      userId:tester.id, requestId, clientType:"backend", title, tools:[webSearchTool],
     });
     await seedHistory(tester, data.chat.id, history);
     return {id:data.chat.id};

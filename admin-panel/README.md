@@ -25,13 +25,13 @@ For provider configuration, see the [backend model and key setup](../README.md#l
 | Model | Souz user settings and encrypted provider keys | Default model, temperature, model request timeout and provider access |
 | Agent | Souz user settings | Locale, time zone and optional system prompt |
 | Tools | Souz user settings | Enabled built-in and plugin tools and their few-shot examples |
-| Skills | Runtime Skill storage and Souz user settings | Installed file bundles, descriptions and per-user enablement |
+| Skills | Panel configuration | Lists the Polza web search supplied by the panel |
 | MCP | Souz user settings | Remote MCP server configuration |
 | Messages | Souz user settings | Tool events, streaming, narration and intermediate messages |
 
 The shared settings footer saves edits across tabs in one user settings request and persists the chosen theme in the browser. Discard changes restores the last saved settings and theme. Provider key management has dedicated actions.
 
-Install an approved Skills archive on a local Compose backend with the following command from the repository root. Existing bundles are retained. The imported bundles are available in the local runtime store. **Settings → Skills** lists them and saves enablement for the selected user. Changes apply when Souz creates a new execution runtime.
+To provision file-based Skills for a local Compose backend, install an approved archive from the repository root. Existing bundles are retained. The panel's Skills tab lists its own client capability.
 
 ```bash
 bash admin-panel/install-skills.sh /path/to/skills.zip docker compose --env-file /path/to/private.env -p souz -f compose.yaml -f admin-panel/compose.yaml
@@ -51,7 +51,9 @@ On the first visit, select **Enter demo profile** to enter as the configured tes
 
 **Budget report** exercises `Calculator`, `NewFile` and `SearchFileContent` over three turns. Run it with scripted replies to calculate the trip budget, save a text report in the user's sandbox, and read the matching line back. It needs a tool-capable model and those built-in tools enabled. The WebSocket trace shows conversation events and client tool requests. Souz records server tool calls separately.
 
-The panel responds to client catalogue discovery with its empty catalogue. Search Skills, client tool providers and delivery channels are configured on the stand. The Kotlin evaluation suite supplies search and delivery fixtures inside its own harness. The inspector highlights requests for device tools when the panel has no tool for the action. [Model scenario tests](../backend/docs/agent-scenario-tests.md)
+**Settings → Skills** lists `polza-web-search`. The panel declares it to Souz as `web.search` on new chats and in client catalogue discovery. The panel server uses the first applied external model at `https://polza.ai/api/v1` and its saved key to call Polza with `web_search_options`. The model must return search annotations with source excerpts. The panel sends the excerpts back through the chat WebSocket for the agent to use. The provider may charge for this request. [Polza Chat Completions](https://github.com/polza-ai/docs/blob/main/gaidy/chat-completions.mdx#дополнительные-параметры)
+
+Delivery channels are configured on the stand. The Kotlin evaluation suite supplies search and delivery fixtures inside its own harness. The inspector highlights requests for device tools when the panel has no tool for the action. [Model scenario tests](../backend/docs/agent-scenario-tests.md)
 
 ## Souz user settings API
 
