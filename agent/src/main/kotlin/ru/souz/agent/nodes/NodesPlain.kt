@@ -1,7 +1,12 @@
 package ru.souz.agent.nodes
 
+import java.util.UUID
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import org.slf4j.LoggerFactory
 import ru.souz.agent.graph.Node
+import ru.souz.agent.runtime.AgentRuntimeEvent
+import ru.souz.agent.runtime.AgentRuntimeEventSink
 import ru.souz.agent.runtime.AgentToolExecutor
 import ru.souz.agent.state.AgentContext
 import ru.souz.llms.LLMMessageRole
@@ -10,6 +15,15 @@ import ru.souz.llms.LLMResponse
 import ru.souz.llms.toSystemPromptMessage
 
 internal object NodesPlain {
+    suspend fun emitToolProgress(response: LLMResponse.Chat.Ok, sink: AgentRuntimeEventSink) {
+        response.choices.forEach { (message) ->
+            if (message.role == LLMMessageRole.assistant && message.content.isNotBlank()) {
+                currentCoroutineContext().ensureActive()
+                sink.emit(AgentRuntimeEvent.AssistantMessage(message.content))
+            }
+        }
+    }
+
     fun inputToHistory(name: String = "Input->History"): Node<String, String> = Node(name) { ctx ->
         val history = ctx.history.ifEmpty { listOf(ctx.systemPrompt.toSystemPromptMessage()) } +
             LLMRequest.Message(LLMMessageRole.user, ctx.input, files = ctx.inputAttachments)
@@ -19,9 +33,7 @@ internal object NodesPlain {
     fun responseToString(
         name: String = "Response -> String",
     ): Node<LLMResponse.Chat.Ok, String> = Node(name) { ctx ->
-        val content = ctx.input.choices
-            .lastOrNull { it.message.content.isNotBlank() }?.message?.content
-            ?: ctx.input.choices.lastOrNull()?.message?.content
+        val content = ctx.input.finalTextOrNull()
             ?: run {
                 LoggerFactory.getLogger(NodesPlain::class.java).warn(
                     "LLM returned no choices; using empty response. model={}, created={}",
@@ -37,6 +49,7 @@ internal object NodesPlain {
         executor: AgentToolExecutor,
         name: String = "toolUse",
     ): Node<LLMResponse.Chat.Ok, String> = Node(name) { ctx ->
+        emitToolProgress(ctx.input, ctx.runtimeEventSink)
         val selection = ctx.replyAttachments.applyReplyFileSelection(executeFunctionCalls(ctx, executor).map { it.message })
         ctx.map(history = ctx.history + selection.messages) { ctx.history.last().content }
             .copy(replyAttachments = selection.files)
@@ -56,7 +69,8 @@ internal object NodesPlain {
                     settings = ctx.settings,
                     functionCall = functionCall,
                     meta = ctx.toolInvocationMeta,
-                    toolCallId = functionsStateId,
+                    // Provider IDs correlate model history and can repeat across children or turns.
+                    toolCallId = ctx.subagentId?.let { "$it:${UUID.randomUUID()}" } ?: functionsStateId,
                     eventSink = ctx.runtimeEventSink,
                 ).copy(functionsStateId = functionsStateId),
             )
@@ -68,3 +82,6 @@ internal object NodesPlain {
         val message: LLMRequest.Message,
     )
 }
+
+internal fun LLMResponse.Chat.Ok.finalTextOrNull(): String? =
+    choices.lastOrNull { it.message.content.isNotBlank() }?.message?.content ?: choices.lastOrNull()?.message?.content

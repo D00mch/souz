@@ -7,6 +7,7 @@ import io.ktor.client.engine.mock.toByteArray
 import io.ktor.client.request.get
 import io.ktor.client.request.patch
 import io.ktor.client.request.post
+import io.ktor.client.request.put
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
@@ -23,13 +24,17 @@ import ru.souz.agent.spi.TaskClassification
 import ru.souz.agent.spi.TaskComplexityClassifier
 import ru.souz.backend.http.BackendHttpRoutes
 import ru.souz.backend.llm.withNamedLlmConfig
+import ru.souz.llms.LLMModel
+import ru.souz.llms.LlmProvider
 import ru.souz.llms.http.ProviderHttpClients
 import ru.souz.llms.http.providerHttpClientDefaults
 import ru.souz.llms.restJsonMapper
 
 class BackendModelRoutingE2eTest {
     @Test
-    fun `default-model turns run on the routed model, fall back when it fails and keep chosen models`() = withNamedLlmConfig(ROUTING_CONFIG) { source ->
+    fun `saved models replace the complex target and explicit request models bypass classification`() = withNamedLlmConfig(
+        ROUTING_CONFIG, environment = mapOf("OPENAI_MODEL" to "legacy-user-model"),
+    ) { source ->
         val children = CopyOnWriteArrayList<String>()
         val http = HttpClient(MockEngine { request ->
             val body = restJsonMapper.readTree(request.body.toByteArray())
@@ -38,6 +43,9 @@ class BackendModelRoutingE2eTest {
             if (model == "lite-model") assertTrue(body.path("tools").isMissingNode, "Simple provider request must omit tools")
             if (last == "Fail over" && model == "strong-model") return@MockEngine respond("overloaded", HttpStatusCode.ServiceUnavailable)
             if (last == "child task") children += model
+            if (model == "user-model" || model == "legacy-user-model") {
+                assertTrue(body.path("tools").any(), "The selected complex model must receive tools")
+            }
             // A parent asked to delegate spawns a child without choosing its model.
             val delegate = last.startsWith("Delegate") && body.path("tools").any { it["function"]["name"].asText() == "SpawnSubagent" }
             val subagentId = runCatching { restJsonMapper.readTree(last)?.get("subagentId")?.asText() }.getOrNull()
@@ -65,33 +73,107 @@ class BackendModelRoutingE2eTest {
             providerClients = ProviderHttpClients(standard = http, openAi = http, mcp = http),
             complexityClassifier = TaskComplexityClassifier { _, _ -> classified.incrementAndGet(); TaskClassification(verdict()) },
         ) {
-            val userId = UUID.randomUUID().toString()
-            client.post(BackendHttpRoutes.ONBOARDING_COMPLETE) { trusted(userId); jsonBody("{}") }
+            val user = UUID.randomUUID().toString()
+            client.post(BackendHttpRoutes.ONBOARDING_COMPLETE) { trusted(user); jsonBody("{}") }
 
-            /** Answer text and the model persisted on the execution. */
-            suspend fun turn(content: String, options: String = ""): Pair<String, String?> {
+            suspend fun turn(
+                content: String,
+                initialModel: String = "default-chat",
+                requestModel: String? = null,
+                userId: String = user,
+            ): Pair<String, String?> {
+                val before = classified.get()
                 val chatId = createPublicChat(userId, requestId = content)
+                val options = requestModel?.let { ""","options":{"model":"$it"}""" }.orEmpty()
                 client.post(BackendHttpRoutes.chatMessages(chatId)) { trusted(userId); jsonBody("""{"content":"$content"$options}""") }
                 val answer = eventually("$content answered") {
                     client.get(BackendHttpRoutes.chatMessages(chatId)) { trusted(userId) }.jsonBody()["items"]
                         .last()["content"].asText().takeIf { it.endsWith(" answer") }
                 }
-                return answer to backend.executionRepository.listByChat(userId, UUID.fromString(chatId)).single().model
+                val events = client.get(BackendHttpRoutes.chatEvents(chatId)) { trusted(userId) }.jsonBody()["items"]
+                val started = events.single { it["type"].asText() == "execution.started" }["payload"]
+                assertEquals(requestModel ?: initialModel, started["model"].asText(), content)
+                assertEquals(LlmProvider.OPENAI.name, started["provider"].asText(), content)
+                assertEquals(if (requestModel == null) 1 else 0, classified.get() - before, content)
+                val execution = backend.executionRepository.listByChat(userId, UUID.fromString(chatId)).single()
+                assertEquals(LlmProvider.OPENAI, execution.provider)
+                return answer to execution.model
+            }
+
+            suspend fun assertSavedRoutes(label: String, model: String, complex: Pair<String, String>, userId: String = user) {
+                val response = client.patch(BackendHttpRoutes.SETTINGS) { trusted(userId); jsonBody("""{"defaultModel":"$model"}""") }
+                assertEquals(HttpStatusCode.OK, response.status)
+                verdict = { false }
+                assertEquals("lite-model answer" to "route-lite", turn("$label simple", model, userId = userId))
+                verdict = { true }
+                assertEquals(complex, turn("$label complex", model, userId = userId))
             }
 
             assertEquals("lite-model answer" to "route-lite", turn("Delegate a simple task"))
             verdict = { true }
             assertEquals("strong-model answer" to "route-strong", turn("Delegate a complex task"))
-            // The first configured model is the only accessible entry of the default-model order.
-            assertEquals("default-model answer" to "route-strong", turn("Fail over"))
             verdict = { error("Jev unavailable") }
             assertEquals("default-model answer" to "default-chat", turn("Anything"))
             assertEquals(listOf("strong-model"), children)
 
-            assertEquals("default-model answer" to "default-chat", turn("Explicit", ""","options":{"model":"default-chat"}"""))
-            client.patch(BackendHttpRoutes.SETTINGS) { trusted(userId); jsonBody("""{"defaultModel":"route-strong"}""") }
-            assertEquals("strong-model answer" to "route-strong", turn("Chosen"))
-            assertEquals(4, classified.get())
+            assertEquals("default-model answer" to "default-chat", turn("Explicit", requestModel = "default-chat"))
+
+            assertSavedRoutes("Saved", "route-user", "user-model answer" to "route-user")
+            verdict = { error("Jev unavailable") }
+            assertEquals("user-model answer" to "route-user", turn("Saved fallback", "route-user"))
+            assertEquals("default-model answer" to "default-chat", turn("Explicit over saved", "route-user", "default-chat"))
+
+            assertSavedRoutes("Reset", "default-chat", "strong-model answer" to "route-strong")
+
+            val keyOwner = UUID.randomUUID().toString()
+            val key = client.put(BackendHttpRoutes.providerKey("openai")) { trusted(keyOwner); jsonBody("""{"apiKey":"user-openai-key"}""") }
+            assertEquals(HttpStatusCode.OK, key.status)
+            client.post(BackendHttpRoutes.ONBOARDING_COMPLETE) { trusted(keyOwner); jsonBody("{}") }
+            val custom = LLMModel.OpenAICompatibleCustom.alias
+            assertEquals("strong-model answer" to "route-strong", turn("Inherited complex", custom, userId = keyOwner))
+            assertSavedRoutes("Legacy", custom, "legacy-user-model answer" to custom, keyOwner)
+
+            // A provider failure keeps the selected route in the execution record.
+            assertEquals("default-model answer" to "route-strong", turn("Fail over"))
+        }
+    }
+
+    @Test
+    fun `classifier failure preserves the custom selector when its provider ID matches the simple route`() {
+        val modelId = LLMModel.OpenAIGpt5Mini.alias
+        val custom = LLMModel.OpenAICompatibleCustom.alias
+        withNamedLlmConfig(
+            """{"routing":{"simple":{"model":"$modelId"},"complex":{"model":"${E2E_MODEL.alias}"}}}""",
+            environment = mapOf("OPENAI_MODEL" to modelId, "OPENAI_API_KEY" to "test-key"),
+        ) { source ->
+            val http = HttpClient(MockEngine { request ->
+                val body = restJsonMapper.readTree(request.body.toByteArray())
+                val mode = if (body.path("tools").any()) "with tools" else "without tools"
+                val answer = "${body["model"].asText()} $mode"
+                respond(
+                    """{"choices":[{"index":0,"message":{"role":"assistant","content":"$answer"},"finish_reason":"stop"}],"created":1}""",
+                    headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                )
+            }) { providerHttpClientDefaults() }
+            val classified = AtomicInteger()
+            backendE2eTest(
+                "e2e_custom_fallback", settingsSource = source,
+                providerClients = ProviderHttpClients(standard = http, openAi = http, mcp = http),
+                complexityClassifier = TaskComplexityClassifier { _, _ -> classified.incrementAndGet(); error("Jev unavailable") },
+            ) {
+                val user = UUID.randomUUID().toString()
+                val setup = client.post(BackendHttpRoutes.ONBOARDING_COMPLETE) { trusted(user); jsonBody("""{"defaultModel":"$custom"}""") }
+                assertEquals(HttpStatusCode.OK, setup.status)
+                val chat = createPublicChat(user)
+                val sent = client.post(BackendHttpRoutes.chatMessages(chat)) { trusted(user); jsonBody("""{"content":"Fallback"}""") }
+                backend.awaitExecution(UUID.fromString(sent.jsonBody().at("/execution/id").asText()))
+                val messages = client.get(BackendHttpRoutes.chatMessages(chat)) { trusted(user) }.jsonBody()["items"]
+                assertEquals("$modelId with tools", messages.last()["content"].asText())
+                assertEquals(1, classified.get())
+                val execution = backend.executionRepository.listByChat(user, UUID.fromString(chat)).single()
+                assertEquals(LlmProvider.OPENAI, execution.provider)
+                assertEquals(custom, execution.model)
+            }
         }
     }
 
@@ -154,7 +236,8 @@ class BackendModelRoutingE2eTest {
           "models": {
             "default-chat": {"connection":"router", "modelId":"default-model"},
             "route-lite": {"connection":"router", "modelId":"lite-model"},
-            "route-strong": {"connection":"router", "modelId":"strong-model"}
+            "route-strong": {"connection":"router", "modelId":"strong-model"},
+            "route-user": {"connection":"router", "modelId":"user-model"}
           },
           "routing": {"simple": {"model":"route-lite"}, "complex": {"model":"route-strong"}}
         }"""
