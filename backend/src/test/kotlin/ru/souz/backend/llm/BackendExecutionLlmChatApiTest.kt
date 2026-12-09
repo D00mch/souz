@@ -39,6 +39,10 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import ru.souz.ToolLoopGraphBasedAgent
+import ru.souz.agent.state.AgentContext
+import ru.souz.agent.state.AgentSettings
+import ru.souz.agent.state.AgentTools
 import ru.souz.backend.app.BackendLlmLimits
 import ru.souz.backend.settings.service.BackendSettingsProvider
 import ru.souz.backend.settings.service.MapBackendServerPreferenceStore
@@ -70,6 +74,7 @@ import ru.souz.llms.LLMMessageRole
 import ru.souz.llms.LLMModel
 import ru.souz.llms.LLMRequest
 import ru.souz.llms.LLMResponse
+import ru.souz.llms.LLMToolSetup
 import ru.souz.llms.LlmProvider
 import ru.souz.llms.codex.CodexOAuthService
 import ru.souz.llms.http.ProviderHttpClients
@@ -432,7 +437,7 @@ class BackendExecutionLlmChatApiTest {
     @Test
     fun `dedicated vision uses its own model retries and accounting without the text cascade or S3`() = runTest {
         val requests = mutableListOf<LLMRequest.Chat>()
-        var failure: Int? = 429
+        var failure: Int? = 503
         var cancel = false
         val input = VisionInput(listOf(ImageSource.read(pixels)), "read the label")
         facadeFixture(
@@ -464,7 +469,7 @@ class BackendExecutionLlmChatApiTest {
                 assertTrue(it.functions.isEmpty())
             }
             assertEquals(usage(7, 3, 10, 0), fixture.api.cumulativeUsage())
-            failure = 503
+            failure = 500
             assertFailsWith<IllegalStateException> { fixture.api.visionGateway.analyze(input) }
             assertEquals(3, requests.size, "Vision failure must not call a text-model fallback")
             cancel = true
@@ -605,7 +610,7 @@ class BackendExecutionLlmChatApiTest {
         val switched = listOf(primary, fallback)
         val kept = listOf(primary)
         for ((status, attempts) in listOf(
-            -1 to switched, 500 to switched, 401 to switched, 402 to switched, 403 to switched, 408 to switched,
+            -1 to switched, 500 to switched, 503 to switched, 401 to switched, 402 to switched, 403 to switched, 408 to switched,
             429 to listOf(primary, primary, fallback), 400 to kept, 404 to kept, 413 to kept, 422 to kept,
         )) {
             val calls = mutableListOf<String>()
@@ -1261,6 +1266,85 @@ class BackendExecutionLlmChatApiTest {
     }
 
     @Test
+    fun `Codex retries the request following a completed tool once`() = runTest {
+        for (streaming in listOf(false, true)) {
+            val tool = RecordingTool()
+            val requests = mutableListOf<JsonNode>()
+            val http = HttpClient(MockEngine { request ->
+                requests.add(restJsonMapper.readTree(request.body.toByteArray()))
+                if (requests.size == 2) {
+                    if (!streaming) return@MockEngine respond("busy", HttpStatusCode.ServiceUnavailable)
+                    return@MockEngine respond("""data: {"type":"error","code":"server_is_overloaded"}""" + "\n\n")
+                }
+                val item = if (requests.size == 1) {
+                    """{"type":"function_call","name":"Record","call_id":"call_1","arguments":"{}"}"""
+                } else {
+                    """{"type":"message","content":[{"type":"output_text","text":"done"}]}"""
+                }
+                respond("""data: {"type":"response.output_item.done","item":$item}""" + "\n\n" +
+                    """data: {"type":"response.completed"}""" + "\n\n")
+            }) { providerHttpClientDefaults() }
+            val settings = LlmSettingsStub().apply {
+                useStreaming = streaming
+                codexAccessToken = "test-token"
+                codexExpiresAt = Long.MAX_VALUE
+            }
+            facadeFixture(client = http, settingsProvider = settings, providerApiOverride = null,
+                retryPolicy = BackendProviderRetryPolicy(max429Retries = 1)).use { fixture ->
+                val context = AgentContext(input = "record", history = emptyList(), activeTools = listOf(tool.fn), systemPrompt = "Test",
+                    settings = AgentSettings("test-model", LlmProvider.CODEX, 0f, AgentTools(listOf(tool))))
+                assertEquals("done", ToolLoopGraphBasedAgent(fixture.api, settings).execute(context).output)
+                assertEquals(1, tool.calls)
+                assertEquals(3, requests.size)
+                assertEquals("function_call_output", requests[1]["input"].last()["type"].asText())
+                assertEquals(requests[1], requests[2])
+            }
+        }
+    }
+
+    @Test
+    fun `429 and Codex 503 share one cancellable retry budget`() = runTest {
+        for (streaming in listOf(false, true)) {
+            val request = chat(LLMModel.CodexGpt61Sol.alias)
+            val busy = LLMResponse.Chat.Error(503, "busy")
+            var calls = 0
+            fun failure() = if (++calls == 1) LLMResponse.Chat.Error(429, "retry") else busy
+            facadeFixture(
+                retryPolicy = BackendProviderRetryPolicy(max429Retries = 1, backoffBaseMs = 5),
+                delayMillis = { wait ->
+                    assertEquals(5L, wait)
+                    delay(wait)
+                },
+                providerApiOverride = { StubChatApi(message = { failure() }, stream = { flowOf(failure()) }) },
+            ).use { fixture ->
+                suspend fun call() = if (streaming) fixture.api.messageStream(request).toList().single() else fixture.api.message(request)
+                assertEquals(busy, call())
+                assertEquals(2, calls)
+                val pending = async { call() }
+                testScheduler.runCurrent()
+                assertFalse(pending.isCompleted)
+                pending.cancelAndJoin()
+                assertEquals(3, calls)
+            }
+        }
+    }
+
+    @Test
+    fun `Codex 503 after a published stream result is delivered once`() = runTest {
+        val model = LLMModel.CodexGpt61Sol.alias
+        val partial = ok(model, usage(2, 1, 3, 0))
+        val busy = LLMResponse.Chat.Error(503, "busy")
+        facadeFixture(
+            retryPolicy = BackendProviderRetryPolicy(max429Retries = 1),
+            delayMillis = { error("Retried after output") },
+            providerApiOverride = { StubChatApi(stream = { flowOf(partial, busy) }) },
+        ).use { fixture ->
+            assertEquals(listOf(partial, busy), fixture.api.messageStream(chat(model)).toList())
+            assertEquals(partial.usage, fixture.api.cumulativeUsage())
+        }
+    }
+
+    @Test
     fun `stream retries preserve cumulative usage and propagate cancellation without buffering`() = runTest {
         var streamRequests = 0
         var completedUpstreamEmits = 0
@@ -1310,6 +1394,15 @@ class BackendExecutionLlmChatApiTest {
             assertEquals(1.0, registry.get("souz.llm.requests").tags(*tags, "outcome", "cancelled").counter().count())
             assertEquals(5.0, registry.get("souz.llm.tokens").tags(*tags, "direction", "input").counter().count())
         }
+    }
+}
+
+private class RecordingTool : LLMToolSetup {
+    var calls = 0
+    override val fn = LLMRequest.Function("Record", "Record once", LLMRequest.Parameters("object", emptyMap()))
+    override suspend fun invoke(functionCall: LLMResponse.FunctionCall): LLMRequest.Message {
+        calls++
+        return LLMRequest.Message(LLMMessageRole.function, "recorded", name = fn.name)
     }
 }
 

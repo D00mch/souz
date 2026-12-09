@@ -15,6 +15,8 @@ Finalize in a non-cancellable scope. Fence the commit against cancellation and l
 - Advance `basedOnMessageSeq` only through input the runtime has observed. Load the durable gap through the execute trigger. Client history enters the session with the submit that claims it. History inserted before a terminal assistant row enters the session after that saved response. [Session cursor](../src/main/kotlin/ru/souz/backend/agent/runtime/conversation/BackendConversationRuntime.kt) · [History ordering test](../src/test/kotlin/ru/souz/backend/e2e/BackendPublicHistoryContractE2eTest.kt)
 - Keep nested model calls in the execution's credential, timeout, and usage scope. Preserve explicit routes and reject unsupported providers at selection and dispatch. Unary fallback is limited to accessible models after provider failures. Keep user-key failures user-scoped. Streaming and dedicated summary calls stay on their selected models. [Provider fallback](../src/main/kotlin/ru/souz/backend/llm/BackendExecutionLlmChatApi.kt) · [Provider transport lifecycle](../../sharedLogic/docs/provider-http-lifecycle.md)
 
+A provider call retries HTTP 429 and Codex 503 (including the SSE code `server_is_overloaded`) within the same `SOUZ_BACKEND_PROVIDER_MAX_429_RETRIES` budget and backoff. Streaming retries stop at the first emitted result. Each retry repeats only the current model request with its existing tool history.
+
 ### Live and replayed events
 
 - Keep proxy `message.delta` live-only. Follow the [public delivery contract](../../docs/public-souz-contract/README.md#delivery-and-retries) and [attachment snapshot rules](attachments.md#websocket-transport) for public replay.
