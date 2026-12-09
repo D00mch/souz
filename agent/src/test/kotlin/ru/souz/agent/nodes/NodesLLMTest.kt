@@ -18,9 +18,11 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.job
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 import ru.souz.agent.AgentStreamChunk
 import ru.souz.agent.ActiveRunInput
@@ -212,12 +214,9 @@ class NodesLLMTest {
                     }
                 }
                 val nodes = NodesLLM(api, mockk { every { useStreaming } returns streaming })
-                val graph = buildGraph<String, LLMResponse.Chat> {
-                    nodeInput.edgeTo(SteerableChatNode(nodes, ActiveRunInputController())).edgeTo(nodeFinish)
-                }
 
                 val thrown =
-                    assertFailsWith(failure::class) { graph.start(context(emptyList(), recordingSink(events))) }
+                    assertFailsWith(failure::class) { chatGraph(nodes).start(context(emptyList(), recordingSink(events))) }
                 if (failure !is CancellationException) {
                     assertEquals(failure.message, thrown.message)
                 }
@@ -271,10 +270,7 @@ class NodesLLMTest {
             }
         }
         val nodes = NodesLLM(api, mockk { every { useStreaming } returns true })
-        val graph = buildGraph<String, LLMResponse.Chat> {
-            nodeInput.edgeTo(SteerableChatNode(nodes, ActiveRunInputController())).edgeTo(nodeFinish)
-        }
-        val result = graph.start(context(emptyList(), recordingSink(events)))
+        val result = chatGraph(nodes).start(context(emptyList(), recordingSink(events)))
         assertEquals(2, attempts)
         assertEquals(1, events.count { it is AgentRuntimeEvent.InitialWait })
         assertEquals(listOf("Let me check", "Second"), events.filterIsInstance<AgentRuntimeEvent.AssistantMessage>().map { it.content })
@@ -305,46 +301,57 @@ class NodesLLMTest {
         assertTrue(calls.single().isSummarization)
     }
 
-    @Test
-    fun `routing holds the simple stream until the classifier decides and keeps the chosen model`() = runTest {
-        val cases = listOf<Pair<() -> Boolean, String>>({ false } to "simple", { true } to "complex", { error("Jev down") } to "test-model")
-        for ((verdict, chosen) in cases) {
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `routing publishes only the validated answer and keeps the chosen model`(streaming: Boolean) = runTest {
+        val signals = listOf("structured", "finish-reason", "<｜｜DSML｜｜ calls>", "<|DSML|function_calls>", "<｜DSML｜invoke name=\"work\">")
+        val routes = listOf("simple" to "simple", "complex" to "complex", "fallback" to "test-model") +
+            signals.map { it to "complex" }
+        for ((case, chosen) in routes) {
             val events = mutableListOf<AgentRuntimeEvent>()
             val requests = mutableListOf<LLMRequest.Chat>()
-            val simpleStreamed = CompletableDeferred<Unit>()
-            val api = mockk<LLMChatAPI> {
-                coEvery { messageStream(any()) } answers {
-                    val request = firstArg<LLMRequest.Chat>().also { requests += it }
-                    flow {
-                        emit(block(0, "${request.model} answer"))
-                        if (request.model == "simple") {
-                            simpleStreamed.complete(Unit)
-                            if (chosen != "simple") awaitCancellation()
-                        }
-                    }
-                }
+            val simpleStarted = CompletableDeferred<Unit>()
+            val api = routingApi { request ->
+                requests += request
+                if (requests.size == 1) {
+                    assertEquals("simple", request.model)
+                    assertFalse(request.stream)
+                    simpleStarted.complete(Unit)
+                    if (case == "complex") throw LLMException(LLMResponse.Chat.Error(503, "unused speculative failure"))
+                    if (case == "fallback") awaitCancellation()
+                    // An earlier choice can veto an otherwise clean final answer.
+                    val first = block(0, "Draft $case", tool = case == "structured",
+                        finishReason = LLMResponse.FinishReason.function_call.takeIf { case == "finish-reason" })
+                    first.copy(choices = first.choices + block(1, "simple answer").choices)
+                } else block(0, "${request.model} answer")
             }
             val classifier = TaskComplexityClassifier { request, capabilities ->
                 assertEquals(listOf("system", "Prompt"), request.messages.map { it.content })
                 assertEquals(mapOf("application.action" to "Perform a saved action"), capabilities)
                 assertEquals(emptyList(), request.functions)
-                simpleStreamed.await()
+                if (case == "fallback") simpleStarted.await()
+                else currentCoroutineContext().job.children.singleOrNull()?.join()
                 assertEquals(emptyList(), events)
-                TaskClassification(complex = verdict(), waitCategory = "travel")
+                if (case == "fallback") error("Jev down")
+                TaskClassification(complex = case == "complex", waitCategory = "travel")
             }
-            val nodes = NodesLLM(api, mockk { every { useStreaming } returns true }, conversationInstructions = { "Be brief." },
+            val nodes = NodesLLM(api, mockk { every { useStreaming } returns streaming }, conversationInstructions = { "Be brief." },
                 complexityClassifier = classifier, routedTools = { listOf(testTool(it.model)) })
             val prompt = LLMRequest.Message(LLMMessageRole.user, "Prompt",
                 files = listOf(FileContent("image", "image.png", "image/png", 100)))
             val context = context(listOf(SYSTEM, INJECTED, prompt), recordingSink(events), activeExchangeStartIndex = 1)
-            val result = nodes.chat().execute(context.copy(settings = context.settings.copy(routing = ROUTING),
+            val firstChunk = if (streaming) async(start = CoroutineStart.UNDISPATCHED) { nodes.sideEffects.first() } else null
+            val result = nodes.chat(streamRevision = 7L).execute(context.copy(settings = context.settings.copy(routing = ROUTING),
                 routingCapabilities = mapOf("application.action" to "Perform a saved action")), runtime())
 
-            assertEquals("$chosen answer", (result.input as LLMResponse.Chat.Ok).choices.single().message.content)
+            if (firstChunk != null) assertEquals(AgentStreamChunk("$chosen answer", 7L), firstChunk.await())
+            assertEquals("$chosen answer", result.history.last().content)
+            if (chosen != "simple") assertEquals(context.history + result.history.last(), result.history)
             assertEquals<List<AgentRuntimeEvent>>(listOfNotNull(
                 AgentRuntimeEvent.InitialWait("travel".takeIf { chosen == "complex" }).takeIf { chosen != "simple" },
-                AgentRuntimeEvent.LlmMessageDelta("$chosen answer")), events)
+                AgentRuntimeEvent.LlmMessageDelta("$chosen answer").takeIf { streaming }), events)
             assertEquals(listOf("simple", chosen).distinct(), requests.map { it.model })
+            assertTrue(requests.all { it.stream == (streaming && it.model != "simple") })
             // The simple model retains context but has no tool capabilities.
             assertTrue(requests.all { it.messages.first().content == "system\n\nBe brief." && it.maxTokens == CHAT_MAX_OUTPUT_TOKENS })
             assertEquals(requests.map { if (it.model == "simple") emptyList() else listOf(it.model) }, requests.map { request -> request.functions.map { it.name } })
@@ -359,53 +366,93 @@ class NodesLLMTest {
         }
     }
 
-    @Test
-    fun `complex routing continues after the speculative call fails`() = runTest {
-        val api = mockk<LLMChatAPI> {
-            coEvery { message(match { it.model == "simple" }) } throws LLMException(LLMResponse.Chat.Error(503, "Provider failure"))
-            coEvery { message(match { it.model == "complex" }) } returns block(0, "complex answer")
+    @ParameterizedTest
+    @ValueSource(strings = ["classifier", "simple", "complex", "parent"])
+    fun `routing propagates cancellation without fallback`(source: String) = runTest {
+        val started = CompletableDeferred<Unit>()
+        var firstTurn = true
+        val api = routingApi { request ->
+            started.complete(Unit)
+            if (firstTurn && source == "parent") awaitCancellation()
+            if (firstTurn && request.model == source) throw CancellationException(source)
+            block(0, "answer", tool = firstTurn && source == "complex")
         }
-        val classifier = TaskComplexityClassifier { _, _ ->
-            val speculative = currentCoroutineContext().job.children.single()
-            speculative.join()
-            assertTrue(speculative.isCancelled)
-            TaskClassification(complex = true)
-        }
-        val nodes = NodesLLM(api, mockk { every { useStreaming } returns false }, complexityClassifier = classifier)
-        val ctx = context(activeTurn())
+        val nodes = NodesLLM(api, mockk { every { useStreaming } returns false }, complexityClassifier = { _, _ ->
+            started.await()
+            if (firstTurn && source == "classifier") throw CancellationException(source)
+            TaskClassification(false)
+        })
+        val ctx = context(activeTurn()).let { it.copy(settings = it.settings.copy(routing = ROUTING)) }
+        val job = async { nodes.chat(streamRevision = 7L).execute(ctx, runtime()) }
+        started.await()
+        if (source == "parent") job.cancel(CancellationException(source))
+        assertEquals(source, assertFailsWith<CancellationException> { job.await() }.message)
+        coVerify(exactly = 0) { api.message(match { it.model == "test-model" }) }
 
-        val result = nodes.chat().execute(ctx.copy(settings = ctx.settings.copy(routing = ROUTING)), runtime())
-
-        assertEquals("complex", result.settings.model)
-        assertEquals("complex answer", result.history.last().content)
+        firstTurn = false
+        assertEquals("simple", nodes.chat(streamRevision = 8L).execute(ctx, runtime()).settings.model)
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["simple", "complex", "test-model"])
-    fun `oversized routed input waits for classification before compacting once`(chosen: String) = runTest {
-        val calls = mutableListOf<LLMRequest.Chat>()
-        val api = mockk<LLMChatAPI> {
-            coEvery { message(capture(calls)) } returns block(0, "answer")
-        }
-        val classifier = TaskComplexityClassifier { _, _ ->
-            assertTrue(currentCoroutineContext().job.children.none(), "Oversized input should wait for classification.")
-            if (chosen == "test-model") error("Jev down")
-            TaskClassification(complex = chosen == "complex")
-        }
+    @CsvSource("simple,simple", "complex,complex", "test-model,test-model", "escalate,simple", "escalate,complex")
+    fun `routed calls compact once even when escalation retries`(route: String, summaryModel: String) = runTest {
+        val escalate = route == "escalate"
+        val simpleFits = escalate && summaryModel == "complex"
         val instructions = "Style ".repeat(800)
-        val nodes = NodesLLM(api, mockk { every { useStreaming } returns false },
-            conversationInstructions = { instructions }, complexityClassifier = classifier)
         val completed = listOf(SYSTEM) + exchange("x".repeat(48_000))
         val active = activeTurn().map { it.copy(files = if (it.role == LLMMessageRole.function)
             listOf(FileContent("image", "image.png", "image/png", 100)) else emptyList()) }
         val ctx = context(completed + active, activeExchangeStartIndex = completed.size)
         val request = ctx.toChatRequest(ctx.history, CHAT_MAX_OUTPUT_TOKENS).withFileReferences()
+        val prepared = request.withConversationInstructions(instructions)
         assertFalse(request.exceedsContextBudget(ctx.settings.contextSize))
-        assertTrue(request.withConversationInstructions(instructions).exceedsContextBudget(ctx.settings.contextSize))
+        assertTrue(prepared.exceedsContextBudget(ctx.settings.contextSize))
+        val budget = if (simpleFits) kotlin.math.ceil(prepared.estimatedInputTokens() / 0.8).toInt() else ctx.settings.contextSize
 
-        nodes.chat().execute(ctx.copy(settings = ctx.settings.copy(routing = ROUTING)), runtime())
+        for (streaming in listOf(false, true)) {
+            val calls = mutableListOf<LLMRequest.Chat>()
+            val events = mutableListOf<AgentRuntimeEvent>()
+            val api = routingApi { call ->
+                calls += call
+                when {
+                    call.isSummarization -> block(0, "summary")
+                    escalate && call.model == "simple" -> block(0, "discarded", tool = true)
+                    escalate && calls.count { it.model == "complex" && !it.isSummarization } == 1 ->
+                        throw LLMException(LLMResponse.Chat.Error(503, "retry"))
+                    else -> block(0, "answer")
+                }
+            }
+            val classifier = TaskComplexityClassifier { _, _ ->
+                if (!simpleFits) assertTrue(currentCoroutineContext().job.children.none())
+                if (route == "test-model") error("Jev down")
+                TaskClassification(complex = route == "complex", waitCategory = "travel")
+            }
+            val nodes = NodesLLM(api, mockk { every { useStreaming } returns streaming },
+                conversationInstructions = { if (calls.isEmpty()) instructions else "changed instructions" },
+                complexityClassifier = classifier, routedTools = { listOf(testTool(it.model)) })
+            val result = chatGraph(nodes).start(ctx.copy(settings = ctx.settings.copy(routing = ROUTING, contextSize = budget),
+                runtimeEventSink = recordingSink(events)))
 
-        assertEquals(listOf(chosen to true, chosen to false), calls.map { it.model to it.isSummarization })
+            assertEquals(summaryModel, calls.single { it.isSummarization }.model)
+            val chats = calls.filterNot { it.isSummarization }
+            assertEquals(if (escalate) listOf("simple", "complex", "complex") else listOf(route), chats.map { it.model })
+            if (escalate) assertEquals(chats[1], chats[2])
+            assertTrue(chats.last().messages.any { "summary" in it.content })
+            assertEquals(active, result.history.drop(result.activeExchangeStartIndex).dropLast(1))
+            assertTrue(result.history.none { it.content == "discarded" })
+            val wait = AgentRuntimeEvent.InitialWait("travel".takeUnless { route == "test-model" })
+            assertEquals(listOfNotNull(wait.takeUnless { route == "simple" },
+                AgentRuntimeEvent.LlmMessageDelta("answer").takeIf { streaming }), events)
+        }
+    }
+
+    private fun chatGraph(nodes: NodesLLM) = buildGraph<String, LLMResponse.Chat> {
+        nodeInput.edgeTo(SteerableChatNode(nodes, ActiveRunInputController())).edgeTo(nodeFinish)
+    }
+
+    private fun routingApi(reply: suspend (LLMRequest.Chat) -> LLMResponse.Chat): LLMChatAPI = mockk {
+        coEvery { message(match { !it.stream }) } coAnswers { reply(firstArg()) }
+        coEvery { messageStream(match { it.stream }) } coAnswers { flowOf(reply(firstArg())) }
     }
 
     private fun exchange(prompt: String) = listOf(
