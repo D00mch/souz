@@ -37,6 +37,7 @@ import ru.souz.agent.state.AgentSettings
 import ru.souz.agent.state.AgentTools
 import ru.souz.backend.app.BackendLlmLimits
 import ru.souz.backend.settings.service.BackendSettingsProvider
+import ru.souz.backend.settings.service.MapBackendConfigSource
 import ru.souz.backend.settings.service.MapBackendServerPreferenceStore
 import ru.souz.backend.config.NamedLlmConfig
 import ru.souz.backend.config.NamedLlmModel
@@ -545,25 +546,31 @@ class BackendExecutionLlmChatApiTest {
     }
 
     @Test
-    fun `dedicated summarization resolves its model endpoint and credentials before dispatch`() = runTest {
+    fun `child compaction uses the configured summary endpoint credentials and output budget`() = runTest {
         val requests = mutableListOf<CapturedRequest>()
-        val settings = LlmSettingsStub().apply {
-            openaiSummarizationModel = "Summary/Deployment"
-            openaiSummarizationBaseUrl = "https://summary.test/v1"
-            openaiSummarizationApiKey = "summary-key"
-            openaiSummarizationParameters = """{"model":"ignored","max_tokens":512,"max_completion_tokens":512}"""
-        }
+        val settings = BackendSettingsProvider(MapBackendServerPreferenceStore(), MapBackendConfigSource(mapOf(
+            "CONTEXT_SIZE" to "24000",
+            "SUMMARIZATION_MAX_OUTPUT_TOKENS" to "3072",
+            "OPENAI_SUMMARIZATION_MODEL" to "Summary/Deployment",
+            "OPENAI_SUMMARIZATION_BASE_URL" to "https://summary.test/v1",
+            "OPENAI_SUMMARIZATION_API_KEY" to "summary-key",
+            "OPENAI_SUMMARIZATION_PARAMETERS" to """{"model":"ignored","max_tokens":512,"max_completion_tokens":512}""",
+        )))
         facadeFixture(settingsProvider = settings, providerApiOverride = null, client = recordingClient(requests)).use { fixture ->
-            val request = chat("Parent/Deployment").copy(provider = LlmProvider.ANTHROPIC, isSummarization = true, maxTokens = 1024)
-            assertIs<LLMResponse.Chat.Ok>(fixture.api.message(request))
-            val outbound = requests.single()
-            assertEquals("https://summary.test/v1/chat/completions", outbound.url)
-            assertEquals("Bearer summary-key", outbound.authorization)
-            assertEquals("Summary/Deployment", outbound.body["model"].asText())
-            assertEquals(1024, outbound.body["max_completion_tokens"].asInt())
-            assertFalse(outbound.body.has("max_tokens"))
-            assertEquals(0, fixture.credentialResolver.calls.get())
-            assertEquals(usage(1, 1, 2, 0), fixture.api.cumulativeUsage())
+            val context = AgentContext(input = "new ".repeat(3_500), activeTools = emptyList(), systemPrompt = "Test",
+                history = listOf(LLMRequest.Message(LLMMessageRole.assistant, "old ".repeat(16_000))),
+                settings = AgentSettings("Child/Deployment", LlmProvider.QWEN, 0f, emptyMap(), settings.contextSize))
+            assertEquals("ok", ToolLoopGraphBasedAgent(fixture.api, settings).execute(context).output)
+            val (summary, chat) = requests
+            assertEquals("https://summary.test/v1/chat/completions", summary.url)
+            assertEquals("Bearer summary-key", summary.authorization)
+            assertEquals("Summary/Deployment", summary.body["model"].asText())
+            assertEquals(3_072, summary.body["max_completion_tokens"].asInt())
+            assertFalse(summary.body.has("max_tokens"))
+            assertEquals(4_096, chat.body["max_tokens"].asInt())
+            assertEquals("Child/Deployment", chat.body["model"].asText())
+            assertEquals(1, fixture.credentialResolver.calls.get())
+            assertEquals(usage(2, 2, 4, 0), fixture.api.cumulativeUsage())
             assertEquals(1.0, fixture.metrics.registry.get("souz.llm.requests")
                 .tags("provider", "openai", "model", "other", "outcome", "success").counter().count())
         }
@@ -1066,5 +1073,6 @@ private fun usage(
 ): LLMResponse.Usage = LLMResponse.Usage(prompt, completion, total, precached)
 
 private const val OPENAI_CHAT_RESPONSE =
-    """{"choices":[],"created":0,"model":"provider-summary-model",""" +
+    """{"choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],""" +
+        """"created":0,"model":"provider-summary-model",""" +
         """"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}"""

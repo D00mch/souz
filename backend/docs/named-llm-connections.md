@@ -36,7 +36,7 @@ The optional `reasoningEfforts` map supplies nonblank effort strings for built-i
 
 `CONTEXT_SIZE` is the single server context window for conversation, subagents and summaries (default `125000`). Startup rejects values that are not integers of at least `24000` tokens. All configured models must support that window; no model-specific effective window is calculated. Users and HTTP request options cannot override it, and continuations use the running server value.
 
-See [input limits and compaction](../../agent/docs/skills-oriented-graph.md#context-budget-and-compaction). The runtime's summary output cap takes precedence over `OPENAI_SUMMARIZATION_PARAMETERS`.
+Set `SUMMARIZATION_MAX_OUTPUT_TOKENS` to limit summary output for both parent and child agents. The backend reads the environment variable or JVM property at startup (environment first), defaults to `2048`, and requires a positive integer. This cap takes precedence over `OPENAI_SUMMARIZATION_PARAMETERS`. Conversation output keeps its 4,096-token limit. Both use the same [input budget](../../agent/docs/skills-oriented-graph.md#context-budget-and-compaction).
 
 Use unique, case-sensitive names distinct from built-in selectors, legacy subagent IDs and `OPENAI_MODEL`. Keep secrets in the environment. Different connections can serve identical upstream IDs with separate server keys. A user's legacy OpenAI key cannot override a named connection. Embeddings keep their own provider configuration. [Request routing](../src/main/kotlin/ru/souz/backend/llm/BackendExecutionLlmChatApi.kt)
 

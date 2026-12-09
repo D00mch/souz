@@ -189,6 +189,7 @@ class CodexChatAPI(
 
         return buildMap {
             put("model", body.model)
+            if (body.isSummarization) put("max_output_tokens", body.maxTokens)
             body.reasoningEffort?.let { put("reasoning", mapOf("effort" to it)) }
             put("input", inputItems)
             if (!instructions.isNullOrBlank()) put("instructions", instructions)
