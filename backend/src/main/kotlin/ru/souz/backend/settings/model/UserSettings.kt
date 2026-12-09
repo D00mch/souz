@@ -1,5 +1,6 @@
 package ru.souz.backend.settings.model
 
+import com.fasterxml.jackson.annotation.JsonInclude
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
@@ -19,6 +20,8 @@ data class UserMcpServer(
     val command: String? = null,
     val url: String? = null,
     val description: String = "",
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val authProfile: String? = null,
 )
 
 data class UserSettings(
