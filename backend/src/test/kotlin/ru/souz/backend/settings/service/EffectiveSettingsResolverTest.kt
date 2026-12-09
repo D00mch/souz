@@ -5,6 +5,7 @@ import io.mockk.mockk
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 import ru.souz.backend.http.BackendV1Exception
 import kotlinx.coroutines.test.runTest
 import ru.souz.backend.config.BackendFeatureFlags
@@ -31,9 +32,9 @@ class EffectiveSettingsResolverTest {
     fun `selects the default model with at most one stored key listing`() = runTest {
         val named = "test-chat"
         val cases = listOf(
-            Case(null, selected = named, saved = named, listings = 1, newUser = true, named = true),
+            Case(null, selected = named, listings = 1, newUser = true, named = true),
             Case(QwenMax.alias, selected = named, listings = 1, named = true),
-            Case(null, selected = named, saved = named, listings = 1, newUser = true, named = true, language = "en"),
+            Case(null, selected = named, listings = 1, newUser = true, named = true, language = "en"),
             Case(named, selected = named, listings = 0, named = true),
             Case(QwenMax.alias, requestModel = named, selected = named, listings = 0, named = true),
             Case(QwenMax.alias, selected = QwenMax.alias, listings = 1, language = "en", customOpenAi = true, keys = setOf(QWEN)),
@@ -56,21 +57,23 @@ class EffectiveSettingsResolverTest {
             Case(QwenMax.alias, selected = QwenMax.alias, listings = 0, supplied = setOf(QWEN)),
             Case(AiTunnelClaudeHaiku.alias, selected = QwenMax.alias, listings = 0, keys = setOf(AI_TUNNEL), supplied = emptySet()),
             Case(
-                null, selected = QwenMax.alias, saved = QwenMax.alias, listings = 1,
+                null, selected = QwenMax.alias, listings = 1,
                 language = "en", customOpenAi = true, keys = setOf(QWEN), newUser = true,
             ),
             Case(
-                null, selected = AnthropicHaiku45.alias, saved = AnthropicHaiku45.alias, listings = 1,
+                null, selected = AnthropicHaiku45.alias, listings = 1,
                 keys = setOf(ANTHROPIC, QWEN), serverDefault = AnthropicHaiku45, newUser = true,
             ),
-            Case(null, selected = QwenMax.alias, saved = QwenMax.alias, listings = 1, newUser = true, fallbacks = emptyList()),
-            Case(null, selected = QwenMax.alias, saved = QwenMax.alias, listings = 1, newUser = true, codexToken = true),
+            Case(null, selected = LLMModel.CodexGpt56Sol.alias, listings = 0, codex = true, serverDefault = LLMModel.CodexGpt56Sol),
+            Case(null, selected = QwenMax.alias, listings = 0, keys = setOf(OPENAI), serverKeys = setOf(QWEN), serverDefault = QwenMax),
+            Case(null, selected = QwenMax.alias, listings = 1, newUser = true, fallbacks = emptyList()),
+            Case(null, selected = QwenMax.alias, listings = 1, newUser = true, codexToken = true),
             Case(
-                null, selected = OpenAIGpt5Mini.alias, saved = OpenAIGpt5Mini.alias, listings = 1,
+                null, selected = OpenAIGpt5Mini.alias, listings = 1,
                 keys = setOf(OPENAI), serverKeys = setOf(QWEN), newUser = true,
             ),
             Case(
-                null, selected = QwenMax.alias, saved = QwenMax.alias, listings = 0,
+                null, selected = QwenMax.alias, listings = 0,
                 keys = setOf(OPENAI), serverKeys = setOf(QWEN), serverDefault = QwenMax, newUser = true,
             ),
         ) + listOf("en", "ru").map { language ->
@@ -90,7 +93,7 @@ class EffectiveSettingsResolverTest {
 
     private suspend fun resolve(case: Case): Case {
         var listings = 0
-        var saved: String? = null
+        var created: UserSettings? = null
         val env = buildMap {
             put("APP_LANGUAGE", case.language)
             case.serverDefault?.let { put("GIGA_MODEL", it.alias) }
@@ -110,7 +113,7 @@ class EffectiveSettingsResolverTest {
         val settingsRepository = mockk<UserSettingsRepository>()
         coEvery { settingsRepository.get(USER) } returns
             if (case.newUser) null else UserSettings(USER, defaultModel = case.model)
-        coEvery { settingsRepository.save(any()) } answers { firstArg<UserSettings>().also { saved = it.defaultModel } }
+        coEvery { settingsRepository.save(any()) } answers { firstArg<UserSettings>().also { created = it } }
         val keyRepository = mockk<UserProviderKeyRepository> {
             coEvery { list(USER) } answers {
                 listings++
@@ -126,18 +129,19 @@ class EffectiveSettingsResolverTest {
             toolCatalog = TestToolCatalog(),
         )
         val resolved = resolver.resolve(USER, UserSettingsOverrides(defaultModel = case.requestModel), userManagedProviders = case.supplied)
-        val selection = case.copy(selected = resolved.defaultModel, saved = saved, listings = listings)
+        assertEquals(case.newUser, created != null)
+        assertNull(created?.defaultModel, "New settings inherit the model until the user selects one")
+        val selection = case.copy(selected = resolved.defaultModel, listings = listings)
         return selection.copy(fallbacks = case.fallbacks?.let { resolver.fallbackModels(USER) })
     }
 }
 
-/** Resolution inputs with the expected selected model, new-user saved default, stored key listings and fallback chain. */
+/** Resolution inputs with the expected selected model, stored key listings and fallback chain. */
 private data class Case(
     val model: String?,
     val requestModel: String? = null,
     val selected: String,
     val listings: Int,
-    val saved: String? = null,
     val language: String = "ru",
     val keys: Set<LlmProvider> = emptySet(),
     val supplied: Set<LlmProvider>? = null,
