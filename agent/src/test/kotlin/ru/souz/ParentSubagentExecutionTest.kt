@@ -10,6 +10,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import ru.souz.agent.ActiveRunInput
 import ru.souz.agent.Agent
 import ru.souz.agent.AgentId
@@ -26,6 +27,7 @@ import ru.souz.agent.nodes.NodesLLM
 import ru.souz.agent.nodes.NodesMemory
 import ru.souz.agent.nodes.NodesSkillInventory
 import ru.souz.agent.nodes.NodesToolUseWithKnowledge
+import ru.souz.agent.runtime.AgentRuntimeEvent
 import ru.souz.agent.runtime.AgentRuntimeEventSink
 import ru.souz.agent.runtime.AgentToolExecutor
 import ru.souz.agent.skills.registry.SkillBundleProvider
@@ -54,6 +56,48 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class ParentSubagentExecutionTest {
+    @Test
+    fun `both parent graphs serialize child progress and audit while keeping child streams private`() = runTest {
+        for (id in AgentId.entries) {
+            val events = mutableListOf<AgentRuntimeEvent>()
+            var delivering = false
+            val sink = AgentRuntimeEventSink { event ->
+                assertFalse(delivering, "Parent and child must not deliver concurrently")
+                delivering = true
+                yield()
+                events += event
+                delivering = false
+            }
+            var step = 0
+            val harness = ParentHarness(backgroundScope, id = id, eventSink = sink, child = { ctx ->
+                val toolId = "${ctx.subagentId}:child-call"
+                ctx.runtimeEventSink.emit(AgentRuntimeEvent.InitialWait())
+                ctx.runtimeEventSink.emit(AgentRuntimeEvent.LlmMessageDelta("private child answer"))
+                ctx.runtimeEventSink.emit(AgentRuntimeEvent.AssistantMessage("Child progress"))
+                ctx.runtimeEventSink.emit(AgentRuntimeEvent.ToolCallStarted(toolId, "ChildTool", emptyMap()))
+                ctx.runtimeEventSink.emit(AgentRuntimeEvent.ToolCallFinished(toolId, "ChildTool", "done", 1))
+                "private child answer"
+            }) { ctx ->
+                when (step++) {
+                    0 -> parentResponse(call(SubagentTool.NAME, "task" to "child"))
+                    1 -> parentResponse(call(SubagentTool.WAIT, "subagentId" to body(ctx.history.last())["subagentId"].asText()))
+                    else -> {
+                        assertEquals("private child answer", body(ctx.history.last())["result"].asText())
+                        parentResponse()
+                    }
+                }
+            }
+            val result = harness.agent.execute(harness.context())
+            assertEquals("parent answer", result.output)
+            assertSame(sink, result.context.runtimeEventSink)
+            assertEquals(listOf("Child progress"), events.filterIsInstance<AgentRuntimeEvent.AssistantMessage>().map { it.content })
+            val childStart = events.filterIsInstance<AgentRuntimeEvent.ToolCallStarted>().single { it.name == "ChildTool" }
+            val childEnd = events.filterIsInstance<AgentRuntimeEvent.ToolCallFinished>().single { it.name == "ChildTool" }
+            assertEquals(childStart.toolCallId, childEnd.toolCallId)
+            assertTrue(events.none { it is AgentRuntimeEvent.InitialWait || it is AgentRuntimeEvent.LlmMessageDelta })
+        }
+    }
+
     @Test
     fun `parent completion failure and cancellation all stop unfinished children before returning`() = runTest {
         for (id in AgentId.entries) for (outcome in listOf("complete", "fail", "cancel")) {
@@ -183,6 +227,7 @@ private class ParentHarness(
     captureScope: CoroutineScope,
     runtimeCommand: LLMToolSetup = testTool("RunSkillCommand"),
     id: AgentId = AgentId.SKILLS_GRAPH,
+    private val eventSink: AgentRuntimeEventSink = AgentRuntimeEventSink.NONE,
     child: suspend (AgentContext<String>) -> String,
     respond: suspend (AgentContext<String>) -> LLMResponse.Chat.Ok,
 ) {
@@ -215,7 +260,7 @@ private class ParentHarness(
                         assertTrue(ctx.history.isEmpty())
                         assertTrue(ctx.activeTools.isEmpty())
                         assertTrue(ctx.settings.tools.byName.isEmpty())
-                        assertSame(AgentRuntimeEventSink.NONE, ctx.runtimeEventSink)
+                        if (eventSink === AgentRuntimeEventSink.NONE) assertSame(eventSink, ctx.runtimeEventSink)
                         assertEquals("delegating-user", ctx.toolInvocationMeta.userId)
                         assertEquals(settings.model, ctx.settings.model)
                         AgentExecutionResult(child(ctx), ctx)
@@ -244,6 +289,7 @@ private class ParentHarness(
         settings = AgentSettings("parent-model", LlmProvider.OPENAI, 0.7f, AgentTools(emptyList()), contextSize = 16_000),
         history = emptyList(), activeTools = emptyList(), systemPrompt = "parent instructions",
         toolInvocationMeta = ToolInvocationMeta(userId = "delegating-user"),
+        runtimeEventSink = eventSink,
     )
 }
 

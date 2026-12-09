@@ -24,6 +24,8 @@ data class AgentContext<I>(
     val activeExchangeStartIndex: Int = 0,
     /** Execution-local discovery hints, separate from advertised and executable tools. */
     val routingCapabilities: Map<String, String> = emptyMap(),
+    /** Owning child task, used to correlate its tool audit within the parent execution. */
+    val subagentId: String? = null,
 ) {
     init {
         require(activeExchangeStartIndex in 0..history.size) { "Active exchange boundary must be within history." }
@@ -58,6 +60,7 @@ data class AgentContext<I>(
         replyAttachments = replyAttachments,
         activeExchangeStartIndex = activeExchangeStartIndex,
         routingCapabilities = routingCapabilities,
+        subagentId = subagentId,
     )
 }
 
