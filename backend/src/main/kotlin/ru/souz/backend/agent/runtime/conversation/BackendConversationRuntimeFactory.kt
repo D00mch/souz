@@ -50,6 +50,7 @@ import ru.souz.llms.LLMChatAPI
 import ru.souz.llms.LLMResponse
 import ru.souz.llms.LLMToolSetup
 import ru.souz.llms.LlmProvider
+import ru.souz.llms.ToolInvocationMeta
 import ru.souz.llms.codex.CodexOAuthService
 import ru.souz.llms.http.ProviderHttpClients
 import ru.souz.mcp.McpToolCatalog
@@ -66,6 +67,7 @@ import ru.souz.tool.skills.ToolGetSkillsNamesByCategory
 import ru.souz.tool.skills.ToolInvokeSkill
 import ru.souz.tool.subagent.SubagentToolFactory
 import ru.souz.tool.web.internal.WebResearchClient
+import ru.souz.backend.attachments.AttachmentVoice
 import ru.souz.backend.attachments.AttachmentStorage
 import ru.souz.backend.attachments.ImageGeneration
 import ru.souz.backend.attachments.ToolGenerateAttachmentImage
@@ -114,6 +116,7 @@ internal class BackendConversationRuntimeFactory(
     private val visionModel: String?,
     private val imageGeneration: ImageGeneration? = null,
     private val attachmentStorage: AttachmentStorage? = null,
+    private val voice: AttachmentVoice? = null,
 ) {
     private val modelFailures = ModelFailureMemory()
 
@@ -122,6 +125,7 @@ internal class BackendConversationRuntimeFactory(
         request: BackendConversationTurnRequest,
         initialUsage: LLMResponse.Usage = LLMResponse.Usage(0, 0, 0, 0),
         pluginBinding: PluginExecutionBinding? = null,
+        executionScope: CoroutineScope,
     ): BackendConversationRuntime {
         val persistedSession = agentStateRepository.get(key.userId, key.chatId())?.toConversationSession()
         val settingsProvider = BackendConversationSettingsProvider(
@@ -145,6 +149,7 @@ internal class BackendConversationRuntimeFactory(
 
         val hookBudget = request.executionId?.let { id -> hookStore.find(key.userId, UUID.fromString(id)) }
             ?.let { HookLlmBudget(it, hookStore, executionQuotas) }
+        val voiceMeta = ToolInvocationMeta(key.userId, key.conversationId, request.executionId)
         val executionApi = BackendExecutionLlmChatApi(
             llmConfig = llmConfig,
             userId = key.userId,
@@ -160,6 +165,7 @@ internal class BackendConversationRuntimeFactory(
             fallbackModels = effectiveSettingsResolver.fallbackModels(key.userId),
             failureMemory = modelFailures,
             attachmentStorage = attachmentStorage,
+            voiceInput = voice?.inputFor(executionScope, voiceMeta, persistedSession?.history.orEmpty() + initialMessages.messages),
             visionModel = visionModel,
         )
         val imageGenerationGateway = imageModel.gateway(

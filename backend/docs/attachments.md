@@ -8,6 +8,24 @@ With S3 configured, the enabled-tool catalogue exposes preparation, attachment, 
 
 Message `files` describe available artifacts. Only trusted tool results change reply selection, in call order. Reject an over-limit selection change as a whole and keep saved artifacts available. Subagents return references without selecting the parent's reply. Propagate cancellation and keep raw exception messages and transport secrets out of tool errors and logs. [Selection rules and limits](../../agent/src/main/kotlin/ru/souz/agent/nodes/ReplyFileSelection.kt) · [Composite commands](../../docs/composite-skill-commands.md)
 
+## Voice input and replies
+
+A user message can carry audio with or without a text caption. The backend adds transcripts from the active turn to the model request. Model routing and follow-ups share in-flight STT under the turn’s cancellation scope. Earlier turns and summarization use saved transcripts only. An unavailable transcript carries a safe error or a missing-transcript status alongside the file ID. The original message retains its text and file references.
+
+`TranscribeAttachment(fileId)` checks ownership, expiry and the stored audio type before accessing the transcript. On a cache miss, the owner's Docker sandbox probes the duration with `ffprobe` (30 seconds) and uses `ffmpeg` (60 seconds) to produce mono 16-bit PCM WAV at 16 kHz. Both the probed and converted duration must fit ten minutes. The backend sends the WAV and model as multipart form data to the configured STT endpoint (180 seconds). The transcript is stored under the same owner and keyed by source file and STT route.
+
+`SynthesizeVoice(text)` sends up to 4,000 UTF-16 units to Orion using `model=orion-tts` and `response_format=opus` (75 seconds). A complete Ogg/Opus result within the configured file limit becomes an available voice file. Select it using `AttachFileToReply(fileId, presentation="voice")`. Synthesis and stored-file selection work in LOCAL and Docker modes. Input conversion requires the runtime image containing FFmpeg.
+
+Identical synthesis requests in the same execution reuse a saved result. Durable owner/execution receipts prevent repeating an uncertain provider call during replay. An explicit transcription can retry a failed automatic attempt. [Attachment storage and limits](s3-storage.md) · [Voice processing](../src/main/kotlin/ru/souz/backend/attachments/AttachmentVoice.kt)
+
+| Setting | Value |
+| --- | --- |
+| `SOUZ_ATTACHMENTS_MEDIA_API_KEY` | Server-owned STT bearer token. Required for new transcriptions. |
+| `SOUZ_ATTACHMENTS_STT_ENDPOINT` | Defaults to `https://api.openai.com/v1/audio/transcriptions`. |
+| `SOUZ_ATTACHMENTS_STT_MODEL` | Defaults to `gpt-transcribe`. Set the model ID supported by the endpoint. |
+| `SOUZ_ATTACHMENTS_TTS_ENDPOINT` | Orion speech URL, e.g. `http://orion:8092/v1/audio/speech`. Required for synthesis. |
+| `SOUZ_ATTACHMENTS_TTS_VOICE` | Defaults to `joy`. Also accepts `sber`, `afina` and `eva`. |
+
 ## Prepared working copies
 
 `PrepareAttachment(fileId)` exposes an owner-scoped read-only copy at `/souz-attachments/<fileId>/<name>`. Copy it into the workspace to edit or retain it. Existing workspace files under `/souz/workspace/attachments/` are ordinary user data. Preparing the same available file again renews the copy's 24-hour lifetime.
@@ -33,3 +51,5 @@ Session schema 2 reads schema 1. Omit empty attachment fields for text-only comp
 ## Verification
 
 For runtime changes, run `./gradlew :backend:test` with Docker. Cover [expiry, retry, and replay](../src/test/kotlin/ru/souz/backend/e2e/BackendPublicAttachmentsE2eTest.kt) and [selection and sandbox isolation](../src/test/kotlin/ru/souz/backend/e2e/BackendAttachmentContractsE2eTest.kt).
+
+Build the speech sandbox with `./gradlew :sharedLogic:buildRuntimeSandboxImage`. Run `SOUZ_TEST_DOCKER=1 ./gradlew :backend:test --tests "*BackendVoiceAttachmentsE2eTest"` to exercise public voice input through FFmpeg, PostgreSQL and MinIO with stubbed speech providers.

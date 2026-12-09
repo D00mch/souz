@@ -14,6 +14,7 @@ class AttachmentStorageConfig(
     val maxFileBytes: Int = 20_000_000,
     val maxConcurrentUploads: Int = 16,
     val saveBudget: AttachmentSaveBudget = AttachmentSaveBudget(),
+    val voice: AttachmentVoiceConfig = AttachmentVoiceConfig(),
 ) {
     init {
         val uri = try { URI(endpoint) } catch (_: URISyntaxException) {
@@ -53,6 +54,13 @@ class AttachmentStorageConfig(
                 pathStyleAccess = parsed("S3_PATH_STYLE", true, String::toBooleanStrictOrNull),
                 maxFileBytes = parsed("MAX_FILE_BYTES", 20_000_000, String::toIntOrNull),
                 maxConcurrentUploads = parsed("MAX_CONCURRENT_UPLOADS", 16, String::toIntOrNull),
+                voice = AttachmentVoiceConfig(
+                    sttKey = value("MEDIA_API_KEY"),
+                    sttEndpoint = value("STT_ENDPOINT") ?: AttachmentVoiceConfig.DEFAULT_ENDPOINT,
+                    sttModel = value("STT_MODEL") ?: "gpt-transcribe",
+                    ttsEndpoint = value("TTS_ENDPOINT"),
+                    ttsVoice = value("TTS_VOICE") ?: "joy",
+                ),
                 saveBudget = AttachmentSaveBudget(
                     maxExecutionSaves = parsed("MAX_EXECUTION_SAVES", defaults.maxExecutionSaves, String::toIntOrNull),
                     maxExecutionSaveBytes = parsed("MAX_EXECUTION_SAVE_BYTES", defaults.maxExecutionSaveBytes, String::toLongOrNull),
