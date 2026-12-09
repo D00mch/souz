@@ -50,6 +50,7 @@ import ru.souz.backend.events.model.AgentEventType
 import ru.souz.backend.events.model.ExecutionCancelledPayload
 import ru.souz.backend.events.model.ExecutionFinishedPayload
 import ru.souz.backend.events.model.ThreadCompletedPayload
+import ru.souz.backend.events.model.ToolCallStartedPayload
 import ru.souz.backend.events.bus.AgentEventBus
 import ru.souz.backend.events.service.AgentEventService
 import ru.souz.backend.execution.model.AgentExecution
@@ -280,14 +281,12 @@ class PostgresRepositoriesTest {
             repositories.executionRepository.create(execution)
 
             repositories.toolCallRepository.started(
-                context = ToolCallContext(
-                    userId = chat.userId,
-                    chatId = chat.id.toString(),
-                    executionId = execution.id.toString(),
-                    toolCallId = "tool-1",
-                ),
-                name = "OpenBrowser",
-                argumentsPreview = """{"url":"https://example.com"}""",
+                userId = chat.userId,
+                chatId = chat.id,
+                executionId = execution.id,
+                start = ToolCallStartedPayload("tool-1", "OpenBrowser", listOf("url"),
+                    restJsonMapper.createObjectNode().put("url", "https://example.com")),
+                includeEvent = false,
                 startedAt = Instant.parse("2026-05-01T10:01:01Z"),
             )
             repositories.toolCallRepository.failed(

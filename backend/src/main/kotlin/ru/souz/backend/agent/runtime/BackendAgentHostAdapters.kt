@@ -50,22 +50,24 @@ class BackendConversationSettingsProvider(
             policyPrompt,
             ru.souz.backend.client.CLIENT_TOOL_ROUTING_INSTRUCTIONS,
             MEMORY_MUTATION_NOTICE.takeIf { request.clientToolsEnabled },
-            when {
-                !request.narrateSteps -> null
-                Locale.forLanguageTag(request.locale).language == "en" ->
-                    "Before every tool call, write ONE short first-person sentence (max ~120 characters, " +
-                        "plain text, no Markdown): what you just learned and what you are about to do. " +
-                        "This is a status line, not the final answer."
-                else ->
-                    "Перед каждым вызовом инструментов напиши ОДНУ короткую фразу от первого лица " +
-                        "(до ~120 символов, обычным текстом, без Markdown): что ты только что узнал и что " +
-                        "собираешься сделать дальше. Это не финальный ответ, а статус."
-            },
+            request.narrationInstructions(),
         ).joinToString("\n\n")
         this.useStreaming = request.streamingMessages == true
         this.useFewShotExamples = request.useFewShotExamples ?: this.useFewShotExamples
         this.requestTimeoutMillis = request.requestTimeoutMillis ?: this.requestTimeoutMillis
     }
+}
+
+internal fun BackendConversationTurnRequest.narrationInstructions(): String? = when {
+    !narrateSteps -> null
+    Locale.forLanguageTag(locale).language == "en" ->
+        "Before every tool call, write ONE short first-person sentence (max ~120 characters, " +
+            "plain text, no Markdown): what you just learned and what you are about to do. " +
+            "This is a status line, not the final answer."
+    else ->
+        "Перед каждым вызовом инструментов напиши ОДНУ короткую фразу от первого лица " +
+            "(до ~120 символов, обычным текстом, без Markdown): что ты только что узнал и что " +
+            "собираешься сделать дальше. Это не финальный ответ, а статус."
 }
 
 /** Backend runtime environment derived from one validated execution request. */

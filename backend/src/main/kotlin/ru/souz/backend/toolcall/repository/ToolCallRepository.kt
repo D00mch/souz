@@ -1,6 +1,9 @@
 package ru.souz.backend.toolcall.repository
 
 import java.time.Instant
+import java.util.UUID
+import ru.souz.backend.events.model.AgentEvent
+import ru.souz.backend.events.model.ToolCallStartedPayload
 import ru.souz.backend.toolcall.model.ToolCall
 
 data class ToolCallContext(
@@ -11,12 +14,15 @@ data class ToolCallContext(
 )
 
 interface ToolCallRepository {
+    /** Commits the audit row and, when enabled, the event to publish together. */
     suspend fun started(
-        context: ToolCallContext,
-        name: String,
-        argumentsPreview: String,
+        userId: String,
+        chatId: UUID,
+        executionId: UUID,
+        start: ToolCallStartedPayload,
+        includeEvent: Boolean,
         startedAt: Instant = Instant.now(),
-    ): ToolCall
+    ): AgentEvent?
 
     suspend fun finished(
         context: ToolCallContext,
