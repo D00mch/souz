@@ -9,6 +9,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
+import ru.souz.agent.spi.ChatInputPreparation
 import ru.souz.backend.app.BackendProviderRetryPolicy
 import ru.souz.backend.common.BackendLlmSupport
 import ru.souz.backend.hooks.HookLlmBudget
@@ -60,7 +61,7 @@ internal class BackendExecutionLlmChatApi(
     private val attachmentStorage: AttachmentStorage? = null,
     private val visionModel: String? = null,
     private val voiceInput: VoiceAttachmentInput? = null,
-) : LLMChatAPI {
+) : LLMChatAPI, ChatInputPreparation {
     private val providerStateMutex = Mutex()
     private val credentials = mutableMapOf<LlmProvider, ResolvedProviderCredential?>()
     private val providerApis = mutableMapOf<Pair<LlmProvider, NamedLlmModel?>, LLMChatAPI>()
@@ -100,8 +101,9 @@ internal class BackendExecutionLlmChatApi(
             request = route.request.withAttachmentImages(userId, attachmentStorage, visionGateway, settingsProvider.contextSize),
         )
 
+    override suspend fun prepareInput(request: LLMRequest.Chat): LLMRequest.Chat = voiceInput?.prepare(request) ?: request
+
     override suspend fun message(body: LLMRequest.Chat): LLMResponse.Chat {
-        val input = voiceInput?.prepare(body) ?: body
         val summarizationModel = settingsProvider.openaiSummarizationModel
         if (body.isSummarization && summarizationModel != null) {
             val api = providerApiOverride?.invoke(LlmProvider.OPENAI) ?: OpenAICompatibleChatAPI(
@@ -112,10 +114,10 @@ internal class BackendExecutionLlmChatApi(
                 baseUrl = settingsProvider.openaiSummarizationBaseUrl,
                 requestParameters = settingsProvider.openaiSummarizationParameters,
             )
-            val request = prepareImages(input.copy(model = summarizationModel, provider = LlmProvider.OPENAI))
+            val request = prepareImages(body.copy(model = summarizationModel, provider = LlmProvider.OPENAI))
             return callProvider(LlmProvider.OPENAI, request, api)
         }
-        val primary = when (val route = chatRoute(input)) {
+        val primary = when (val route = chatRoute(body)) {
             is ChatRoute.Ready -> prepareVision(route)
             is ChatRoute.Rejected -> return route.error
         }
@@ -156,7 +158,7 @@ internal class BackendExecutionLlmChatApi(
             providerStateMutex.withLock { resolveCredentialLocked(route.provider) }.source == CredentialSource.USER_MANAGED
 
     override suspend fun messageStream(body: LLMRequest.Chat): Flow<LLMResponse.Chat> {
-        val (provider, request, namedModel) = when (val route = chatRoute(voiceInput?.prepare(body) ?: body)) {
+        val (provider, request, namedModel) = when (val route = chatRoute(body)) {
             is ChatRoute.Ready -> prepareVision(route)
             is ChatRoute.Rejected -> return flow { emit(route.error) }
         }

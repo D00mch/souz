@@ -1,7 +1,6 @@
 package ru.souz.backend.agent.runtime.conversation
 
 import com.fasterxml.jackson.databind.ObjectMapper
-import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.plus
 import ru.souz.ToolLoopGraphBasedAgent
@@ -30,7 +29,7 @@ import ru.souz.backend.client.CLIENT_TOOL_ROUTING_INSTRUCTIONS
 import ru.souz.backend.client.CLIENT_TOOL_DISCOVERY_NAME
 import ru.souz.backend.common.BackendToolCapabilityPolicy
 import ru.souz.backend.common.backendLogContext
-import ru.souz.backend.hooks.HookLlmBudget
+import ru.souz.backend.hooks.budgetFor
 import ru.souz.backend.hooks.HookStore
 import ru.souz.backend.config.NamedLlmConfig
 import ru.souz.backend.llm.BackendExecutionLlmChatApi
@@ -147,8 +146,7 @@ internal class BackendConversationRuntimeFactory(
             inputMessageSeq = request.inputMessageSeq,
         )
 
-        val hookBudget = request.executionId?.let { id -> hookStore.find(key.userId, UUID.fromString(id)) }
-            ?.let { HookLlmBudget(it, hookStore, executionQuotas) }
+        val hookBudget = hookStore.budgetFor(key.userId, request.executionId, executionQuotas)
         val voiceMeta = ToolInvocationMeta(key.userId, key.conversationId, request.executionId)
         val executionApi = BackendExecutionLlmChatApi(
             llmConfig = llmConfig,

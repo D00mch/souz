@@ -57,7 +57,7 @@ class AttachmentStorageConfig(
                 voice = AttachmentVoiceConfig(
                     sttKey = value("MEDIA_API_KEY"),
                     sttEndpoint = value("STT_ENDPOINT") ?: AttachmentVoiceConfig.DEFAULT_ENDPOINT,
-                    sttModel = value("STT_MODEL") ?: "gpt-transcribe",
+                    sttModel = value("STT_MODEL") ?: AttachmentVoiceConfig.DEFAULT_MODEL,
                     ttsEndpoint = value("TTS_ENDPOINT"),
                     ttsVoice = value("TTS_VOICE") ?: "joy",
                 ),

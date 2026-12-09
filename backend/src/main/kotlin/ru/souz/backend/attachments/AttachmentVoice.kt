@@ -13,13 +13,19 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.io.readByteArray
 import ru.souz.backend.crypto.sha256Hex
+import ru.souz.backend.hooks.HookLlmBudget.Companion.withProviderCall
+import ru.souz.backend.hooks.HookStore
+import ru.souz.backend.hooks.budgetFor
+import ru.souz.backend.http.BackendV1Exception
+import ru.souz.backend.llm.quota.ExecutionQuotaManager
+import ru.souz.backend.llm.quota.QuotaExceededException
 import ru.souz.llms.*
 import ru.souz.runtime.sandbox.ToolInvocationRuntimeSandboxResolver
 
 class AttachmentVoiceConfig(
     val sttKey: String? = null,
     val sttEndpoint: String = DEFAULT_ENDPOINT,
-    val sttModel: String = "gpt-transcribe",
+    val sttModel: String = DEFAULT_MODEL,
     val ttsEndpoint: String? = null,
     val ttsVoice: String = "joy",
 ) {
@@ -33,6 +39,7 @@ class AttachmentVoiceConfig(
     }
 
     companion object {
+        const val DEFAULT_MODEL = "gpt-4o-mini-transcribe"
         const val DEFAULT_ENDPOINT = "https://api.openai.com/v1/audio/transcriptions"
     }
 }
@@ -44,6 +51,8 @@ internal class AttachmentVoice(
     private val sandboxes: ToolInvocationRuntimeSandboxResolver,
     private val client: HttpClient,
     private val dataSource: DataSource,
+    private val hooks: HookStore,
+    private val quotas: ExecutionQuotaManager,
 ) {
     private val voice = config.voice
     private val sttRoute = restJsonMapper.writeValueAsBytes(listOf(voice.sttEndpoint, voice.sttModel)).sha256Hex()
@@ -65,7 +74,7 @@ internal class AttachmentVoice(
         claim(meta, "$key:$mode")
         val prepared = access.prepare(meta, fileId)
         val wav = speechWav(sandboxes.resolve(meta), prepared.path)
-        val bytes = post(voice.sttEndpoint, 180_000, 1_000_000, setOf("application/json")) {
+        val bytes = post(meta, voice.sttEndpoint, 180_000, 1_000_000, setOf("application/json")) {
             bearerAuth(apiKey)
             setBody(MultiPartFormDataContent(formData {
                 append("model", voice.sttModel)
@@ -97,7 +106,7 @@ internal class AttachmentVoice(
         val key = "${meta.requestId ?: throw AttachmentException("attachment_execution_required")}:$fingerprint"
         storage.find(meta.userId, key)?.let { return@safeVoice it.toContent(FilePresentation.voice) }
         claim(meta, fingerprint)
-        val bytes = post(endpoint, 75_000, config.maxFileBytes, setOf("audio/ogg", "application/ogg", "audio/opus")) {
+        val bytes = post(meta, endpoint, 75_000, config.maxFileBytes, setOf("audio/ogg", "application/ogg", "audio/opus")) {
             contentType(ContentType.Application.Json)
             setBody(body)
         }
@@ -110,17 +119,20 @@ internal class AttachmentVoice(
     }
 
     private suspend fun post(
-        endpoint: String, deadlineMs: Long, limit: Int, types: Set<String>, configure: HttpRequestBuilder.() -> Unit,
-    ): ByteArray = client.preparePost(endpoint) {
-        timeout { requestTimeoutMillis = deadlineMs }
-        configure()
-    }.execute { response ->
-        if (!response.status.isSuccess()) throw AttachmentException("attachment_media_http_${response.status.value}")
-        if (response.contentType()?.withoutParameters()?.toString()?.lowercase() !in types) {
-            throw AttachmentException("attachment_media_invalid_type")
-        }
-        response.bodyAsChannel().readRemaining(limit + 1L).use { it.readByteArray() }.also {
-            if (it.size > limit) throw AttachmentException("attachment_too_large")
+        meta: ToolInvocationMeta, endpoint: String, deadlineMs: Long, limit: Int, types: Set<String>,
+        configure: HttpRequestBuilder.() -> Unit,
+    ): ByteArray = withProviderCall(hooks.budgetFor(meta.userId, meta.requestId, quotas), LlmProvider.OPENAI) {
+        client.preparePost(endpoint) {
+            timeout { requestTimeoutMillis = deadlineMs }
+            configure()
+        }.execute { response ->
+            if (!response.status.isSuccess()) throw AttachmentException("attachment_media_http_${response.status.value}")
+            if (response.contentType()?.withoutParameters()?.toString()?.lowercase() !in types) {
+                throw AttachmentException("attachment_media_invalid_type")
+            }
+            response.bodyAsChannel().readRemaining(limit + 1L).use { it.readByteArray() }.also {
+                if (it.size > limit) throw AttachmentException("attachment_too_large")
+            }
         }
     }
 }
@@ -131,6 +143,10 @@ private suspend fun <T> safeVoice(block: suspend () -> T): T = try {
     throw cancelled
 } catch (error: AttachmentException) {
     throw error
+} catch (error: BackendV1Exception) {
+    throw AttachmentException(error.code)
+} catch (error: QuotaExceededException) {
+    throw AttachmentException(error.code)
 } catch (_: Exception) {
     throw AttachmentException("attachment_media_failed")
 }

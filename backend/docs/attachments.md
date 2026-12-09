@@ -16,13 +16,15 @@ A user message can carry audio with or without a text caption. The backend adds 
 
 `SynthesizeVoice(text)` sends up to 4,000 UTF-16 units to Orion using `model=orion-tts` and `response_format=opus` (75 seconds). A complete Ogg/Opus result within the configured file limit becomes an available voice file. Select it using `AttachFileToReply(fileId, presentation="voice")`. Synthesis and stored-file selection work in LOCAL and Docker modes. Input conversion requires the runtime image containing FFmpeg.
 
+The graph counts projected transcripts before checking the context window and compacting the completed history. Webhook speech calls consume the event and owner call budgets and use the OpenAI-compatible provider concurrency pool.
+
 Identical synthesis requests in the same execution reuse a saved result. Durable owner/execution receipts prevent repeating an uncertain provider call during replay. An explicit transcription can retry a failed automatic attempt. [Attachment storage and limits](s3-storage.md) · [Voice processing](../src/main/kotlin/ru/souz/backend/attachments/AttachmentVoice.kt)
 
 | Setting | Value |
 | --- | --- |
 | `SOUZ_ATTACHMENTS_MEDIA_API_KEY` | Server-owned STT bearer token. Required for new transcriptions. |
 | `SOUZ_ATTACHMENTS_STT_ENDPOINT` | Defaults to `https://api.openai.com/v1/audio/transcriptions`. |
-| `SOUZ_ATTACHMENTS_STT_MODEL` | Defaults to `gpt-transcribe`. Set the model ID supported by the endpoint. |
+| `SOUZ_ATTACHMENTS_STT_MODEL` | Defaults to `gpt-4o-mini-transcribe`. Set the model ID supported by the endpoint. |
 | `SOUZ_ATTACHMENTS_TTS_ENDPOINT` | Orion speech URL, e.g. `http://orion:8092/v1/audio/speech`. Required for synthesis. |
 | `SOUZ_ATTACHMENTS_TTS_VOICE` | Defaults to `joy`. Also accepts `sber`, `afina` and `eva`. |
 

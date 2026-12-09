@@ -19,6 +19,7 @@ import kotlin.test.*
 import kotlinx.coroutines.*
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import ru.souz.backend.attachments.*
+import ru.souz.backend.hooks.*
 import ru.souz.backend.http.BackendHttpRoutes
 import ru.souz.backend.storage.postgres.SharedPostgresContainer
 import ru.souz.llms.*
@@ -113,6 +114,44 @@ class BackendVoiceAttachmentsE2eTest {
     }
 
     @Test
+    fun `a hook that spent its last call on chat cannot contact Orion`() {
+        val hookConfig = HookConfig(llmCallsPerEvent = 1)
+        val entered = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        var contactedOrion = false
+        val http = HttpClient(MockEngine { contactedOrion = true; respondError(HttpStatusCode.BadRequest) })
+        val llm = E2eLlmApi { request ->
+            entered.complete(Unit)
+            finish.await()
+            reply(request, "done")
+        }
+        val config = AttachmentMinio.config(voice = AttachmentVoiceConfig(ttsEndpoint = "http://orion/speech"))
+        backendE2eTest("voice_hook", attachments = config, llm = llm, hookConfig = hookConfig,
+            providerClients = ProviderHttpClients(http, http, mcp = http)) {
+            val user = UUID.randomUUID().toString()
+            createPublicChat(user)
+            val store = HookStore(backend.dataSource, hookConfig)
+            val hook = LoadedHook(HookDefinition(1, "voice", user, auth = HookAuth("bearer", "a".repeat(64)), prompt = "Voice"))
+            val id = store.accept(hook, "{}", null).receiptId
+            store.update(id, "running")
+            val chat = requireNotNull(store.find(user, id)).chatId
+            backend.dependencies.executionService.executeChatTurn(user, chat, "Voice", executionId = id)
+            try {
+                withTimeout(10_000) { entered.await() }
+                val meta = ToolInvocationMeta(user, chat.toString(), id.toString())
+                assertEquals("hook_execution_llm_limit", assertFailsWith<AttachmentException> {
+                    backend.attachmentVoice.synthesize(meta, "hello")
+                }.code)
+                assertFalse(contactedOrion)
+                assertEquals(1, store.find(user, id)?.llmCalls)
+            } finally {
+                finish.complete(Unit)
+                backend.awaitExecution(id)
+            }
+        }
+    }
+
+    @Test
     fun `file only speech is normalized in Docker and explicit transcription reuses the owned result`() {
         assumeTrue(System.getenv("SOUZ_TEST_DOCKER") == "1", "Build the runtime sandbox image and enable its integration tests")
         var calls = 0
@@ -124,7 +163,7 @@ class BackendVoiceAttachmentsE2eTest {
             assertEquals("Bearer speech-key", request.headers[HttpHeaders.Authorization])
             val multipart = request.body.toByteArray()
             val parts = multipart.toString(Charsets.ISO_8859_1)
-            assertContains(parts, "gpt-transcribe")
+            assertContains(parts, "gpt-4o-mini-transcribe")
             val start = parts.indexOf("RIFF")
             assertTrue(start >= 0)
             AudioSystem.getAudioInputStream(multipart.inputStream(start, multipart.size - start)).use {

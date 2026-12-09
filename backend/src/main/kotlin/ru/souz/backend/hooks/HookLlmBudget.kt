@@ -1,9 +1,13 @@
 package ru.souz.backend.hooks
 
+import java.util.UUID
 import ru.souz.backend.llm.quota.ExecutionQuotaManager
 import ru.souz.backend.storage.postgres.postgresStorageMapper
 import ru.souz.llms.LLMRequest
 import ru.souz.llms.LlmProvider
+
+internal suspend fun HookStore.budgetFor(userId: String, executionId: String?, quotas: ExecutionQuotaManager): HookLlmBudget? =
+    executionId?.let { find(userId, UUID.fromString(it)) }?.let { HookLlmBudget(it, this, quotas) }
 
 /** Applied at the execution API, including retries, nested tools and resumed options. */
 internal class HookLlmBudget(

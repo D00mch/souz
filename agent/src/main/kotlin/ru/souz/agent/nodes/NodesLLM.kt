@@ -18,6 +18,7 @@ import ru.souz.agent.runtime.AgentRuntimeEventSink
 import ru.souz.agent.state.AgentContext
 import ru.souz.agent.state.AgentSettings
 import ru.souz.agent.spi.AgentSettingsProvider
+import ru.souz.agent.spi.prepareInputForModel
 import ru.souz.agent.spi.ModelRouting
 import ru.souz.agent.spi.RoutedModel
 import ru.souz.agent.spi.TaskComplexityClassifier
@@ -74,7 +75,7 @@ internal class NodesLLM(
 
     private suspend fun Turn.call(ctx: AgentContext<String>, streamRevision: Long? = revision): AgentContext<LLMResponse.Chat> {
         var history = compactedHistory ?: ctx.history
-        var request = ctx.prepareChatRequest(instructions, history)
+        var request = llmApi.prepareInputForModel(ctx.prepareChatRequest(instructions, history))
         if (compactedHistory == null && request.exceedsContextBudget(ctx.settings.contextSize)) {
             history = llmApi.compactHistory(
                 ctx.toChatRequest(history, maxOutputTokens = SUMMARIZATION_MAX_OUTPUT_TOKENS),
@@ -82,7 +83,7 @@ internal class NodesLLM(
                 attachmentHistoryLimit,
             )
             compactedHistory = history
-            request = ctx.prepareChatRequest(instructions, history)
+            request = llmApi.prepareInputForModel(ctx.prepareChatRequest(instructions, history))
         }
         val response = if (request.exceedsContextBudget(ctx.settings.contextSize)) {
             LLMResponse.Chat.Error(-1, "The conversation, instructions and tools exceed the context budget. " +
@@ -124,7 +125,8 @@ internal class NodesLLM(
         // A failed speculative call matters only when the simple model is chosen.
         return supervisorScope {
             val speculative = if (simpleRequest.exceedsContextBudget(simple.settings.contextSize)) null else async {
-                simple.withChatResponse(request(simple, simpleRequest))
+                val input = llmApi.prepareInputForModel(simpleRequest)
+                if (input.exceedsContextBudget(simple.settings.contextSize)) null else simple.withChatResponse(request(simple, input))
             }
             val started = TimeSource.Monotonic.markNow()
             val classification = try {
