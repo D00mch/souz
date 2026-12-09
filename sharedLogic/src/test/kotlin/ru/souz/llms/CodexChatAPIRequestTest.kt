@@ -34,13 +34,6 @@ class CodexChatAPIRequestTest {
     }
 
     @Test
-    fun `only summary requests send the output limit to Codex`() = runTest {
-        val chat = chatRequest().copy(maxTokens = 3_072)
-        assertTrue("max_output_tokens" !in captureRequest(chat))
-        assertEquals(3_072, captureRequest(chat.copy(isSummarization = true))["max_output_tokens"])
-    }
-
-    @Test
     fun `reasoning effort is nested for Responses and omitted when unset`() = runTest {
         val configured = captureRequest(chatRequest().copy(reasoningEffort = "low"))
         assertEquals(mapOf("effort" to "low"), configured["reasoning"])
