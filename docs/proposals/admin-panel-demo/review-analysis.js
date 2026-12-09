@@ -14,7 +14,7 @@ let lastObservedText;
 let lastObservedLanguage;
 
 function missingClientContext(entry) {
-  if (entry.backendType !== "tool.call.finished") return false;
+  if (!["tool.call.finished", "tool.call.failed"].includes(entry.backendType)) return false;
   const result = entry.data.resultPreview;
   return ["client_context_missing", "client_tool_unavailable"].includes(result?.error?.code) ||
     (entry.data.name === "orion.tools.list" && result?.tools?.length === 0);

@@ -293,7 +293,7 @@ function renderConversationOutcome(outcome) {
   row.querySelector(".outcome-label").textContent = t(outcomeLabels[outcome.state]);
   const detail = row.querySelector(".outcome-detail");
   if (outcome.state === "failed" && outcome.detail) {
-    detail.textContent = outcome.detail;
+    detail.textContent = t(outcome.detail);
     detail.hidden = false;
   }
   return row;
@@ -415,7 +415,12 @@ function renderTrace(run) {
     const summary = document.createElement("summary");
     const time = document.createElement("time");
     time.textContent = duration(entry.at);
-    summary.append(t(missingClientContext(entry) ? "Client tool unavailable" : entry.title), time);
+    const caption = [t(missingClientContext(entry) ? "Client tool unavailable" : entry.title)];
+    if (entry.backendType === "thread.status") caption.push(t(threadStatusLabels[entry.data.status] ?? entry.data.status));
+    if (entry.backendType?.startsWith("tool.call.") && entry.data.name) caption.push(entry.data.name);
+    if (entry.data.query) caption.push(entry.data.query);
+    if (Number.isFinite(entry.data.durationMs)) caption.push(duration(entry.data.durationMs));
+    summary.append(caption.join(" · "), time);
     const payload = document.createElement("pre");
     payload.textContent = JSON.stringify(entry.data, null, 2);
     details.append(summary, payload);
@@ -485,6 +490,11 @@ function renderRunMetrics(run) {
   document.querySelector("#review-elapsed").textContent = duration(
     isTerminal(run) ? run.elapsed : Date.now() - run.started,
   );
+  const executionTimes = (run.executions ?? []).map(({startedAt, finishedAt}) => Date.parse(finishedAt) - Date.parse(startedAt));
+  const hasExecutionTime = executionTimes.length > 0 && executionTimes.every(Number.isFinite);
+  document.querySelector("#review-execution-time-row").hidden = !hasExecutionTime;
+  if (hasExecutionTime)
+    document.querySelector("#review-execution-time").textContent = duration(executionTimes.reduce((sum, time) => sum + time, 0));
   const usageVersion = [run.id, run.state, run.calls.length, run.liveTurns?.length, language].join("/");
   if (metrics.dataset.version === usageVersion) return;
   metrics.dataset.version = usageVersion;

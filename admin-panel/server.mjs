@@ -195,7 +195,17 @@ async function api(request, url) {
     const cursor = url.searchParams.get("afterSeq");
     if (cursor !== null && !/^\d{1,16}$/.test(cursor)) throw new RequestError(400, "invalid_cursor");
     const page = await souz(tester, path + (cursor === null ? "" : "?afterSeq=" + cursor));
-    return chat[2] === "events" ? {...page, clientEvents:chatSockets.events(tester, chat[1])} : page;
+    if (chat[2] === "messages") return page;
+    const threadId = url.searchParams.get("threadId");
+    let threadStatus;
+    if (threadId !== null) {
+      if (!uuid.test(threadId)) throw new RequestError(400, "invalid_thread");
+      threadStatus = await souz(tester, "/v1/chats/" + chat[1] + "/threads/" + threadId + "?clientType=backend",
+        "GET", undefined, 2500).catch(() => undefined);
+      if (threadStatus?.alive) void chatSockets.resume(tester, chat[1], Math.min(Number(cursor), Number.MAX_SAFE_INTEGER))
+        .catch(() => {});
+    }
+    return {...page, threadStatus, clientEvents:chatSockets.events(tester, chat[1])};
   }
   if (method === "POST" && chat[2] === "history") {
     const {history} = await requestJson(request);

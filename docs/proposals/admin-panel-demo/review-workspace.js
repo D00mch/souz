@@ -96,6 +96,18 @@ function displayRunSettings(run) {
   document.querySelector("#run-mcp").textContent = env
     ? t(env.mcp === "isolated" ? "Isolated fixtures" : "Stand fixtures")
     : missing;
+  const completed = run.executions?.at(-1);
+  const active = run.pendingTurn?.executionId && !isTerminal(run);
+  const execution = active ? run.pendingTurn.threadStatus : completed;
+  document.querySelector("#run-execution").hidden = !execution;
+  if (!execution) return;
+  const stamp = (value) => value ? new Date(value).toLocaleString(locale(), {dateStyle:"short", timeStyle:"medium"}) : "—";
+  document.querySelector("#run-execution-status").textContent = t(threadStatusLabels[execution.status] ?? execution.status);
+  document.querySelector("#run-execution-model").textContent = execution.model ? modelLabel(execution.model) : "—";
+  const provider = execution.provider;
+  document.querySelector("#run-execution-provider").textContent = provider ? providerNames[provider.toLowerCase()] ?? provider : "—";
+  document.querySelector("#run-execution-started").textContent = stamp(execution.startedAt);
+  document.querySelector("#run-execution-finished").textContent = stamp(execution.finishedAt);
 }
 
 modelPicker.onchange = () => {

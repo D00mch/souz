@@ -1538,6 +1538,7 @@ tr.selected:hover {
 }
 .trace summary {
   font-size: 0.88rem;
+  overflow-wrap: anywhere;
 }
 .trace time,
 .transcript time {

@@ -67,7 +67,7 @@ async function liveApi(path, method = "GET", body) {
     body:body && JSON.stringify(body),
   });
   const data = await response.json();
-  if (!response.ok) throw new Error(data.detail || data.error || "backend_unavailable");
+  if (!response.ok) throw Object.assign(new Error(data.detail || data.error || "backend_unavailable"), {code:data.error});
   return data;
 }
 
@@ -636,12 +636,33 @@ const backendEventNames = {
   "thread.completed":"Execution completed",
   "thread.failed":"Execution failed",
   "thread.cancelled":"Run stopped",
+  "thread.status":"Thread status",
   "tool.call.started":"Tool call started",
   "tool.call.finished":"Tool call finished",
   "tool.call.failed":"Tool call failed",
+  "tool.call.timed_out":"Tool call timed out",
 };
+
+const threadStatusLabels = {
+  queued:"Queued", running:"Running", waiting_option:"Waiting for a reply", cancelling:"Stopping…",
+  completed:"Completed", cancelled:"Run stopped", failed:"Execution failed", disconnected:"Runtime unavailable",
+};
+
+function isLiveConnectionError(error) {
+  return ["chat_socket_unavailable", "chat_socket_timeout", "chat_command_timeout", "backend_unavailable", "Failed to fetch"]
+    .includes(error.code ?? error.message);
+}
+
 async function readLiveEvents(run) {
-  const {items, clientEvents = []} = await liveApi("chats/" + run.chatId + "/events?afterSeq=" + (run.cursor ?? 0));
+  const turn = run.pendingTurn;
+  const checkStatus = run.transport === "websocket" && turn?.executionId && Date.now() >= (turn.nextStatusCheck ?? 0);
+  const query = new URLSearchParams({afterSeq:run.cursor ?? 0});
+  if (checkStatus) query.set("threadId", turn.executionId);
+  const {items, clientEvents = [], threadStatus} = await liveApi("chats/" + run.chatId + "/events?" + query);
+  if (checkStatus) {
+    turn.nextStatusCheck = Date.now() + 2000;
+    turn.threadStatus = threadStatus?.threadId === turn.executionId ? threadStatus : null;
+  }
   const newClientEvents = clientEvents.filter((entry) => !run.events.some((seen) =>
     entry.clientEventId ? seen.clientEventId === entry.clientEventId :
       seen.executionId === entry.executionId && seen.data.toolCallId === entry.payload.toolCallId));
@@ -653,6 +674,23 @@ async function readLiveEvents(run) {
       data:entry.payload || {}, backendType:entry.type, executionId:entry.executionId, clientEventId:entry.clientEventId});
     if (entry.type === "assistant.message" && entry.clientEventId && entry.executionId === run.pendingTurn?.executionId)
       run.messages.push({who:"Souz", text:entry.payload.content, at, intermediate:true});
+  }
+}
+
+function saveExecutionDetails(run, turn, execution, terminal, status) {
+  const snapshot = turn.threadStatus;
+  const detail = {
+    id:turn.executionId, status, model:execution?.model, provider:execution?.provider,
+    startedAt:execution?.startedAt ?? snapshot?.startedAt,
+    finishedAt:execution?.finishedAt ?? snapshot?.finishedAt ?? terminal?.createdAt,
+  };
+  (run.executions ??= []).push(detail);
+  if (detail.model) run.effectiveModel = detail.model;
+  const usage = execution?.usage ?? terminal?.data;
+  if (Number.isFinite(usage?.totalTokens)) {
+    run.liveTurns.push({turn:run.executions.length, input:usage.promptTokens,
+      output:usage.completionTokens, cached:usage.precachedTokens, total:usage.totalTokens});
+    run.liveTokenTotal = run.liveTurns.reduce((sum, entry) => sum + entry.total, 0);
   }
 }
 
@@ -694,8 +732,8 @@ async function advanceLive(run) {
         turn.cancelSent = true;
       }
       catch (error) {
-        if (error.message === "backend_unavailable" || error.message.startsWith("chat_socket_") ||
-            error.message === "chat_command_timeout") throw error;
+        if (isLiveConnectionError(error)) throw error;
+        if (error.code !== "thread_already_terminal") throw error;
         turn.cancelSent = true;
       }
     }
@@ -708,35 +746,44 @@ async function advanceLive(run) {
     const terminal = run.events.find((entry) => entry.executionId === turn.executionId &&
       ["execution.finished", "execution.failed", "execution.cancelled",
         "thread.completed", "thread.failed", "thread.cancelled"].includes(entry.backendType));
-    if (!terminal) {
-      if (Date.now() - (turn.pollStarted ??= Date.now()) > 180000) throw new Error("execution_timeout");
+    const observed = terminal?.backendType.split(".").at(-1) ?? turn.threadStatus?.status;
+    const status = observed === "finished" ? "completed" : observed;
+    if (!["completed", "failed", "cancelled"].includes(status)) {
+      if (turn.threadStatus?.alive === false) {
+        saveExecutionDetails(run, turn, null, null, "disconnected");
+        throw new Error("The agent runtime stopped responding.");
+      }
+      if (turn.threadStatus?.alive) delete turn.pollStarted;
+      else if (Date.now() - (turn.pollStarted ??= Date.now()) > 180000)
+        throw new Error("execution_timeout");
       return;
     }
-    const payload = terminal.data;
-    if (terminal.backendType === "execution.failed" || terminal.backendType === "thread.failed")
-      throw new Error(payload.errorCode || payload.error?.code || "execution_failed");
-    if (terminal.backendType.endsWith(".cancelled")) {
+    const payload = terminal?.data ?? {};
+    const execution = await liveApi(path + "executions/" + turn.executionId).catch(() => null);
+    if (status === "failed") {
+      saveExecutionDetails(run, turn, execution, terminal, status);
+      const code = execution?.errorCode ?? payload.errorCode ?? payload.error?.code ?? turn.threadStatus?.error?.code;
+      const detail = execution?.errorMessage ?? payload.error?.message ?? payload.message ?? turn.threadStatus?.error?.message;
+      throw new Error([detail, code].filter(Boolean).join(" · ") || "execution_failed");
+    }
+    if (status === "cancelled") {
+      saveExecutionDetails(run, turn, execution, terminal, status);
+      delete run.pendingTurn;
       run.state = "cancelled";
       return;
     }
-    const lastModel = run.events.findLast((entry) => entry.executionId === turn.executionId && entry.backendType === "execution.started");
-    const execution = transport === "websocket"
-      ? await liveApi(path + "executions/" + turn.executionId).catch(() => null) : null;
-    run.effectiveModel = execution?.model ?? lastModel?.data.model ?? run.model;
     let response = payload.response;
-    if (transport === "http") {
+    if (typeof response !== "string") {
+      const assistantId = execution?.assistantMessageId ?? payload.assistantMessageId;
+      if (!assistantId && !terminal) return;
       const {items} = await liveApi(path + "messages");
-      response = items.find((item) => item.id === payload.assistantMessageId)?.content;
+      response = items.find((item) => item.id === assistantId)?.content;
+      if (typeof response !== "string" && !terminal) return;
     }
-    const usage = execution?.usage ?? payload;
-    if (Number.isFinite(usage.totalTokens)) {
-      run.liveTurns.push({turn:run.liveTurns.length + 1, input:usage.promptTokens,
-        output:usage.completionTokens, cached:usage.precachedTokens, total:usage.totalTokens});
-      run.liveTokenTotal = run.liveTurns.reduce((sum, entry) => sum + entry.total, 0);
-    }
+    saveExecutionDetails(run, turn, execution, terminal, status);
     if (response) message(run, "Souz", response);
     delete run.pendingTurn;
-    if (run.stopRequested) {
+    if (run.stopRequested && !run.manual) {
       run.state = "cancelled";
     } else if (run.manual) {
       run.results = [{observed:response ?? ""}];
@@ -753,8 +800,7 @@ async function advanceLive(run) {
     }
   } catch (error) {
     const turn = run.pendingTurn;
-    if (turn && ["chat_socket_unavailable", "chat_socket_timeout", "chat_command_timeout", "backend_unavailable", "Failed to fetch"]
-      .includes(error.message) && (turn.connectionRetries ?? 0) < 3) {
+    if (turn && isLiveConnectionError(error) && (turn.connectionRetries ?? 0) < 3) {
       turn.connectionRetries = (turn.connectionRetries ?? 0) + 1;
       return;
     }

@@ -10,18 +10,29 @@ export function souzChats(backend, verifyOwner, RequestError) {
   const endpoint = backend.replace(/^http/, "ws") + "/v1/ws?clientType=" + clientType;
   const keyFor = (tester, chatId) => JSON.stringify([tester.id, chatId]);
 
-  async function open(tester, chatId) {
+  async function open(tester, chatId, afterSeq = 0) {
     const key = keyFor(tester, chatId);
     let chat = chats.get(key);
     if (chat?.ready) return chat.ready;
     if (!chat) {
-      chat = {events:[]};
+      chat = {events:[], cursor:0};
       chats.set(key, chat);
     }
     const pending = new Map();
     const toolResults = new Map();
     let socket;
     const unavailable = () => new RequestError(502, "chat_socket_unavailable");
+    const record = (event) => {
+      chat.events.push({...event, clientEventId:randomUUID()});
+      if (chat.events.length > 128) chat.events.shift();
+    };
+    const recordToolResult = (call, result, error) => {
+      const status = error ? "failed" : result.status;
+      record({type:status === "succeeded" ? "tool.call.finished" : status === "timed_out"
+        ? "tool.call.timed_out" : "tool.call.failed", executionId:call.threadId, createdAt:new Date().toISOString(),
+        payload:{...call.summary, status, durationMs:Math.round(performance.now() - call.started),
+          resultPreview:error ? {error} : result.result ?? result}});
+    };
     const refresh = () => {
       clearTimeout(chat.timeout);
       chat.timeout = setTimeout(() => {
@@ -35,6 +46,10 @@ export function souzChats(backend, verifyOwner, RequestError) {
       const disconnect = () => {
         if (chat.ready === connection) chat.ready = undefined;
         for (const {reject} of pending.values()) reject(unavailable());
+        for (const call of toolResults.values()) {
+          recordToolResult(call, null, {code:"chat_socket_unavailable"});
+        }
+        toolResults.clear();
       };
       socket.addEventListener("close", disconnect, {once:true});
       socket.addEventListener("error", disconnect, {once:true});
@@ -56,49 +71,59 @@ export function souzChats(backend, verifyOwner, RequestError) {
         if (frame.chatId !== chatId) return;
         if (frame.kind === "ack") {
           if (frame.toolCallId) {
-            const result = toolResults.get(frame.toolCallId);
+            const call = toolResults.get(frame.toolCallId);
             toolResults.delete(frame.toolCallId);
-            if (result && frame.status === "accepted" && !frame.duplicate) {
-              chat.events.push(result);
-              if (chat.events.length > 128) chat.events.shift();
-            }
+            if (call?.result && !frame.duplicate) recordToolResult(call, call.result,
+              frame.status === "accepted" ? undefined : frame.error ?? {code:"chat_command_rejected"});
             return;
           }
           const request = pending.get(frame.requestId);
           if (request) {
             if (frame.status === "accepted") request.resolve(frame);
-            else request.reject(new RequestError(409, frame.error?.code || "chat_command_rejected"));
+            else request.reject(new RequestError(409, frame.error?.code || "chat_command_rejected", frame.error?.message));
           }
+          return;
+        }
+        if (frame.kind === "status" && frame.type === "thread.status") {
+          const {status, alive, acceptsInput, error} = frame;
+          record({type:frame.type, executionId:frame.threadId, createdAt:frame.observedAt,
+            payload:{status, alive, acceptsInput, error}});
           return;
         }
         if (frame.kind !== "event") return;
         refresh();
-        if (frame.seq !== null) return;
+        if (frame.seq !== null) {
+          if (Number.isSafeInteger(frame.seq)) chat.cursor = Math.max(chat.cursor, frame.seq);
+          return;
+        }
         if (frame.type === "assistant.message" && typeof frame.payload?.content === "string" && frame.payload.content.trim()) {
-          chat.events.push({type:frame.type, executionId:frame.threadId, createdAt:frame.createdAt, clientEventId:randomUUID(),
+          record({type:frame.type, executionId:frame.threadId, createdAt:frame.createdAt,
             payload:{content:frame.payload.content}});
-          if (chat.events.length > 128) chat.events.shift();
           return;
         }
         if (frame.type !== "tool.call.started") return;
         const {toolCallId, name, arguments:args} = frame.payload;
         if (toolResults.has(toolCallId)) return;
-        toolResults.set(toolCallId, null);
+        const summary = {toolCallId, name};
+        const call = {summary, threadId:frame.threadId, started:performance.now()};
+        toolResults.set(toolCallId, call);
+        record({type:frame.type, executionId:frame.threadId, createdAt:frame.createdAt,
+          payload:{...summary, query:name === webSearchTool.name ? args?.query : undefined, deadlineAt:frame.payload.deadlineAt}});
         let result;
         if (name === webSearchTool.name) result = await searchWithPolza(args?.query);
         else if (name === "orion.tools.list") result = {status:"succeeded", result:{tools:[webSearchTool]}};
         else result = {status:"failed", error:{code:"client_tool_unavailable", message:"This panel does not supply the requested device tool."}};
-        if (socket.readyState !== WebSocket.OPEN) {
-          toolResults.delete(toolCallId);
-          return;
-        }
-        toolResults.set(toolCallId, {type:"tool.call.finished", executionId:frame.threadId, createdAt:frame.createdAt,
-          payload:{toolCallId, name, resultPreview:result.result ?? result}});
-        if (socket.readyState === WebSocket.OPEN)
+        if (!toolResults.has(toolCallId)) return;
+        call.result = result;
+        try {
           socket.send(JSON.stringify({kind:"tool.result", chatId, threadId:frame.threadId, toolCallId, ...result}));
+        } catch {
+          toolResults.delete(toolCallId);
+          recordToolResult(call, null, {code:"chat_socket_unavailable"});
+        }
       });
       await opened;
-      return async (frame) => {
+      const send = async (frame) => {
         if (socket.readyState !== WebSocket.OPEN) throw unavailable();
         refresh();
         const text = JSON.stringify({...frame, chatId});
@@ -120,6 +145,13 @@ export function souzChats(backend, verifyOwner, RequestError) {
         catch { request.reject(unavailable()); }
         return result;
       };
+      try {
+        await send({kind:"chat.subscribe", requestId:randomUUID(), afterSeq:Math.max(chat.cursor, afterSeq)});
+      } catch (error) {
+        socket.close();
+        throw error;
+      }
+      return send;
     };
     refresh();
     const connection = ready();
@@ -132,6 +164,9 @@ export function souzChats(backend, verifyOwner, RequestError) {
   }
 
   return {
+    async resume(tester, chatId, afterSeq) {
+      await open(tester, chatId, afterSeq);
+    },
     async send(tester, chatId, frame) {
       const send = await open(tester, chatId);
       return send(frame);

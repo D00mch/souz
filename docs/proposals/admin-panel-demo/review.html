@@ -5,9 +5,9 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Scenarios · Souz</title>
     <script src="theme.js?v=3"></script>
-    <link rel="stylesheet" href="lab.css?v=46" />
-    <link rel="stylesheet" href="lab-themes.css?v=3" />
-    <script src="locale.js?v=45" defer></script>
+    <link rel="stylesheet" href="lab.css?v=62" />
+    <link rel="stylesheet" href="lab-themes.css?v=4" />
+    <script src="locale.js?v=54" defer></script>
     <script src="fixtures.js?v=18" defer></script>
     <script src="metrics.js?v=27" defer></script>
     <script src="review-flows.js?v=20" defer></script>
@@ -18,8 +18,8 @@
     <script src="review-library.js?v=25" defer></script>
     <script src="review-delivery.js?v=23" defer></script>
     <script src="message-markdown.js?v=1" defer></script>
-    <script src="review-analysis.js?v=28" defer></script>
-    <script src="review.js?v=34" defer></script>
+    <script src="review-analysis.js?v=35" defer></script>
+    <script src="review.js?v=45" defer></script>
   </head>
   <body>
     <header class="topbar">
@@ -232,6 +232,7 @@
                   <section id="review-metrics" hidden>
                     <dl>
                       <div><dt>Elapsed including waits</dt><dd id="review-elapsed"></dd></div>
+                      <div id="review-execution-time-row" hidden><dt>Execution time</dt><dd id="review-execution-time"></dd></div>
                       <div><dt>Total tokens</dt><dd id="review-tokens"></dd></div>
                       <div><dt>Estimated cost</dt><dd id="review-cost"></dd></div>
                     </dl>
@@ -248,6 +249,16 @@
                       <dt>MCP profile</dt><dd id="run-mcp"></dd>
                       <dt>Delivery</dt><dd id="run-destination"></dd>
                     </dl>
+                    <div id="run-execution" hidden>
+                      <p class="aux">Latest execution</p>
+                      <dl class="run-settings-list">
+                        <dt>Status</dt><dd id="run-execution-status"></dd>
+                        <dt>Actual model</dt><dd id="run-execution-model"></dd>
+                        <dt>Provider adapter</dt><dd id="run-execution-provider"></dd>
+                        <dt>Started at</dt><dd id="run-execution-started"></dd>
+                        <dt>Finished at</dt><dd id="run-execution-finished"></dd>
+                      </dl>
+                    </div>
                   </section>
                 </div>
               </div>
