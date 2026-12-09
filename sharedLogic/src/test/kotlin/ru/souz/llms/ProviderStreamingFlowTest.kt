@@ -51,7 +51,8 @@ class ProviderStreamingFlowTest {
             val anthropic = selected.provider == LlmProvider.ANTHROPIC
             listOf(false, true).forEach { streaming ->
                 val content = when {
-                    !streaming -> if (anthropic) ANTHROPIC_REPLY else COMPATIBLE_REPLY
+                    !streaming && anthropic -> ANTHROPIC_REPLY.replace("end_turn", "tool_use")
+                    !streaming -> COMPATIBLE_REPLY.replace("stop", "tool_calls")
                     anthropic -> ANTHROPIC_STREAM
                     else -> "data: $COMPATIBLE_REPLY\n\ndata: [DONE]\n\n"
                 }
@@ -70,6 +71,11 @@ class ProviderStreamingFlowTest {
                         val request = chatRequest(input)
                         val response = if (streaming) api.messageStream(request).toList().last() else api.message(request)
                         assertIs<LLMResponse.Chat.Ok>(response)
+                        if (!streaming) {
+                            val choice = response.choices.single()
+                            assertEquals("Hi", choice.message.content)
+                            assertEquals(LLMResponse.FinishReason.function_call, choice.finishReason)
+                        }
                         assertEquals(1, requests)
                     }
                 }
