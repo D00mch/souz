@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { searchWithPolza, webSearchTool } from "./web-search.mjs";
 
 const clientType = "backend";
@@ -72,7 +73,14 @@ export function souzChats(backend, verifyOwner, RequestError) {
         }
         if (frame.kind !== "event") return;
         refresh();
-        if (frame.type !== "tool.call.started" || frame.seq !== null) return;
+        if (frame.seq !== null) return;
+        if (frame.type === "assistant.message" && typeof frame.payload?.content === "string" && frame.payload.content.trim()) {
+          chat.events.push({type:frame.type, executionId:frame.threadId, createdAt:frame.createdAt, clientEventId:randomUUID(),
+            payload:{content:frame.payload.content}});
+          if (chat.events.length > 128) chat.events.shift();
+          return;
+        }
+        if (frame.type !== "tool.call.started") return;
         const {toolCallId, name, arguments:args} = frame.payload;
         if (toolResults.has(toolCallId)) return;
         toolResults.set(toolCallId, null);

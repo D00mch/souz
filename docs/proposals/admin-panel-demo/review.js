@@ -260,6 +260,7 @@ function renderMessages(run) {
     row.className = fromUser ? "from-user" : "from-agent";
     who.className = "message-author";
     who.textContent = m.who === "Souz" ? "Союз" : t(m.who);
+    if (m.intermediate) who.textContent += " · " + t("Intermediate message");
     if (fromUser) body.textContent = m.text;
     else {
       body.className = "message-markdown";

@@ -627,6 +627,7 @@ function queueLiveMessage(run, content) {
 }
 
 const backendEventNames = {
+  "assistant.message":"Intermediate message",
   "message.created":"Message saved",
   "execution.started":"Execution started",
   "execution.finished":"Execution completed",
@@ -642,13 +643,16 @@ const backendEventNames = {
 async function readLiveEvents(run) {
   const {items, clientEvents = []} = await liveApi("chats/" + run.chatId + "/events?afterSeq=" + (run.cursor ?? 0));
   const newClientEvents = clientEvents.filter((entry) => !run.events.some((seen) =>
-    seen.executionId === entry.executionId && seen.data.toolCallId === entry.payload.toolCallId));
+    entry.clientEventId ? seen.clientEventId === entry.clientEventId :
+      seen.executionId === entry.executionId && seen.data.toolCallId === entry.payload.toolCallId));
   const newEvents = [...items, ...newClientEvents].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
   for (const entry of newEvents) {
     if (entry.seq != null) run.cursor = Math.max(run.cursor ?? 0, entry.seq);
-    const elapsed = Date.parse(entry.createdAt) - run.started;
-    run.events.push({at:Math.max(0, elapsed), title:backendEventNames[entry.type] || entry.type,
-      data:entry.payload || {}, backendType:entry.type, executionId:entry.executionId});
+    const at = Math.max(0, Date.parse(entry.createdAt) - run.started);
+    run.events.push({at, title:backendEventNames[entry.type] || entry.type,
+      data:entry.payload || {}, backendType:entry.type, executionId:entry.executionId, clientEventId:entry.clientEventId});
+    if (entry.type === "assistant.message" && entry.clientEventId && entry.executionId === run.pendingTurn?.executionId)
+      run.messages.push({who:"Souz", text:entry.payload.content, at, intermediate:true});
   }
 }
 

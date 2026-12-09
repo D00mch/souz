@@ -97,6 +97,7 @@ const russian = {
   Off: "Выкл.",
   "Narrate steps": "Сообщать о шагах",
   "Intermediate messages": "Промежуточные сообщения",
+  "Intermediate message": "Промежуточное сообщение",
   "Primary model": "Основная модель",
   "Unavailable models": "Недоступные модели",
   Unavailable: "Недоступно",
