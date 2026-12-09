@@ -7,6 +7,7 @@ import ru.souz.backend.common.BackendConfigurationException
 import ru.souz.backend.config.BackendConfigSource
 import ru.souz.backend.config.BackendFeatureFlags
 import ru.souz.backend.config.SystemBackendConfigSource
+import ru.souz.backend.mcp.McpConnectionProfiles
 import ru.souz.backend.config.booleanValue
 import ru.souz.backend.hooks.HookConfig
 import ru.souz.backend.scheduler.ScheduledTaskConfig
@@ -162,6 +163,7 @@ data class BackendAppConfig(
     val plugins: PluginRuntimeConfig = PluginRuntimeConfig(),
     val pluginArtifacts: S3PluginArtifactConfig? = null,
     val pluginAdminToken: String? = null,
+    val mcpProfiles: McpConnectionProfiles = McpConnectionProfiles.EMPTY,
 ) {
     fun validate(): BackendAppConfig {
         server.validate()
@@ -203,6 +205,7 @@ data class BackendAppConfig(
         fun load(source: BackendConfigSource = SystemBackendConfigSource): BackendAppConfig =
             BackendAppConfig(
                 featureFlags = BackendFeatureFlags.load(source),
+                mcpProfiles = McpConnectionProfiles.load(source),
                 jevWaitCategoryThreshold = source.env("JEV_WAIT_CATEGORY_THRESHOLD")?.let {
                     it.trim().toDoubleOrNull()
                         ?: throw BackendConfigurationException("JEV_WAIT_CATEGORY_THRESHOLD must be a number within [0, 1].")
