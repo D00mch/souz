@@ -1,3 +1,7 @@
+[data-theme="light"] {
+  --success: #08723b;
+}
+
 [data-theme="dark"] {
   color-scheme: dark;
   --paper: #161b19;

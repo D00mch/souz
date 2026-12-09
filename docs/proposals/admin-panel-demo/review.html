@@ -9,10 +9,11 @@
     <link rel="stylesheet" href="lab-themes.css?v=3" />
     <script src="locale.js?v=45" defer></script>
     <script src="fixtures.js?v=18" defer></script>
-    <script src="metrics.js?v=25" defer></script>
+    <script src="metrics.js?v=27" defer></script>
     <script src="review-flows.js?v=20" defer></script>
-    <script src="review-history.js?v=25" defer></script>
-    <script src="review-workspace.js?v=30" defer></script>
+    <script src="review-preview.js?v=3" defer></script>
+    <script src="review-history.js?v=27" defer></script>
+    <script src="review-workspace.js?v=32" defer></script>
     <script src="tour.js?v=17" defer></script>
     <script src="review-library.js?v=25" defer></script>
     <script src="review-delivery.js?v=23" defer></script>
@@ -275,10 +276,9 @@
         </section>
         <section id="view-chat" class="review-view" hidden></section>
         <section id="view-statistics" class="review-view" hidden>
-          <h2 id="models-heading">Model ranking</h2>
           <div class="stats-controls">
             <label>Scenario<select id="analysis-scenario"></select></label>
-            <label>Runs<select id="analysis-batch"></select></label>
+            <label>Period<select id="analysis-period"></select></label>
             <button id="compare-models" type="button" class="primary">Compare 3 models</button>
             <button id="grade-batch" type="button" hidden>Check this batch</button>
           </div>
@@ -287,11 +287,15 @@
           </div>
           <p class="stats-note" id="statistics-source">Browser history · Simulated results and prices. Success = passed / graded attempts. Ungraded and stopped runs count toward Runs. Per-run averages use completed runs with measurements.</p>
           <p class="stats-note" id="comparison-source">Compare runs the same scripted input on each demo model using simulated timings.</p>
-          <div id="analysis-runs" class="model-runs"></div>
         </section>
         <section id="view-history" class="review-view" hidden>
           <p id="history-empty">Completed and stopped runs will appear here.</p>
           <div id="history-items"></div>
+          <nav id="history-pagination" class="history-pagination" aria-label="History pages" hidden>
+            <button type="button" id="history-previous" data-step="-1" aria-label="Previous page"><span aria-hidden="true">‹</span></button>
+            <div id="history-pages"></div>
+            <button type="button" id="history-next" data-step="1" aria-label="Next page"><span aria-hidden="true">›</span></button>
+          </nav>
         </section>
         <section id="view-settings" class="review-view" hidden>
           <div id="settings-general" class="settings-panel" data-settings-panel="general">

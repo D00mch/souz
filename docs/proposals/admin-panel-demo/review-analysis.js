@@ -2,8 +2,13 @@
 
 const statisticsView = document.querySelector("#view-statistics");
 const scenarioFilter = document.querySelector("#analysis-scenario");
-const batchFilter = document.querySelector("#analysis-batch");
-let detailModel = null;
+const periodFilter = document.querySelector("#analysis-period");
+const analysisPeriods = {
+  day:{days:1, label:"Last 24 hours"},
+  week:{days:7, label:"Last 7 days"},
+  month:{days:30, label:"Last 30 days"},
+};
+let comparisonBatchId;
 let inspectedCheck = null;
 let lastObservedText;
 let lastObservedLanguage;
@@ -91,7 +96,7 @@ function evidenceText(value) {
 }
 function renderScenarioCheck(run) {
   const section = document.querySelector("#review-check");
-  section.hidden = run?.state !== "completed" || run.live;
+  section.hidden = run?.state !== "completed" || run.live || run.preview;
   inspectedCheck = section.hidden ? null : run;
   if (section.hidden) return;
   document.querySelector("#check-description").textContent = t(run.parts?.length === 1
@@ -101,7 +106,7 @@ function renderScenarioCheck(run) {
   output.textContent = run.graded ? t(run.verdict === "pass" ? "✓ Passed" : "× Failed") : "";
 }
 function checkAttempt(run) {
-  if (!run || run.live || run.state !== "completed" || run.graded) return;
+  if (!run || run.live || run.preview || run.state !== "completed" || run.graded) return;
   run.verdict = scenarioEvidence(run).ok ? "pass" : "fail";
   run.graded = true;
   for (const other of [openedRecord, reviewRuns.get(run.key)]) {
@@ -115,8 +120,10 @@ document.querySelector("#grade-attempt").onclick = () => {
 };
 
 function analysisItems(runs) {
-  return runs.filter((r) => (scenarioFilter.value === "all" || r.key === scenarioFilter.value) &&
-    (batchFilter.value === "all" || r.batchId === batchFilter.value));
+  const period = analysisPeriods[periodFilter.value];
+  const since = period ? Date.now() - period.days * 86_400_000 : -Infinity;
+  return runs.filter((r) => r.started >= since &&
+    (scenarioFilter.value === "all" || r.key === scenarioFilter.value));
 }
 function fillFilter(select, entries, first) {
   const previous = select.value;
@@ -126,44 +133,24 @@ function fillFilter(select, entries, first) {
 function renderAnalysis() {
   const runs = readArchive();
   fillFilter(scenarioFilter, Object.keys(scenarios).filter((key) => key !== "doctor" || runs.some((r) => r.key === key)).map((key) => [key, reviewName(key)]), "All scenarios");
-  const batches = new Map();
-  for (const r of runs) {
-    if (r.batchId && (scenarioFilter.value === "all" || r.key === scenarioFilter.value))
-      batches.set(r.batchId, runStamp({ id: r.batchId, started: r.batchAt }));
-  }
-  fillFilter(batchFilter, [...batches], "All time");
+  fillFilter(periodFilter, Object.entries(analysisPeriods).map(([id, {label}]) => [id, t(label)]), "All time");
   const items = analysisItems(runs);
   const groups = aggregateRuns(items).sort(sortModels);
-  renderStatsTable(groups, document.querySelector("#analysis-head"), document.querySelector("#analysis-body"));
+  renderStatsTable(groups, document.querySelector("#analysis-head"), document.querySelector("#analysis-body"), {
+    interactiveModels: false,
+  });
   const batchGrader = document.querySelector("#grade-batch");
-  batchGrader.hidden = batchFilter.value === "all";
-  batchGrader.disabled = !items.some((r) => r.state === "completed" && !r.graded);
-  const detail = document.querySelector("#analysis-runs");
-  detail.replaceChildren();
-  const group = groups.find((g) => g.model === detailModel);
-  if (!group) return;
-  const heading = document.createElement("h3");
-  heading.textContent = t("Run history") + " · " + modelLabel(group.model);
-  detail.append(heading);
-  for (const run of group.items) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.dataset.id = run.id;
-    const result = run.state === "cancelled" ? "Stopped" : !run.graded ? "Ungraded" :
-      run.verdict === "pass" ? "✓ Passed" : "× Failed";
-    button.textContent = runName(run) + " · " + runStamp(run) + " · " + t(result);
-    detail.append(button);
-  }
+  batchGrader.hidden = !comparisonBatchId;
+  batchGrader.disabled = !items.some((r) => r.batchId === comparisonBatchId && r.state === "completed" && !r.graded);
 }
 function runComparison() {
-  const batchId = crypto.randomUUID();
-  const batchAt = Date.now();
+  const batchId = comparisonBatchId = crypto.randomUUID();
   const keys = scenarioFilter.value === "all" ? Object.keys(scenarios).filter((k) => k !== "doctor") : [scenarioFilter.value];
   for (const key of keys) {
     const scenario = scenarios[key];
     for (const model of modelNames) {
       const run = createFixtureRun(key, {
-        id: crypto.randomUUID(), model, batchId, batchAt, scenarioCopy: snapshotCopy(key),
+        id: crypto.randomUUID(), model, batchId, scenarioCopy: snapshotCopy(key),
         outcome: definitions[fixtureBase(key)] ? recordedOutcome(fixtureBase(key), scenario.initial, model) : "pass",
         autoReply: true, inputText: scenario.prompt, scriptedReply: scenario.initial,
         environment: { bundle: settings.bundle, mcp: settings.mcp },
@@ -181,20 +168,15 @@ function runComparison() {
     }
   }
   renderAnalysis();
-  batchFilter.value = batchId;
-  detailModel = null;
-  renderAnalysis();
 }
 document.querySelector("#compare-models").onclick = runComparison;
 document.querySelector("#grade-batch").onclick = () => {
-  for (const run of analysisItems(readArchive())) checkAttempt(run);
+  if (!comparisonBatchId) return;
+  for (const run of analysisItems(readArchive()).filter((r) => r.batchId === comparisonBatchId)) checkAttempt(run);
   renderAnalysis();
   renderLaunch();
 };
-scenarioFilter.onchange = batchFilter.onchange = () => {
-  detailModel = null;
-  renderAnalysis();
-};
+scenarioFilter.onchange = periodFilter.onchange = renderAnalysis;
 document.querySelector("#analysis-head").onclick = (e) => {
   const field = e.target.closest("[data-sort]")?.dataset.sort;
   if (!field) return;
@@ -202,18 +184,6 @@ document.querySelector("#analysis-head").onclick = (e) => {
   statsSort = field;
   renderAnalysis();
   document.querySelector('#analysis-head [data-sort="' + field + '"]').focus();
-};
-document.querySelector("#analysis-body").onclick = (e) => {
-  const model = e.target.closest("[data-model]")?.dataset.model;
-  if (!model) return;
-  detailModel = detailModel === model ? null : model;
-  renderAnalysis();
-  if (detailModel) document.querySelector("#analysis-runs button")?.focus();
-};
-document.querySelector("#analysis-runs").onclick = (e) => {
-  const run = archiveEntries.get(e.target.closest("button")?.dataset.id);
-  if (!run) return;
-  openArchivedRun(run);
 };
 for (const button of document.querySelectorAll("[data-dismiss]"))
   button.onclick = () => button.closest("dialog").close();

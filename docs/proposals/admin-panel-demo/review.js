@@ -375,11 +375,11 @@ function renderLaunch() {
   stopButton.disabled = !!latest?.stopRequested;
   if (focused === launchButton && !stopButton.hidden) stopButton.focus();
   if (focused === stopButton && stopButton.hidden && !launchButton.disabled) launchButton.focus();
-  repeatButton.hidden = !openedRecord;
+  repeatButton.hidden = !openedRecord || !!openedRecord.preview;
   repeatButton.disabled = busy || unavailable;
   returnButton.hidden = !openedRecord;
   archiveCaption.hidden = !openedRecord;
-  if (openedRecord) archiveCaption.textContent = t("Saved run") + " · " + runName(run) + " · " + runStamp(run);
+  if (openedRecord) archiveCaption.textContent = t(run.preview ? "Preview run" : "Saved run") + " · " + runName(run) + " · " + runStamp(run);
   autoReplies.hidden = !!openedRecord;
   autoReplies.disabled = busy;
   autoReplies.setAttribute("aria-pressed", String(busy ? latest.autoReply : preferAutoReplies));
@@ -664,7 +664,7 @@ deliveryChoice.onclick = (e) => {
 };
 
 function launchRun(source = null) {
-  if (liveOwner && !canLaunchLive()) return;
+  if (source?.preview || (liveOwner && !canLaunchLive())) return;
   const key = selected.dataset.scenario;
   const prior = reviewRuns.get(key);
   if (prior && !isTerminal(prior)) return;
@@ -720,10 +720,10 @@ stopButton.onclick = () => {
 function openArchivedRun(run) {
   navigateReview("scenarios");
   selectOption(options.find((o) => o.dataset.scenario === run.key), run);
-  (repeatButton.disabled ? returnButton : repeatButton).focus();
+  (repeatButton.hidden || repeatButton.disabled ? returnButton : repeatButton).focus();
 }
 document.querySelector("#history-items").onclick = (e) => {
-  const run = archiveEntries.get(e.target.closest("button")?.dataset.id);
+  const run = findArchivedRun(e.target.closest("button")?.dataset.id);
   if (!run) return;
   openArchivedRun(run);
 };

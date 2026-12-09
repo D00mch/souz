@@ -188,7 +188,7 @@ function sortModels(a, b) {
   const diff = typeof av === "string" ? av.localeCompare(bv) : av - bv;
   return diff * (descending ? -1 : 1) || a.model.localeCompare(b.model);
 }
-function renderStatsTable(groups, head, body) {
+function renderStatsTable(groups, head, body, { interactiveModels = true } = {}) {
   head.innerHTML =
     "<tr>" +
     statsColumns
@@ -220,25 +220,18 @@ function renderStatsTable(groups, head, body) {
                 minimumFractionDigits: 1,
                 maximumFractionDigits: 1,
               });
+        const label = escapeHtml(modelLabel(g.model));
         const cells = [
-          '<button class="model-detail" data-model="' +
-            escapeHtml(g.model) +
-            '">' +
-            escapeHtml(modelLabel(g.model)) +
-            "</button>",
+          interactiveModels
+            ? '<button class="model-detail" data-model="' + escapeHtml(g.model) + '">' + label + "</button>"
+            : label,
           g.runs,
           g.scenarios,
-          "<strong>" +
-            pct +
-            "</strong><small>" +
-            g.wins +
-            " / " +
-            g.graded +
-            " " +
-            t("graded") +
-            "</small>",
+          "<strong>" + pct + "</strong>" +
+            (g.graded ? '<small title="' + escapeHtml(t("Passed / graded runs")) + '">' +
+              g.wins + " / " + g.graded + "</small>" : ""),
           numberText(g.calls) +
-            (g.measured < g.runs
+            (g.measured > 0 && g.measured < g.runs
               ? "<small>" +
                 g.measured +
                 " / " +
@@ -250,7 +243,7 @@ function renderStatsTable(groups, head, body) {
           g.latency == null ? "—" : numberText(g.latency) + " " + t("ms"),
           g.elapsed == null ? "—" : duration(g.elapsed),
           numberText(g.tokens) +
-            (g.tokenCoverage < g.completed
+            (g.tokenCoverage > 0 && g.tokenCoverage < g.completed
               ? "<small>" +
                 g.tokenCoverage +
                 " / " +
@@ -259,16 +252,10 @@ function renderStatsTable(groups, head, body) {
                 t("logged") +
                 "</small>"
               : ""),
-          money(g.cost) +
-            (g.costCoverage < g.completed
-              ? "<small>" +
-                g.costCoverage +
-                " / " +
-                g.completed +
-                " " +
-                t("priced") +
-                "</small>"
-              : ""),
+          g.costCoverage > 0 && g.costCoverage < g.completed
+            ? '<span title="' + escapeHtml(t("Completed runs with a known cost")) + " · " +
+              g.costCoverage + " / " + g.completed + '">' + money(g.cost) + "</span>"
+            : money(g.cost),
         ];
         return (
           "<tr>" + cells.map((c) => "<td>" + c + "</td>").join("") + "</tr>"
