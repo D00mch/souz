@@ -31,12 +31,8 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
-import org.junit.jupiter.api.AfterAll
-import org.junit.jupiter.api.BeforeAll
-import org.junit.jupiter.api.DynamicTest.dynamicTest
-import org.junit.jupiter.api.Nested
-import org.junit.jupiter.api.TestFactory
-import org.junit.jupiter.api.TestInstance
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import ru.souz.ToolLoopGraphBasedAgent
 import ru.souz.agent.state.AgentContext
 import ru.souz.agent.state.AgentSettings
@@ -747,34 +743,14 @@ class BackendExecutionLlmChatApiTest {
         }
     }
 
-    @Nested
-    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-    inner class HookProviderBudget {
-        private val db = PostgresDataSourceFactory.create(postgresAppConfig(newPostgresSchema("provider_permit")).postgres)
-        private val store = HookStore(db, HookConfig(llmCallsPerEvent = 2))
-        private val hook = LoadedHook(HookDefinition(1, "permit-test", "user-a", auth = HookAuth("bearer", "a".repeat(64)), prompt = "Test"))
-        private val request = chat("test-model").copy(provider = LlmProvider.OPENAI)
-
-        @BeforeAll
-        fun createOwner() = runTest { PostgresUserRepository(db).ensureUser("user-a") }
-
-        @AfterAll
-        fun closeDatabase() = db.close()
-
-        @TestFactory
-        fun `provider calls hold capacity until completion or cancellation and charge only admitted calls`() = listOf(
-            providerCase("chat") { assertIs<LLMResponse.Chat.Ok>(it.message(request)) },
-            providerCase("stream") { assertIs<LLMResponse.Chat.Ok>(it.messageStream(request).toList().single()) },
-            providerCase("embeddings") {
-                assertIs<LLMResponse.Embeddings.Ok>(it.embeddings(embeddings(EmbeddingsModel.OpenAITextEmbedding3Small.name)))
-            },
-            providerCase("upload", LLMModel.AnthropicSonnet45) { assertEquals("uploaded-image", it.uploadFile(File("image.png")).id) },
-        )
-
-        private fun providerCase(
-            name: String, model: LLMModel = LLMModel.OpenAIGpt52, call: suspend (LLMChatAPI) -> Unit,
-        ) = dynamicTest(name) {
-            runTest {
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = ["chat", "stream", "embeddings", "upload"])
+    fun `hook provider calls hold capacity without charging rejected calls and release it on cancellation`(kind: String) =
+        runTest {
+            PostgresDataSourceFactory.create(postgresAppConfig(newPostgresSchema("provider_permit")).postgres).use { db ->
+                PostgresUserRepository(db).ensureUser("user-a")
+                val store = HookStore(db, HookConfig(llmCallsPerEvent = 2))
+                val hook = LoadedHook(HookDefinition(1, "permit-test", "user-a", auth = HookAuth("bearer", "a".repeat(64)), prompt = "Test"))
                 val receiptId = store.accept(hook, "{}", null).receiptId
                 store.update(receiptId, "running")
                 val receipt = requireNotNull(store.find("user-a", receiptId))
@@ -785,6 +761,7 @@ class BackendExecutionLlmChatApiTest {
                         chat("summary").copy(isSummarization = true, maxTokens = limit),
                     ).maxTokens)
                 }
+                val model = if (kind == "upload") LLMModel.AnthropicSonnet45 else LLMModel.OpenAIGpt52
                 val entered = CompletableDeferred<Unit>()
                 suspend fun holdPermit() {
                     if (entered.complete(Unit)) awaitCancellation()
@@ -803,24 +780,33 @@ class BackendExecutionLlmChatApiTest {
                     providerApiOverride = { assertEquals(model.provider, it); provider },
                     hookBudget = budget,
                 ).use { fixture ->
-                    val running = async { call(fixture.api) }
+                    suspend fun call() {
+                        val request = chat("test-model").copy(provider = LlmProvider.OPENAI)
+                        when (kind) {
+                            "chat" -> assertIs<LLMResponse.Chat.Ok>(fixture.api.message(request))
+                            "stream" -> assertIs<LLMResponse.Chat.Ok>(fixture.api.messageStream(request).toList().single())
+                            "embeddings" -> assertIs<LLMResponse.Embeddings.Ok>(fixture.api.embeddings(embeddings(EmbeddingsModel.OpenAITextEmbedding3Small.name)))
+                            "upload" -> assertEquals("uploaded-image", fixture.api.uploadFile(File("image.png")).id)
+                            else -> error("Unknown provider call: $kind")
+                        }
+                    }
+                    val running = async { call() }
                     try {
                         entered.await()
                         assertFailsWith<QuotaExceededException> { quotas.withProviderPermit(model.provider) {} }
                         assertEquals("global_provider_concurrency_exceeded", assertFailsWith<QuotaExceededException> {
-                            call(fixture.api)
+                            call()
                         }.code)
                         assertEquals(1, store.find("user-a", receiptId)?.llmCalls)
                     } finally {
                         running.cancelAndJoin()
                     }
-                    call(fixture.api)
+                    call()
                     assertEquals(2, store.find("user-a", receiptId)?.llmCalls)
-                    assertEquals("hook_execution_llm_limit", assertFailsWith<BackendV1Exception> { call(fixture.api) }.code)
+                    assertEquals("hook_execution_llm_limit", assertFailsWith<BackendV1Exception> { call() }.code)
                 }
             }
         }
-    }
 
     @Test
     fun `Codex retries the request following a completed tool once`() = runTest {
