@@ -44,6 +44,7 @@ import ru.souz.backend.http.v1ErrorResponses
 
 private const val MAX_HOOK_MULTIPART_BYTES = 10_000_000
 private const val MAX_HOOK_FILES = 5
+private val excludedVerifierHeaders = setOf("host", "x-user-id", "x-souz-proxy-auth")
 
 internal fun Route.hookRoutes(service: HookService) {
     post("/hooks/{hookId}") {
@@ -114,7 +115,7 @@ private suspend fun ApplicationCall.receiveHookRequest(isBearer: Boolean): HookR
     if (isBearer && keys != null && keys.size != 1) throw hookError(400, "invalid_idempotency_key")
     val hookRequest = HookRequest(
         request.local.method.value, request.path(),
-        headers.filterKeys { it != "host" && it != "x-user-id" && it != "x-souz-proxy-auth" }, body,
+        headers - excludedVerifierHeaders, body,
     )
     return if (multipart) hookRequest.unpackMultipart(contentType) else hookRequest
 }
@@ -139,19 +140,23 @@ private fun HookRequest.readParts(reader: MultipartReader): HookRequest {
         when (disposition.parameter(Name)) {
             "payload" -> {
                 require(filename == null && payload == null)
-                if (part.body.request(HookDefinitions.MAX_BODY_BYTES + 1L)) throw hookError(413, "hook_payload_too_large")
-                payload = part.body.readByteArray()
+                payload = part.readPayload()
             }
-            "files" -> {
-                requireNotNull(filename)
-                if (files.size == MAX_HOOK_FILES) throw hookError(400, "invalid_hook_files")
-                val bytes = part.body.readByteArray()
-                if (bytes.isEmpty()) throw hookError(400, "empty_hook_file")
-                files += attachmentName(filename) to bytes
-            }
+            "files" -> files += part.readFile(requireNotNull(filename), files.size)
             else -> throw hookError(400, "invalid_hook_multipart")
         }
     }
     if (files.isEmpty()) throw hookError(400, "hook_files_required")
     return copy(body = payload ?: throw hookError(400, "hook_payload_required"), files = files)
+}
+
+private fun MultipartReader.Part.readPayload(): ByteArray {
+    if (body.request(HookDefinitions.MAX_BODY_BYTES + 1L)) throw hookError(413, "hook_payload_too_large")
+    return body.readByteArray()
+}
+
+private fun MultipartReader.Part.readFile(filename: String, previousFiles: Int): Pair<String, ByteArray> {
+    if (previousFiles >= MAX_HOOK_FILES) throw hookError(400, "invalid_hook_files")
+    if (body.exhausted()) throw hookError(400, "empty_hook_file")
+    return attachmentName(filename) to body.readByteArray()
 }

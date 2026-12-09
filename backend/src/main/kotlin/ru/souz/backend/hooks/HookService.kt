@@ -111,13 +111,19 @@ internal class HookService(
         if (eventId != null && !validHookEventId(eventId)) throw hookError(400, "invalid_idempotency_key")
         checkCurrent(hook)
         if (request.files.isEmpty()) return store.accept(hook, payload, eventId)
-        val manifest = request.files.map { (name, bytes) -> listOf(name, sha256(bytes)) }
+        return acceptMultipart(hook, payload, eventId, request.files)
+    }
+
+    private suspend fun acceptMultipart(
+        hook: LoadedHook, payload: String, key: String?, uploads: List<Pair<String, ByteArray>>,
+    ): HookAccepted {
+        val manifest = uploads.map { (name, bytes) -> listOf(name, sha256(bytes)) }
         val hash = "multipart:" + sha256(postgresStorageMapper.writeValueAsBytes(listOf(payload, manifest)))
         store.checkAdmission(hook.definition, hash, key)?.let { return it }
         val storage = attachmentStorage ?: throw hookError(503, "hook_attachments_unavailable")
         val delivery = sha256((key ?: UUID.randomUUID().toString()).toByteArray())
         return try {
-            val files = request.files.mapIndexed { index, (name, bytes) ->
+            val files = uploads.mapIndexed { index, (name, bytes) ->
                 val source = "hook:${hook.definition.hookId}:$delivery:$hash:$index"
                 val saved = storage.save(hook.definition.ownerUserId, source, name, bytes.inputStream())
                 saved.toContent(if (saved.mimeType.startsWith("image/")) FilePresentation.image else FilePresentation.document)
