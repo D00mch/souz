@@ -38,6 +38,18 @@ class BackendSettingsProviderTest {
     }
 
     @Test
+    fun `summary output limit validates server settings at startup`() {
+        val key = "SUMMARIZATION_MAX_OUTPUT_TOKENS"
+        assertEquals(2_048, provider().summarizationMaxOutputTokens)
+        assertEquals(3_072, provider(properties = mapOf(key to "3072")).summarizationMaxOutputTokens)
+        assertEquals(1, provider(env = mapOf(key to " 1 "), properties = mapOf(key to "3072")).summarizationMaxOutputTokens)
+        for (value in listOf("0", "-1", "", "invalid", "1.5", "2147483648")) {
+            val error = assertFailsWith<IllegalArgumentException> { provider(env = mapOf(key to value)) }
+            assertTrue(key in error.message.orEmpty())
+        }
+    }
+
+    @Test
     fun `one server context window is loaded and validated at startup`() {
         assertEquals(125_000, provider().contextSize)
         assertEquals(24_000, provider(env = mapOf("CONTEXT_SIZE" to "24000")).contextSize)

@@ -77,7 +77,7 @@ internal class NodesLLM(
         var request = ctx.prepareChatRequest(instructions, history)
         if (compactedHistory == null && request.exceedsContextBudget(ctx.settings.contextSize)) {
             history = llmApi.compactHistory(
-                ctx.toChatRequest(history, maxOutputTokens = SUMMARIZATION_MAX_OUTPUT_TOKENS),
+                ctx.toChatRequest(history, maxOutputTokens = settingsProvider.summarizationMaxOutputTokens),
                 ctx.activeExchangeStartIndex,
                 attachmentHistoryLimit,
             )
