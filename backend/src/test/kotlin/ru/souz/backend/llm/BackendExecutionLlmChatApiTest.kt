@@ -39,6 +39,8 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import ru.souz.ToolLoopGraphBasedAgent
 import ru.souz.agent.state.AgentContext
 import ru.souz.agent.state.AgentSettings
@@ -64,6 +66,7 @@ import ru.souz.backend.llm.CredentialSource.USER_MANAGED
 import ru.souz.backend.llm.quota.ExecutionQuotaManager
 import ru.souz.backend.llm.quota.QuotaExceededException
 import ru.souz.backend.metrics.BackendMetrics
+import ru.souz.backend.storage.postgres.postgresStorageMapper
 import ru.souz.backend.storage.postgres.PostgresDataSourceFactory
 import ru.souz.backend.storage.postgres.PostgresUserRepository
 import ru.souz.backend.storage.postgres.newPostgresSchema
@@ -1199,11 +1202,33 @@ class BackendExecutionLlmChatApiTest {
     }
 
     @Test
+    fun `hook input budgets count control JSON and all vision formats separately`() {
+        fun request(text: String, images: List<String>) = LLMRequest.Chat(messages = images.map {
+            LLMRequest.Message(LLMMessageRole.user, text, attachments = listOf(it))
+        })
+        val base64 = "A".repeat(4_666_644)
+        val images = listOf("png", "jpeg", "webp").map { "data:image/$it;base64,$base64" }
+        assertEquals(14_000_000, images.sumOf(String::length))
+        val control = request("событие", listOf("file-reference"))
+        val text = "событие" + "x".repeat(131_072 - postgresStorageMapper.writeValueAsBytes(control).size)
+        HookLlmBudget.checkRequestSize(request("", images))
+        HookLlmBudget.checkRequestSize(request(text, listOf("file-reference")))
+        for (tooLarge in listOf(
+            request("", listOf(images[1], images[1], images[2])), request(text + "я", listOf("file-reference")),
+            request("", listOf("reference".padEnd(131_072, 'x'))),
+            request("", listOf("data:image/png;base64," + "я".repeat(65_536))),
+        )) {
+            assertEquals("hook_llm_input_limit", assertFailsWith<BackendV1Exception> { HookLlmBudget.checkRequestSize(tooLarge) }.code)
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = ["chat", "stream", "embeddings", "upload"])
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    fun `hook provider calls hold capacity without charging queued calls and release it on cancellation`() = runTest {
-        PostgresDataSourceFactory.create(postgresAppConfig(newPostgresSchema("provider_permit")).postgres).use { db ->
-            PostgresUserRepository(db).ensureUser("user-a")
-            for (kind in listOf("chat", "stream", "embeddings", "upload")) {
+    fun `hook provider calls hold capacity without charging queued calls and release it on cancellation`(kind: String) =
+        runTest {
+            PostgresDataSourceFactory.create(postgresAppConfig(newPostgresSchema("provider_permit")).postgres).use { db ->
+                PostgresUserRepository(db).ensureUser("user-a")
                 val store = HookStore(db, HookConfig(llmCallsPerEvent = 2))
                 val hook = LoadedHook(HookDefinition(1, "permit-test", "user-a", auth = HookAuth("bearer", "a".repeat(64)), prompt = "Test"))
                 val receiptId = store.accept(hook, "{}", null).receiptId
@@ -1212,8 +1237,7 @@ class BackendExecutionLlmChatApiTest {
                 val quotas = ExecutionQuotaManager(BackendLlmLimits(globalProviderConcurrency = 1))
                 val budget = HookLlmBudget(receipt, store)
                 for (limit in listOf(512, 8192)) {
-                    val summaryBudget = HookLlmBudget(receipt, store)
-                    assertEquals(minOf(limit, 4096), summaryBudget.limitRequest(
+                    assertEquals(minOf(limit, 4096), budget.limitRequest(
                         chat("summary").copy(isSummarization = true, maxTokens = limit),
                     ).maxTokens)
                 }
@@ -1244,6 +1268,7 @@ class BackendExecutionLlmChatApiTest {
                             "stream" -> assertIs<LLMResponse.Chat.Ok>(fixture.api.messageStream(request).toList().single())
                             "embeddings" -> assertIs<LLMResponse.Embeddings.Ok>(fixture.api.embeddings(embeddings(EmbeddingsModel.OpenAITextEmbedding3Small.name)))
                             "upload" -> assertEquals("uploaded-image", fixture.api.uploadFile(File("image.png")).id)
+                            else -> error("Unknown provider call: $kind")
                         }
                     }
                     val running = async { call() }
@@ -1263,7 +1288,6 @@ class BackendExecutionLlmChatApiTest {
                 }
             }
         }
-    }
 
     @Test
     fun `Codex retries the request following a completed tool once`() = runTest {

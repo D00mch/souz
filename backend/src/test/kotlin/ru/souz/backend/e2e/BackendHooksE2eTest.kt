@@ -15,6 +15,10 @@ import io.ktor.client.request.header
 import io.ktor.client.request.patch
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
+import okhttp3.MultipartBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import okio.Buffer
+import io.ktor.http.contentType
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.OutgoingContent
@@ -51,6 +55,12 @@ import org.junit.jupiter.api.io.TempDir
 import ru.souz.backend.hooks.HookConfig
 import ru.souz.backend.hooks.hookInput
 import ru.souz.backend.hooks.sha256
+import ru.souz.backend.attachments.AttachmentMinio
+import ru.souz.backend.attachments.AttachmentStorageConfig
+import ru.souz.backend.llm.withNamedLlmConfig
+import ru.souz.backend.attachments.AttachmentException
+import io.ktor.client.engine.mock.toByteArray
+import kotlin.test.assertFailsWith
 import ru.souz.backend.http.BackendHttpRoutes
 import ru.souz.backend.memory.hindsight.FORGET_MEMORY_TOOL_NAMES
 import ru.souz.backend.storage.postgres.PostgresDataSourceFactory
@@ -72,6 +82,76 @@ class BackendHooksE2eTest {
     private val owner = UUID.randomUUID().toString()
     private val other = UUID.randomUUID().toString()
     private val secret = "a".repeat(64)
+
+    @Test
+    fun `multipart files are owned durable visible to vision and deduplicated by content`() = withNamedLlmConfig { source ->
+        writeHook()
+        val frame = BufferedImage(512, 512, BufferedImage.TYPE_INT_RGB)
+        val random = java.util.Random(42)
+        for (y in 0 until frame.height) for (x in 0 until frame.width) frame.setRGB(x, y, random.nextInt())
+        val image = ByteArrayOutputStream().also { ImageIO.write(frame, "jpeg", it) }.toByteArray()
+        assertTrue(image.size > 131_072)
+        val files = listOf("frame.jpg" to image, "notes.md" to "# Event notes".toByteArray())
+        val http = HttpClient(MockEngine { request ->
+            val body = restJsonMapper.readTree(request.body.toByteArray())
+            val pixels = body["messages"].flatMap { it["content"].toList() }.single { it.has("image_url") }
+            assertEquals("data:image/jpeg;base64," + Base64.getEncoder().encodeToString(image), pixels["image_url"]["url"].asText())
+            respond("""{"choices":[{"index":0,"message":{"role":"assistant","content":"frame received"},"finish_reason":"stop"}],"created":1}""",
+                headers = headersOf(HttpHeaders.ContentType, "application/json"))
+        }) { providerHttpClientDefaults() }
+        backendE2eTest("e2e_hook_files", hookConfig = HookConfig(setOf(owner)), sandboxFactory = ::localSandbox,
+            attachments = AttachmentMinio.config(), settingsSource = source, providerClients = ProviderHttpClients(http, http, mcp = http)) {
+            setupOwner(model = "test-chat")
+            suspend fun deliver(parts: List<Pair<String, ByteArray>> = files, json: String = "{}") =
+                invoke(key = "camera-event", form = multipart(parts, json))
+            val accepted = deliver()
+            assertEquals(HttpStatusCode.Accepted, accepted.status)
+            val id = accepted.jsonBody()["receiptId"].asText()
+            val status = awaitStatus(id, "completed")
+            assertEquals("frame received", status["result"].asText())
+            val chat = status["execution"]["chatId"].asText()
+            val messages = client.get(BackendHttpRoutes.chatMessages(chat)) { trusted(owner) }.jsonBody()["items"]
+            val attachments = messages.first()["attachments"]
+            assertEquals(listOf("frame.jpg", "notes.md"), attachments.map { it["name"].asText() })
+            assertEquals(listOf("image", "document"), attachments.map { it["presentation"].asText() })
+            val fileId = UUID.fromString(attachments[0]["fileId"].asText())
+            assertContentEquals(image, backend.attachmentStorage.read(owner, fileId))
+            assertFailsWith<AttachmentException> { backend.attachmentStorage.read(other, fileId) }
+            assertEquals(409, deliver(json = "null").status.value)
+            assertEquals(409, deliver(files.reversed()).status.value)
+            assertEquals(409, deliver(listOf("renamed.jpg" to image, files.last())).status.value)
+            assertEquals(409, deliver(listOf(files.first(), "notes.md" to byteArrayOf(1))).status.value)
+            assertEquals(409, invoke(key = "camera-event").status.value)
+            sql { c -> c.createStatement().use { it.executeUpdate("update stored_attachments set expires_at = now() - interval '1 day'") } }
+            val duplicate = deliver(listOf("camera/frame.jpg" to image, files.last()))
+            assertEquals(200, duplicate.status.value)
+            assertEquals(id, duplicate.jsonBody()["receiptId"].asText())
+        }
+    }
+
+    @Test
+    fun `multipart rejects unauthenticated malformed oversized and unconfigured requests before execution`() {
+        writeHook()
+        runHooks {
+            setupOwner()
+            val file = "frame.jpg" to byteArrayOf(1)
+            fun form(count: Int = 1, json: String = "{}") = multipart(List(count) { file }, json)
+            val valid = form()
+            assertEquals(401, invoke(token = "bad", form = form(json = "invalid")).status.value)
+            val empty = multipart(listOf("frame.jpg" to byteArrayOf()))
+            val large = multipart(listOf("frame.jpg" to ByteArray(10_000_000 - empty.size)))
+            val closing = "\r\n--hook--\r\n".toByteArray()
+            val twice = valid.copyOf(valid.size - closing.size) + "\r\n".toByteArray() + valid
+            val nonUtf8 = form(json = "\"X\"").apply { this[indexOf('X'.code.toByte())] = 0xff.toByte() }
+            for ((bytes, status) in listOf(
+                form(5, " ".repeat(65_534) + "{}") to 503, form(6) to 400, form(0) to 400,
+                form(json = "invalid") to 400, empty to 400, form(json = "\"${"x".repeat(65_536)}\"") to 413,
+                large to 503, (large + 0.toByte()) to 413, byteArrayOf(1) to 400,
+                valid.copyOf(valid.size - closing.size) to 400, twice to 400, nonUtf8 to 400,
+            )) assertEquals(status, withTimeout(5_000) { invoke(form = bytes).status.value })
+            assertTrue(llm.requests.isEmpty())
+        }
+    }
 
     @Test
     fun `authenticated hook events can search memory but cannot invoke forgetting tools`() {
@@ -269,6 +349,7 @@ class BackendHooksE2eTest {
         """.trimIndent())
         runHooks {
             setupOwner()
+            assertEquals(415, invoke(form = multipart(listOf("frame.jpg" to byteArrayOf(1)))).status.value)
             assertEquals(401, invoke(token = "bad", payload = "raw bytes").status.value)
             assertTrue(llm.requests.isEmpty())
             val first = invoke(payload = "raw bytes", key = "ignored").jsonBody()["receiptId"].asText()
@@ -324,6 +405,7 @@ class BackendHooksE2eTest {
             val status = awaitStatus(response.jsonBody()["receiptId"].asText(), "completed")
             assertEquals(1, status["llmCalls"].asInt())
             assertEquals(2, llm.requests.size)
+            assertEquals(429, invoke(form = multipart(listOf("file" to byteArrayOf(1)))).status.value)
             assertEquals(HttpStatusCode.TooManyRequests, invoke().status)
         }
     }
@@ -467,12 +549,12 @@ class BackendHooksE2eTest {
     @Test
     fun `restart resumes pending receipts and repairs terminal events without replaying interrupted work`() {
         writeHook()
-        runHooks(llm = E2eLlmApi().apply { pauseUntilReleased() }) {
+        runHooks(llm = E2eLlmApi().apply { pauseUntilReleased() }, attachments = AttachmentMinio.config()) {
             setupOwner()
             val interrupted = UUID.fromString(invoke().jsonBody()["receiptId"].asText())
             eventually("provider call in progress") { llm.requests.singleOrNull() }
             val chatId = UUID.fromString(awaitStatus(interrupted.toString(), "running")["execution"]["chatId"].asText())
-            val pending = UUID.fromString(invoke().jsonBody()["receiptId"].asText())
+            val pending = UUID.fromString(invoke(form = multipart(listOf("queued.md" to "# Queued evidence".toByteArray()))).jsonBody()["receiptId"].asText())
             PostgresDataSourceFactory.create(postgresAppConfig(sql { it.schema }).postgres).use { db ->
                 backend.close()
                 val restartedLlm = E2eLlmApi()
@@ -505,6 +587,7 @@ class BackendHooksE2eTest {
                         }
                         peer.awaitExecution(pending)
                         assertEquals(1, restartedLlm.requests.size, "Interrupted work must not be replayed")
+                        assertEquals(listOf("queued.md"), restartedLlm.requests.single().messages.flatMap { it.files }.map { it.name })
                     }
                 }
             }
@@ -526,29 +609,40 @@ class BackendHooksE2eTest {
         """.trimIndent())
     }
 
-    private fun runHooks(config: HookConfig = HookConfig(setOf(owner)), llm: E2eLlmApi = E2eLlmApi(), runner: BackendConversationTurnRunner? = null, block: suspend BackendE2eScope.() -> Unit) =
+    private fun runHooks(config: HookConfig = HookConfig(setOf(owner)), llm: E2eLlmApi = E2eLlmApi(), runner: BackendConversationTurnRunner? = null,
+        attachments: AttachmentStorageConfig? = null, block: suspend BackendE2eScope.() -> Unit) =
         backendE2eTest("e2e_hooks", hookConfig = config, llm = llm, turnRunnerOverride = runner,
-            featureFlags = BackendFeatureFlags(wsEvents = true, options = runner != null), sandboxFactory = ::localSandbox, block = block)
+            featureFlags = BackendFeatureFlags(wsEvents = true, options = runner != null), sandboxFactory = ::localSandbox,
+            attachments = attachments, block = block)
 
     private fun localSandbox(settings: SettingsProvider) =
         DefaultRuntimeSandboxFactory(settings, RuntimeSandboxModeResolver { "local" }, workspace, workspace.resolve("state"), workspace)
 
-    private suspend fun BackendE2eScope.setupOwner(user: String = owner) {
+    private suspend fun BackendE2eScope.setupOwner(user: String = owner, model: String = E2E_LOCAL_MODEL.alias) {
         assertEquals(200, client.patch(BackendHttpRoutes.SETTINGS) {
             trusted(user)
-            jsonBody("""{"defaultModel":"${E2E_LOCAL_MODEL.alias}","streamingMessages":false}""")
+            jsonBody("""{"defaultModel":"$model","streamingMessages":false}""")
         }.status.value)
     }
 
     private suspend fun BackendE2eScope.reload(user: String = owner) = client.post("/v1/hooks/reload") { trusted(user) }.also { assertEquals(200, it.status.value) }
 
-    private suspend fun BackendE2eScope.invoke(token: String = secret, payload: String = "{}", key: String? = null, id: String = "check") =
+    private suspend fun BackendE2eScope.invoke(token: String = secret, payload: String = "{}", key: String? = null, id: String = "check", form: ByteArray? = null) =
         client.post("/hooks/$id") {
             header("Authorization", "Bearer $token")
             header("X-User-Id", other)
             if (key != null) header("Idempotency-Key", key)
-            jsonBody(payload)
+            if (form == null) jsonBody(payload) else {
+                contentType(ContentType.parse("multipart/form-data; boundary=hook"))
+                setBody(form)
+            }
         }
+
+    private fun multipart(files: List<Pair<String, ByteArray>>, payload: String = "{}"): ByteArray {
+        val form = MultipartBody.Builder("hook").addFormDataPart("payload", payload)
+        files.forEach { (name, bytes) -> form.addFormDataPart("files", name, bytes.toRequestBody()) }
+        return Buffer().apply { form.build().writeTo(this) }.readByteArray()
+    }
 
     private suspend fun BackendE2eScope.awaitStatus(id: String, expected: String): JsonNode =
         eventually("hook $id $expected") {
