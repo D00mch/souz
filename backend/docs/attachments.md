@@ -10,15 +10,9 @@ Message `files` describe available artifacts. Only trusted tool results change r
 
 ## Voice input and replies
 
-A user message can carry audio with or without a text caption. The backend adds transcripts from the active turn to the model request. Model routing and follow-ups share in-flight STT under the turn’s cancellation scope. Earlier turns and summarization use saved transcripts only. An unavailable transcript carries a safe error or a missing-transcript status alongside the file ID. The original message retains its text and file references.
+Audio is transcribed automatically with or without a caption. New transcriptions require Docker and accept up to ten minutes of decoded audio. `TranscribeAttachment(fileId)` checks ownership and expiry, reuses the saved transcript for that file and STT route, and can retry a failed automatic attempt. If STT is unavailable, the caption and file reference remain available. [Voice input](../src/main/kotlin/ru/souz/backend/attachments/VoiceAttachmentInput.kt) · [Audio conversion](../src/main/kotlin/ru/souz/backend/attachments/SpeechAudio.kt)
 
-`TranscribeAttachment(fileId)` checks ownership, expiry and the stored audio type before accessing the transcript. On a cache miss, the owner's Docker sandbox converts the audio to mono 16 kHz PCM. The backend accepts up to ten minutes of decoded audio and rejects longer recordings before contacting STT. The transcript is stored under the same owner and keyed by source file and STT route.
-
-`SynthesizeVoice(text)` sends up to 4,000 UTF-16 units to Orion using `model=orion-tts` and `response_format=opus` (75 seconds). A complete Ogg/Opus result within the configured file limit becomes an available voice file. Select it using `AttachFileToReply(fileId, presentation="voice")`. Synthesis and stored-file selection work in LOCAL and Docker modes. Input conversion requires the runtime image containing FFmpeg.
-
-The graph counts projected transcripts before checking the context window and compacting the completed history. Webhook speech calls consume the event and owner call budgets and use the OpenAI-compatible provider concurrency pool.
-
-Identical synthesis requests in the same execution reuse a saved result. Durable owner/execution receipts prevent repeating an uncertain provider call during replay. An explicit transcription can retry a failed automatic attempt. [Attachment storage and limits](s3-storage.md) · [Voice processing](../src/main/kotlin/ru/souz/backend/attachments/AttachmentVoice.kt)
+`SynthesizeVoice(text)` accepts up to 4,000 UTF-16 units and saves an owned Ogg/Opus file. The attachment size limit applies to both uploads and generated files. Select it with `AttachFileToReply(fileId, presentation="voice")`. Identical synthesis requests reuse the file within an execution. Durable receipts prevent duplicate paid calls during replay. Webhook speech calls share the event and owner call budgets and provider concurrency limit. [Speech providers](../src/main/kotlin/ru/souz/backend/attachments/AttachmentVoice.kt) · [File limits](s3-storage.md)
 
 | Setting | Value |
 | --- | --- |

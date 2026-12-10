@@ -41,7 +41,6 @@ import ru.souz.backend.attachments.toContent
 import ru.souz.backend.chat.model.ChatRole
 import ru.souz.backend.http.BackendHttpRoutes
 import ru.souz.backend.storage.postgres.PostgresMessageRepository
-import ru.souz.db.SettingsProvider
 import ru.souz.llms.FileContent
 import ru.souz.llms.FilePresentation
 import ru.souz.llms.LLMRequest
@@ -50,9 +49,7 @@ import ru.souz.llms.MAX_MESSAGE_FILES
 import ru.souz.llms.ToolInvocationMeta
 import ru.souz.llms.restJsonMapper
 import ru.souz.runtime.sandbox.DefaultRuntimeSandboxFactory
-import ru.souz.runtime.sandbox.RuntimeSandboxFactory
 import ru.souz.runtime.sandbox.RuntimeSandboxModeResolver
-import ru.souz.runtime.sandbox.docker.DockerRuntimeSandbox
 import ru.souz.tool.BadInputException
 
 class BackendAttachmentContractsE2eTest {
@@ -531,13 +528,5 @@ class BackendAttachmentContractsE2eTest {
         assertEquals(code, error["error"].asText())
         assertTrue(error["hint"].asText().contains("fileId"))
         assertTrue(message.files.isEmpty() && message.replyFiles.isEmpty() && message.detachedReplyFiles.isEmpty())
-    }
-
-    private fun dockerSandboxes(root: Path): (SettingsProvider) -> RuntimeSandboxFactory = { settings ->
-        DefaultRuntimeSandboxFactory(settings, RuntimeSandboxModeResolver { "docker" }, dockerHostRoot = root, preparedAttachmentsEnabled = true,
-            dockerSandboxCreator = { scope, hostRoot, image, name, attachments ->
-                    DockerRuntimeSandbox(scope, hostRoot, image, name, autoStart = false, preparedAttachments = attachments)
-            },
-        )
     }
 }
