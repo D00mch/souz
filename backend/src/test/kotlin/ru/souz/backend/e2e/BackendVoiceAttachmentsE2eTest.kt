@@ -154,6 +154,9 @@ class BackendVoiceAttachmentsE2eTest {
     @Test
     fun `file only speech is normalized in Docker and explicit transcription reuses the owned result`() {
         assumeTrue(System.getenv("SOUZ_TEST_DOCKER") == "1", "Build the runtime sandbox image and enable its integration tests")
+        // 12,288 stereo frames at 48 kHz with a 605-second timestamp gap after frame 4,096.
+        val speech = checkNotNull(javaClass.getResource("/attachments/stereo-gap.m4a")).readBytes()
+        val receivedFrames = mutableListOf<Long>()
         var calls = 0
         var sttUnavailable = false
         val http = HttpClient(MockEngine { request ->
@@ -171,7 +174,7 @@ class BackendVoiceAttachmentsE2eTest {
                 assertEquals(1, it.format.channels)
                 assertEquals(16, it.format.sampleSizeInBits)
                 assertEquals(AudioFormat.Encoding.PCM_SIGNED, it.format.encoding)
-                assertEquals(1280L, it.frameLength)
+                receivedFrames += it.frameLength
             }
             respond("""{"text":"spoken words"}""", headers = headersOf(HttpHeaders.ContentType, "application/json"))
         }) { providerHttpClientDefaults() }
@@ -189,7 +192,7 @@ class BackendVoiceAttachmentsE2eTest {
                 }) {
                 val user = UUID.randomUUID().toString()
                 val chat = UUID.fromString(createPublicChat(user))
-                val upload = AttachmentMinio.upload(config, user, "speech.ogg", opus)
+                val upload = AttachmentMinio.upload(config, user, "speech.m4a", speech)
                 val frame = restJsonMapper.readTree(messageFrame(chat.toString(), user, "speech")) as ObjectNode
                 val payload = frame["payload"] as ObjectNode
                 payload.remove("content")
@@ -230,6 +233,7 @@ class BackendVoiceAttachmentsE2eTest {
                 sttUnavailable = false
                 assertEquals("spoken words", backend.attachmentVoice.transcribe(meta.copy(requestId = retry.id.toString()), next.id.toString()))
                 assertEquals(3, calls)
+                assertEquals(listOf(4096L, 1280L), receivedFrames)
             }
         } finally {
             sandbox?.close()

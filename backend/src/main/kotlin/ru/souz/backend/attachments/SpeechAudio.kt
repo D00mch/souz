@@ -8,32 +8,24 @@ import kotlinx.coroutines.runInterruptible
 import ru.souz.runtime.sandbox.RuntimeSandbox
 import ru.souz.runtime.sandbox.SandboxCommandRequest
 
-private const val MAX_SECONDS = 600
 private const val SAMPLE_RATE = 16_000
+private const val MAX_FRAMES = 600 * SAMPLE_RATE
 private const val WAV_LIMIT = 20_000_000
-private val inputFormats = listOf("-protocol_whitelist", "file", "-format_whitelist", "wav,mp3,ogg,flac,mov,matroska,webm,aac")
 
 /** The source is a prepared read-only file in the owner's Docker sandbox. */
 internal suspend fun speechWav(sandbox: RuntimeSandbox, source: String): ByteArray {
-    val executor = sandbox.commandExecutor
-    val probe = executor.execute(SandboxCommandRequest(
-        command = listOf("ffprobe", "-v", "error", "-show_entries", "format=duration", "-of",
-            "default=noprint_wrappers=1:nokey=1") + inputFormats + source,
-        timeoutMillis = 30_000,
-    ))
-    val seconds = probe.stdout.trim().toDoubleOrNull()
-    if (probe.exitCode != 0 || probe.timedOut || seconds == null || !seconds.isFinite() || seconds <= 0) {
-        throw AttachmentException("attachment_audio_invalid")
-    }
-    if (seconds > MAX_SECONDS) throw AttachmentException("attachment_audio_too_long")
     val fs = sandbox.fileSystem
     val target = "${fs.runtimePaths.workspaceRootPath}/.speech-${UUID.randomUUID()}.wav"
     try {
-        // Decode one extra second so an understated input duration is rejected instead of silently truncated.
-        val result = executor.execute(SandboxCommandRequest(
-            command = listOf("ffmpeg", "-nostdin", "-v", "error", "-threads", "1") + inputFormats +
-                listOf("-i", source, "-map", "0:a:0", "-map_metadata", "-1", "-t", (MAX_SECONDS + 1).toString(),
-                    "-ac", "1", "-ar", SAMPLE_RATE.toString(), "-c:a", "pcm_s16le", "-fs", WAV_LIMIT.toString(), target),
+        // The extra PCM frame distinguishes overlong audio from a recording exactly at the limit.
+        val result = sandbox.commandExecutor.execute(SandboxCommandRequest(
+            command = listOf(
+                "ffmpeg", "-nostdin", "-v", "error", "-threads", "1",
+                "-protocol_whitelist", "file", "-format_whitelist", "wav,mp3,ogg,flac,mov,matroska,webm,aac",
+                "-i", source, "-map", "0:a:0", "-map_metadata", "-1",
+                "-af", "aresample=$SAMPLE_RATE,atrim=end_sample=${MAX_FRAMES + 1}",
+                "-ac", "1", "-c:a", "pcm_s16le", "-fs", WAV_LIMIT.toString(), target,
+            ),
             timeoutMillis = 60_000,
         ))
         if (result.exitCode != 0 || result.timedOut) throw AttachmentException("attachment_audio_conversion_failed")
@@ -44,7 +36,7 @@ internal suspend fun speechWav(sandbox: RuntimeSandbox, source: String): ByteArr
                 if (format.encoding != AudioFormat.Encoding.PCM_SIGNED || format.isBigEndian ||
                     format.sampleRate != SAMPLE_RATE.toFloat() || format.channels != 1 ||
                     format.sampleSizeInBits != 16 || it.frameLength <= 0) throw AttachmentException("attachment_audio_invalid")
-                if (it.frameLength > MAX_SECONDS * SAMPLE_RATE) throw AttachmentException("attachment_audio_too_long")
+                if (it.frameLength > MAX_FRAMES) throw AttachmentException("attachment_audio_too_long")
             }
             bytes
         }
