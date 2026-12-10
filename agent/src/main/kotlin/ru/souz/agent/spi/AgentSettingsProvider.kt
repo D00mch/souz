@@ -37,6 +37,9 @@ interface AgentSettingsProvider {
     /** Max context window to request from the model. */
     var contextSize: Int
 
+    /** Host-wide output limit for history compaction. */
+    val summarizationMaxOutputTokens: Int get() = 2_048
+
     /** Sampling temperature for model requests. */
     var temperature: Float
 }
