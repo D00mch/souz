@@ -35,6 +35,7 @@ import ru.souz.agent.runtime.AgentRuntimeEventSink
 import ru.souz.agent.runtime.AgentToolExecutor
 import ru.souz.agent.runtime.ActiveRunInputController
 import ru.souz.agent.state.AgentContext
+import ru.souz.agent.spi.AgentSettingsProvider
 import ru.souz.agent.spi.ModelRouting
 import ru.souz.agent.spi.RoutedModel
 import ru.souz.agent.spi.TaskClassification
@@ -116,7 +117,7 @@ class NodesLLMTest {
                 block(0, "answer", tool = true),
             )
         }
-        val nodes = NodesLLM(api, mockk { every { useStreaming } returns false }, conversationInstructions = {
+        val nodes = NodesLLM(api, compactionSettings(), conversationInstructions = {
             if (instructionReads++ == 0) style else "updated style"
         })
         val system = LLMRequest.Message(LLMMessageRole.system, "system")
@@ -142,7 +143,7 @@ class NodesLLMTest {
         assertTrue(summary.isSummarization)
         assertEquals(completed.map { it.withFileReferences() }, summary.messages.dropLast(1))
         assertTrue(summary.messages.any { it.content.startsWith("completed answer") && "fileId: old-file" in it.content })
-        assertEquals(SUMMARIZATION_MAX_OUTPUT_TOKENS, summary.maxTokens)
+        assertEquals(3_072, summary.maxTokens)
         assertTrue(summary.functions.isEmpty())
         assertTrue(calls.all { it.contextSize == 24_000 && !it.exceedsContextBudget(24_000) })
         assertEquals("system\n\n$style", calls.last().messages.first().content)
@@ -178,7 +179,7 @@ class NodesLLMTest {
     @ValueSource(strings = ["tool schemas", "completed history", "images"])
     fun `oversized inputs never call the provider`(oversizedPart: String) = runTest {
         val api = mockk<LLMChatAPI>()
-        val nodes = NodesLLM(api, mockk { every { useStreaming } returns false })
+        val nodes = NodesLLM(api, compactionSettings())
         val oversized = "x".repeat(100_000)
         val original = when (oversizedPart) {
             "completed history" -> context(exchange(oversized) + activeTurn(), activeExchangeStartIndex = 2)
@@ -209,7 +210,7 @@ class NodesLLMTest {
         val request = ctx.toChatRequest(ctx.history, maxOutputTokens = 24_000)
         assertEquals(inputTokens > 19_200, request.exceedsContextBudget(24_000))
 
-        val result = NodesLLM(api, mockk { every { useStreaming } returns false }).chat()
+        val result = NodesLLM(api, compactionSettings()).chat()
             .execute(ctx, GraphRuntime(retryPolicy = RetryPolicy(), maxSteps = 10))
 
         assertEquals(inputTokens > 19_200, result.input is LLMResponse.Chat.Error)
@@ -256,7 +257,7 @@ class NodesLLMTest {
             val api = mockk<LLMChatAPI> {
                 coEvery { message(capture(calls)) } returns LLMResponse.Chat.Error(503, "Terminal failure", retryable = false)
             }
-            val nodes = NodesLLM(api, mockk { every { useStreaming } returns true })
+            val nodes = NodesLLM(api, compactionSettings(streaming = true))
             val graph = buildGraph<String, LLMResponse.Chat> {
                 val chat = if (steerable) SteerableChatNode(nodes, ActiveRunInputController()) else nodes.chat()
                 nodeInput.edgeTo(chat).edgeTo(nodeFinish)
@@ -332,7 +333,7 @@ class NodesLLMTest {
             coEvery { message(capture(calls)) } returns block(0, text,
                 finishReason = if (failure == "truncated") LLMResponse.FinishReason.length else null)
         }
-        val nodes = NodesLLM(api, mockk { every { useStreaming } returns false })
+        val nodes = NodesLLM(api, compactionSettings())
         val ctx = context(exchange("old ".repeat(18000)) + activeTurn("result ".repeat(1000)), activeExchangeStartIndex = 2)
         val runtime = GraphRuntime(retryPolicy = RetryPolicy(), maxSteps = 10)
         if (failure == "oversized") {
@@ -469,7 +470,7 @@ class NodesLLMTest {
                 if (route == "test-model") error("Jev down")
                 TaskClassification(complex = route == "complex", waitCategory = "travel")
             }
-            val nodes = NodesLLM(api, mockk { every { useStreaming } returns streaming },
+            val nodes = NodesLLM(api, compactionSettings(streaming),
                 conversationInstructions = { if (calls.isEmpty()) instructions else "changed instructions" },
                 complexityClassifier = classifier, routedTools = { listOf(testTool(it.model)) })
             val result = chatGraph(nodes).start(ctx.copy(settings = ctx.settings.copy(routing = ROUTING, contextSize = budget),
@@ -507,6 +508,11 @@ class NodesLLMTest {
         LLMRequest.Message(LLMMessageRole.assistant, "", functionCall = LLMRequest.FunctionCall("work", "{}"), functionsStateId = "call"),
         LLMRequest.Message(LLMMessageRole.function, toolOutput, name = "work", functionsStateId = "call"),
     )
+
+    private fun compactionSettings(streaming: Boolean = false): AgentSettingsProvider = mockk {
+        every { useStreaming } returns streaming
+        every { summarizationMaxOutputTokens } returns 3_072
+    }
 
     private fun runtime() = GraphRuntime(retryPolicy = RetryPolicy(), maxSteps = 10)
 
