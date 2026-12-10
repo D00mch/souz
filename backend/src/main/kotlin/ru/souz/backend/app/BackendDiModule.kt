@@ -307,6 +307,7 @@ fun backendDiModule(
             executionService = instance(),
             messages = instance(),
             verifier = instance(),
+            attachmentStorage = instanceOrNull(),
             scheduled = instance(),
             jobs = instance(),
         )
