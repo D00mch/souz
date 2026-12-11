@@ -18,6 +18,8 @@ class DockerRuntimeSandbox(
     private val removeContainerOnClose: Boolean = false,
     blockedContainerPaths: List<String> = emptyList(),
     preparedAttachments: PreparedAttachmentMount? = null,
+    /** Optional daemon-enforced lifetime for disposable runtimes, including host shutdown/crash. */
+    lifetimeSeconds: Long? = null,
 ) : RuntimeSandbox, AutoCloseable {
     override val mode: SandboxMode = SandboxMode.DOCKER
     private val dockerCli: DockerCli = DockerCli()
@@ -29,6 +31,7 @@ class DockerRuntimeSandbox(
         containerName = containerName,
         imageName = imageName,
         userSpec = DockerHostUser.currentOrNull(dockerCli),
+        lifetimeSeconds = lifetimeSeconds,
     )
 
     override val runtimePaths: SandboxRuntimePaths = layout.runtimePaths

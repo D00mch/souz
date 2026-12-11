@@ -22,7 +22,6 @@ import ru.souz.backend.storage.postgres.SharedPostgresContainer
 import ru.souz.llms.*
 import ru.souz.llms.http.ProviderHttpClients
 import ru.souz.llms.http.providerHttpClientDefaults
-import ru.souz.runtime.sandbox.docker.DockerRuntimeSandbox
 
 class BackendVoiceAttachmentsE2eTest {
     // 80 ms of stereo 48 kHz silence encoded with libopus.
@@ -128,12 +127,10 @@ class BackendVoiceAttachmentsE2eTest {
         }) { providerHttpClientDefaults() }
         val config = AttachmentMinio.config(voice = AttachmentVoiceConfig(sttKey = "speech-key", sttEndpoint = "http://stt/transcribe"), maxFileBytes = 1024)
         val root = Files.createTempDirectory(Path.of("build"), "voice-sandbox-").toRealPath()
-        var sandbox: DockerRuntimeSandbox? = null
         try {
             backendE2eTest("voice_input", attachments = config, providerClients = ProviderHttpClients(http, http, mcp = http),
                 sandboxFactory = dockerSandboxes(root) {
-                    sandbox = it
-                    it.start()
+                    fail("Voice input must not create a persistent owner sandbox")
                 }) {
                 val user = UUID.randomUUID().toString()
                 val chat = UUID.fromString(createPublicChat(user))
@@ -171,9 +168,17 @@ class BackendVoiceAttachmentsE2eTest {
                 assertContains(caption, "attachment_media_http_503")
                 assertEquals("spoken words", backend.attachmentVoice.transcribe(meta.copy(requestId = retry.id.toString()), next.id.toString()))
                 assertEquals(listOf(4096L, 1280L, 1280L), receivedFrames)
+                repeat(2) {
+                    val owner = UUID.randomUUID().toString()
+                    val ownerChat = UUID.fromString(createPublicChat(owner))
+                    val file = backend.attachmentStorage.save(owner, "input", "speech.ogg", opus.inputStream())
+                    val turn = backend.dependencies.executionService.executeChatTurn(owner, ownerChat, "caption",
+                        attachments = listOf(file.toContent())).execution
+                    backend.awaitExecution(turn.id)
+                    assertContains(llm.requests.last().messages.last { it.files.isNotEmpty() }.content, "spoken words")
+                }
             }
         } finally {
-            sandbox?.close()
             root.toFile().deleteRecursively()
         }
     }

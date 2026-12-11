@@ -1,6 +1,9 @@
 package ru.souz.runtime.sandbox.docker
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.assertThrows
@@ -181,6 +184,22 @@ class DockerRuntimeSandboxIntegrationTest {
     }
 
     @Test
+    fun `disposable runtime expires and Docker removes it without host cleanup`() = runBlocking {
+        val sandbox = createSandbox(lifetimeSeconds = 10)
+        assertEquals("true", docker("inspect", "--format", "{{.HostConfig.AutoRemove}}", sandbox.containerName).stdout.trim())
+        // Deliberately omit close: the daemon must reclaim the container after a host crash too.
+        withTimeout(25_000) {
+            while (true) {
+                val remaining = docker("ps", "-aq", "--filter", "name=^/${sandbox.containerName}$")
+                assertEquals(0, remaining.exitCode, remaining.stderr)
+                if (remaining.stdout.isBlank()) break
+                delay(100)
+            }
+        }
+        assertTrue(Files.isDirectory(sandbox.hostRoot))
+    }
+
+    @Test
     fun `long running bash command times out`() = runTest {
         val sandbox = createSandbox()
 
@@ -268,6 +287,7 @@ class DockerRuntimeSandboxIntegrationTest {
         hostRoot: Path = createTempDirectory("docker-runtime-sandbox-"),
         removeContainerOnClose: Boolean = true,
         preparedAttachments: PreparedAttachmentMount? = null,
+        lifetimeSeconds: Long? = null,
     ): DockerRuntimeSandbox {
         ensureDockerImage()
         containerNames += containerName
@@ -281,6 +301,7 @@ class DockerRuntimeSandboxIntegrationTest {
             containerName = containerName,
             removeContainerOnClose = removeContainerOnClose,
             preparedAttachments = preparedAttachments,
+            lifetimeSeconds = lifetimeSeconds,
         )
         sandboxes += sandbox
         return sandbox

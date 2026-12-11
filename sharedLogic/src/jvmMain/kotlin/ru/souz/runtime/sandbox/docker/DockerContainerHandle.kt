@@ -10,7 +10,12 @@ internal class DockerContainerHandle(
     private val containerName: String,
     private val imageName: String,
     private val userSpec: String?,
+    private val lifetimeSeconds: Long? = null,
 ) {
+    init {
+        require(lifetimeSeconds == null || lifetimeSeconds > 0)
+    }
+
     fun ensureStarted() {
         when (val existingContainer = inspectContainerState()) {
             null -> createAndStart()
@@ -81,6 +86,7 @@ internal class DockerContainerHandle(
             buildList {
                 add("run")
                 add("-d")
+                if (lifetimeSeconds != null) add("--rm")
                 add("--name")
                 add(containerName)
                 add("--hostname")
@@ -102,7 +108,7 @@ internal class DockerContainerHandle(
                 add(imageName)
                 add("bash")
                 add("-lc")
-                add("while true; do sleep 3600; done")
+                add(lifetimeSeconds?.let { "sleep $it" } ?: "while true; do sleep 3600; done")
             },
         )
         check(result.exitCode == 0) {

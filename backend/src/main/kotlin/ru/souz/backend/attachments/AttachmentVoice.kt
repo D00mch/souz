@@ -19,7 +19,7 @@ import ru.souz.backend.http.BackendV1Exception
 import ru.souz.backend.llm.quota.ExecutionQuotaManager
 import ru.souz.backend.llm.quota.QuotaExceededException
 import ru.souz.llms.*
-import ru.souz.runtime.sandbox.ToolInvocationRuntimeSandboxResolver
+import ru.souz.runtime.sandbox.RuntimeSandboxFactory
 
 class AttachmentVoiceConfig(
     val sttKey: String? = null,
@@ -46,8 +46,8 @@ class AttachmentVoiceConfig(
 internal class AttachmentVoice(
     private val config: AttachmentStorageConfig,
     private val storage: AttachmentStorage,
-    private val access: BackendAttachmentAccess,
-    private val sandboxes: ToolInvocationRuntimeSandboxResolver,
+    private val workspace: PreparedAttachmentWorkspace,
+    private val sandboxes: RuntimeSandboxFactory,
     private val client: HttpClient,
     private val hooks: HookStore,
     private val quotas: ExecutionQuotaManager,
@@ -71,8 +71,10 @@ internal class AttachmentVoice(
         if (source.sizeBytes > config.maxFileBytes) throw AttachmentException("attachment_too_large")
         quotas.withSpeechPermit(meta.userId) {
             val file = saveSpeech(meta, key, "$key:$mode", "transcript.txt", 1_000_000) {
-                val prepared = access.prepare(meta, fileId)
-                val wav = speechWav(sandboxes.resolve(meta), prepared.path)
+                val wav = withSpeechSandbox(sandboxes, meta.userId) { sandbox ->
+                    val prepared = workspace.prepare(source) { storage.read(source) }
+                    speechWav(sandbox, prepared.path)
+                }
                 val bytes = post(voice.sttEndpoint, 180_000, 1_000_000, setOf("application/json")) {
                     bearerAuth(apiKey)
                     setBody(MultiPartFormDataContent(formData {
