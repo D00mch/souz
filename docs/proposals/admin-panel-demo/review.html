@@ -7,7 +7,7 @@
     <script src="theme.js?v=4"></script>
     <link rel="stylesheet" href="lab.css?v=68" />
     <link rel="stylesheet" href="lab-themes.css?v=4" />
-    <script src="locale.js?v=57" defer></script>
+    <script src="locale.js?v=69" defer></script>
     <script src="fixtures.js?v=18" defer></script>
     <script src="metrics.js?v=27" defer></script>
     <script src="review-flows.js?v=21" defer></script>
@@ -484,6 +484,7 @@
               <label class="settings-row"><span data-mcp-caption>Server ID</span><input data-mcp-id type="text" required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,63}" autocomplete="off"></label>
               <label class="settings-row"><span data-mcp-caption>Description</span><input data-mcp-description required maxlength="240"></label>
               <label class="settings-row"><span data-mcp-caption>URL</span><input data-mcp-url type="url" required maxlength="2048" placeholder="https://example.com/mcp" autocomplete="off"></label>
+              <label class="settings-row"><span data-mcp-caption>Authorization profile (optional)</span><input data-mcp-auth-profile type="text" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,63}" autocomplete="off"></label>
               <div class="settings-actions">
                 <label class="settings-check"><input data-mcp-enabled type="checkbox"><span data-mcp-caption>Enabled</span></label>
                 <button type="button" data-mcp-remove data-mcp-caption>Delete</button>

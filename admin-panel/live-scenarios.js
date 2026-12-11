@@ -285,6 +285,7 @@ function addMcpServer(id = "", server = {}) {
   row.querySelector("[data-mcp-id]").value = id;
   row.querySelector("[data-mcp-description]").value = server.description ?? "";
   row.querySelector("[data-mcp-url]").value = server.url ?? "";
+  row.querySelector("[data-mcp-auth-profile]").value = server.authProfile ?? "";
   row.querySelector("[data-mcp-enabled]").checked = server.enabled ?? true;
   for (const caption of row.querySelectorAll("[data-mcp-caption]")) {
     caption.dataset.mcpCaption = caption.textContent;
@@ -299,10 +300,12 @@ function readMcpServers() {
   for (const row of mcpList.children) {
     const id = row.querySelector("[data-mcp-id]").value.trim();
     if (entries.has(id)) throw new Error("Server IDs must be unique.");
+    const authProfile = row.querySelector("[data-mcp-auth-profile]").value.trim();
     entries.set(id, {
       enabled: row.querySelector("[data-mcp-enabled]").checked,
       description: row.querySelector("[data-mcp-description]").value.trim(),
       url: row.querySelector("[data-mcp-url]").value.trim(),
+      ...(authProfile && {authProfile}),
     });
   }
   return Object.fromEntries(entries);
@@ -509,7 +512,7 @@ async function savePreferences() {
     renderLiveSettingsLabels();
     settingsStatus.textContent = t("Settings saved.");
   } catch (error) {
-    settingsStatus.textContent = t("Could not save settings.") + " · " + error.message;
+    settingsStatus.textContent = t("Could not save settings.") + " · " + t(error.message);
   } finally {
     savingPreferences = false;
     refreshSettingsControls();

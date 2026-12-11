@@ -29,6 +29,8 @@ For provider configuration, see the [backend model and key setup](../README.md#l
 | MCP | Souz user settings | Remote MCP server configuration |
 | Messages | Souz user settings | Tool events, streaming, narration and intermediate messages |
 
+For an MCP server that requires Bearer authentication, enter the ID of an operator-managed authorization profile. The profile binds the Souz user, server ID and HTTPS endpoint. The token stays in the backend deployment secret. Leave the field blank for an open endpoint. [Bearer profile configuration](https://github.com/D00mch/souz/blob/139d05178d80cd19b1dff4864db30c481ed8c96e/backend/docs/mcp.md#static-bearer-profiles)
+
 The shared settings footer saves edits across tabs in one user settings request and persists the chosen theme in the browser. Discard changes restores the last saved settings and theme. Provider key management has dedicated actions.
 
 To provision file-based Skills for a local Compose backend, install an approved archive from the repository root. Existing bundles are retained. The panel's Skills tab lists its own client capability.
@@ -67,7 +69,7 @@ Delivery channels are configured on the stand. The Kotlin evaluation suite suppl
 | `temperature` | Generation parameter, subject to model support | Model |
 | `locale`, `timeZone` | Runtime locale and time zone | Yes |
 | `systemPrompt` | Conversation system instruction | Yes |
-| `enabledTools`, `mcp` | Allowed tools and owner-scoped MCP servers with enabled flag, description and URL | Tools and MCP |
+| `enabledTools`, `mcp` | Allowed tools and owner-scoped MCP servers with enabled flag, description, URL and optional authorization profile | Tools and MCP |
 | `requestTimeoutMillis`, `useFewShotExamples` | LLM request timeout and inclusion of tool call examples | Model and Tools |
 | `streamingMessages`, `showToolEvents`, `intermediateMessages`, `narrateSteps` | Streaming, event visibility, intermediate messages and narration before tool calls | Messages. Streaming and tool events also require the corresponding server feature. |
 | `interfaceLanguage` | Client interface preference stored by Souz | General |
