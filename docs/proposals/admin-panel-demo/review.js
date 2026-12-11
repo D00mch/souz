@@ -307,9 +307,18 @@ function renderLaunch() {
   if (launchStatus.textContent !== status) launchStatus.textContent = status;
 }
 
+const executionEndEvents = new Set([
+  "execution.finished", "execution.failed", "execution.cancelled",
+  "thread.completed", "thread.failed", "thread.cancelled",
+]);
+
+function executionDuration(execution) {
+  return Date.parse(execution?.finishedAt) - Date.parse(execution?.startedAt);
+}
+
 function renderTrace(run) {
   document.querySelector("#run-event-source").textContent = t(run.live
-    ? "Conversation events and requests to client tools. Server tool calls are recorded separately."
+    ? "This trace shows client tool calls."
     : "Run timeline. Events in this demo are simulated.");
   const container = document.querySelector("#review-events");
   if (container.dataset.run !== run.id || container.dataset.lang !== language) {
@@ -317,16 +326,30 @@ function renderTrace(run) {
     container.dataset.run = run.id;
     container.dataset.lang = language;
   }
-  for (const entry of run.events.slice(container.childElementCount)) {
+  const executionTimes = new Map((run.executions ?? []).map((execution) => [execution.id, executionDuration(execution)]));
+  for (const [index, entry] of run.events.entries()) {
+    const elapsed = run.live
+      ? (executionEndEvents.has(entry.backendType) ? executionTimes.get(entry.executionId) : entry.data.durationMs)
+      : entry.at;
+    const elapsedText = Number.isFinite(elapsed) ? duration(elapsed) : "";
+    const rendered = container.children[index];
+    if (rendered) {
+      const time = rendered.querySelector("time");
+      if (time.textContent !== elapsedText) {
+        time.textContent = elapsedText;
+        time.hidden = !elapsedText;
+      }
+      continue;
+    }
     const details = document.createElement("details");
     const summary = document.createElement("summary");
     const time = document.createElement("time");
-    time.textContent = duration(entry.at);
+    time.textContent = elapsedText;
+    time.hidden = !elapsedText;
     const caption = [t(missingClientContext(entry) ? "Client tool unavailable" : entry.title)];
     if (entry.backendType === "thread.status") caption.push(t(threadStatusLabels[entry.data.status] ?? entry.data.status));
     if (entry.backendType?.startsWith("tool.call.") && entry.data.name) caption.push(entry.data.name);
     if (entry.data.query) caption.push(entry.data.query);
-    if (Number.isFinite(entry.data.durationMs)) caption.push(duration(entry.data.durationMs));
     summary.append(caption.join(" · "), time);
     const payload = document.createElement("pre");
     payload.textContent = JSON.stringify(entry.data, null, 2);
@@ -336,12 +359,15 @@ function renderTrace(run) {
 }
 
 const inspectorTabs = [...document.querySelectorAll("#review-inspector .tabs button")];
-let activeInspectorTab = inspectorTabs[0];
+const inspectorTabKey = "souz.review.v1." + demoActor + ".inspectorTab";
+const savedInspectorTab = preference("sessionStorage", inspectorTabKey);
+let activeInspectorTab = inspectorTabs.find((tab) => tab.getAttribute("aria-controls") === savedInspectorTab) ?? inspectorTabs[0];
 let inspectedRun;
 
 for (const tab of inspectorTabs) {
   tab.onclick = () => {
     activeInspectorTab = tab;
+    remember("sessionStorage", inspectorTabKey, tab.getAttribute("aria-controls"));
     renderRunInspector(inspectedRun);
   };
 }
@@ -349,8 +375,8 @@ for (const tab of inspectorTabs) {
 function renderRunInspector(run) {
   inspectedRun = run;
   const reference = document.querySelector("#run-reference");
-  reference.hidden = !run;
-  if (run) reference.textContent = run.id.slice(0, 8);
+  reference.hidden = !run || run.manual;
+  if (!reference.hidden) reference.textContent = run.id.slice(0, 8);
   const empty = document.querySelector("#run-details-empty");
   empty.hidden = !!run;
   empty.textContent = t(reviewSection === "chat"
@@ -374,7 +400,7 @@ function renderRunInspector(run) {
 }
 
 setInterval(() => {
-  if (["scenarios", "chat"].includes(reviewSection) && inspectedRun && !isTerminal(inspectedRun) && !metrics.hidden)
+  if (reviewSection === "scenarios" && inspectedRun && !inspectedRun.live && !isTerminal(inspectedRun) && !metrics.hidden)
     renderRunMetrics(inspectedRun);
 }, 1000);
 
@@ -394,15 +420,15 @@ function setReviewLanguage(next) {
 }
 
 function renderRunMetrics(run) {
-  document.querySelector("#review-elapsed").textContent = duration(
-    isTerminal(run) ? run.elapsed : Date.now() - run.started,
-  );
-  const executionTimes = (run.executions ?? []).map(({startedAt, finishedAt}) => Date.parse(finishedAt) - Date.parse(startedAt));
+  document.querySelector("#review-elapsed-row").hidden = run.live === true;
+  if (!run.live)
+    document.querySelector("#review-elapsed").textContent = duration(isTerminal(run) ? run.elapsed : Date.now() - run.started);
+  const executionTimes = (run.executions ?? []).map(executionDuration);
   const hasExecutionTime = executionTimes.length > 0 && executionTimes.every(Number.isFinite);
   document.querySelector("#review-execution-time-row").hidden = !hasExecutionTime;
   if (hasExecutionTime)
     document.querySelector("#review-execution-time").textContent = duration(executionTimes.reduce((sum, time) => sum + time, 0));
-  const usageVersion = [run.id, run.state, run.calls.length, run.liveTurns?.length, language].join("/");
+  const usageVersion = [run.id, run.state, run.calls.length, run.liveTurns?.length, run.executions?.length, language].join("/");
   if (metrics.dataset.version === usageVersion) return;
   metrics.dataset.version = usageVersion;
   const callList = document.querySelector("#review-call-list");
@@ -446,6 +472,7 @@ function recordStep(run) {
   if (run.manual) {
     rememberChatOutcome(run);
     saveManualChat();
+    saveChatInspection(run);
     if (reviewSection === "chat") renderManualChat();
     scheduleStep(run);
     return;
@@ -640,8 +667,29 @@ function openArchivedRun(run) {
   selectScenario(run.key, run);
   (repeatButton.hidden || repeatButton.disabled ? returnButton : repeatButton).focus();
 }
+function resetReviewHistory() {
+  if (liveOwner) cancelArchivedChatLoad();
+  else historyStatus.hidden = true;
+  comparisonBatchId = undefined;
+  for (const [key, run] of reviewRuns) {
+    if (isTerminal(run)) reviewRuns.delete(key);
+  }
+  if (openedRecord) {
+    const available = availableScenarioKeys();
+    selectScenario(available.includes(selectedScenario) ? selectedScenario : available[0]);
+  } else if (reviewSection === "scenarios") renderLaunch();
+  if (!historyView.hidden) renderHistory();
+  if (!statisticsView.hidden) renderAnalysis();
+}
 document.querySelector("#history-items").onclick = (e) => {
-  const run = findArchivedRun(e.target.closest("button")?.dataset.id);
+  const button = e.target.closest("button");
+  if (!button) return;
+  if (liveOwner && button.hasAttribute("data-chat")) {
+    const chat = findArchivedChat(button.dataset.id);
+    if (chat) void openArchivedChat(chat);
+    return;
+  }
+  const run = findArchivedRun(button.dataset.id);
   if (!run) return;
   openArchivedRun(run);
 };
@@ -716,6 +764,7 @@ document.addEventListener("keydown", (event) => {
 function showReviewSection(section, openDrawer) {
   if (reviewSection === section) return;
   if (reviewSection === "settings") bundleError.hidden = true;
+  if (liveOwner && reviewSection === "history") cancelArchivedChatLoad();
   reviewSection = section;
   if (section === "chat") sections.chat.view.append(conversationLayout);
   else if (conversationLayout.parentElement !== sections.scenarios.view) peek.before(conversationLayout);

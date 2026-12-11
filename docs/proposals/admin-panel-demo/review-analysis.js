@@ -54,6 +54,7 @@ function renderRunResult(run) {
     lastObservedLanguage = markdownLanguage;
   }
   document.querySelector("#review-expected-column").hidden = !!run.manual;
+  document.querySelector("#review-observed-label").hidden = !!run.manual;
   result.classList.toggle("mismatch", run.verdict === "fail");
   const notice = document.querySelector("#run-tool-notice");
   const latestExecution = run.live && (run.pendingTurn?.executionId ?? run.events.findLast((entry) =>
@@ -62,9 +63,7 @@ function renderRunResult(run) {
   const deviceMissing = latestExecution && run.events.some((entry) =>
     entry.executionId === latestExecution && missingClientContext(entry));
   notice.hidden = !deviceMissing;
-  if (deviceMissing) notice.textContent = t(run.transport === "websocket"
-    ? "The panel is connected. This run has no device tool for the requested action."
-    : "A device tool was unavailable because this run has no connected device.");
+  if (deviceMissing) notice.textContent = t("A client tool for this action is unavailable.");
   renderScenarioCheck(run);
 }
 
@@ -195,15 +194,16 @@ document.querySelector("#analysis-head").onclick = (e) => {
 for (const button of document.querySelectorAll("[data-dismiss]"))
   button.onclick = () => button.closest("dialog").close();
 window.addEventListener("storage", (e) => {
-  if (!e.key?.startsWith(archivePrefix)) return;
-  const updated = readArchive().find((r) => archivePrefix + r.id === e.key);
+  if (e.storageArea !== localStorage || !e.newValue || !e.key?.startsWith(archivePrefix)) return;
+  let updated;
+  try { updated = JSON.parse(e.newValue); }
+  catch { return; }
   if (updated?.graded) {
     for (const run of [openedRecord, reviewRuns.get(updated.key)]) {
       if (run?.id === updated.id) Object.assign(run, { graded: true, verdict: updated.verdict });
     }
     renderLaunch();
   }
-  if (!statisticsView.hidden) renderAnalysis();
 });
 
 const guideKey = "souz.review.v1." + demoActor + ".tour";

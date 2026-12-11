@@ -1,18 +1,26 @@
 "use strict";
 
 const archivePrefix = "souz.review.v1." + demoActor + ".run.";
+const chatArchivePrefix = "souz.review.v1." + demoActor + ".chat.";
+const chatInspectionPrefix = "souz.panel." + liveOwner + ".chat.inspection.";
+const historyClearedKey = "souz.review.v1." + demoActor + ".historyCleared";
 const activeKey = "souz.review.v1." + demoActor + ".active";
 const archiveEntries = new Map();
+const unstoredChats = new Map();
 const historyView = document.querySelector("#view-history");
 const historyItems = document.querySelector("#history-items");
+const historyStatus = document.querySelector("#history-status");
 const historyPagination = document.querySelector("#history-pagination");
 const historyPages = document.querySelector("#history-pages");
+const clearHistoryButton = document.querySelector("#clear-history");
+const historySize = document.querySelector("#history-size");
 const historyPageSize = 12;
 const historyOutcomes = {
   pass:"Passed", fail:"Not passed", ungraded:"Ungraded",
   cancelled:"Stopped", failed:"Execution failed",
 };
 let historyPage = 1;
+let historyRefreshPending = false;
 
 function isTerminal(run) {
   return ["completed", "cancelled", "failed"].includes(run?.state);
@@ -35,28 +43,85 @@ function saveArchive(run) {
   }
 }
 
-function readArchive() {
-  if (reviewPreview) return previewRuns();
+function storedHistoryEntries(matches) {
+  const entries = [];
   try {
     for (const key of Object.keys(localStorage)) {
-      if (!key.startsWith(archivePrefix)) continue;
-      let run;
-      try {
-        run = JSON.parse(localStorage.getItem(key));
-      } catch {
-        continue;
-      }
-      if (validSnapshot(run) && isTerminal(run) && key === archivePrefix + run.id)
-        archiveEntries.set(run.id, run);
+      if (!matches(key)) continue;
+      const value = localStorage.getItem(key);
+      if (value !== null) entries.push([key, value]);
     }
   } catch {
     document.querySelector("#storage-note").hidden = false;
+  }
+  return entries;
+}
+
+function readArchive(entries) {
+  if (reviewPreview) return previewRuns();
+  for (const [key, value] of entries ?? storedHistoryEntries((key) => key.startsWith(archivePrefix))) {
+    if (!key.startsWith(archivePrefix)) continue;
+    let run;
+    try { run = JSON.parse(value); }
+    catch { continue; }
+    if (validSnapshot(run) && isTerminal(run) && key === archivePrefix + run.id)
+      archiveEntries.set(run.id, run);
   }
   return [...archiveEntries.values()].sort((a, b) => b.started - a.started);
 }
 
 function findArchivedRun(id) {
   return reviewPreview ? previewRuns().find((run) => run.id === id) : archiveEntries.get(id);
+}
+
+function saveChatReference(run) {
+  if (!run?.chatId) return false;
+  const entry = {manual:true, id:run.chatId, started:run.started, model:run.model, liveOptions:run.liveOptions};
+  const key = chatArchivePrefix + entry.id;
+  try {
+    if (localStorage.getItem(key)) return false;
+    localStorage.setItem(key, JSON.stringify(entry));
+    unstoredChats.delete(entry.id);
+  } catch {
+    if (unstoredChats.has(entry.id)) return false;
+    unstoredChats.set(entry.id, entry);
+    document.querySelector("#storage-note").hidden = false;
+  }
+  return true;
+}
+
+function findArchivedChat(id, value = preference("localStorage", chatArchivePrefix + id)) {
+  if (!/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/.test(id)) return;
+  try {
+    const entry = JSON.parse(value);
+    if (entry?.manual === true && entry.id === id && Number.isFinite(entry.started) && typeof entry.model === "string")
+      return entry;
+  } catch { /* Ignore incomplete history entries. */ }
+  return unstoredChats.get(id);
+}
+
+function readChatArchive(entries) {
+  const chats = new Map(unstoredChats);
+  for (const [key, value] of entries) {
+    if (!key.startsWith(chatArchivePrefix)) continue;
+    const id = key.slice(chatArchivePrefix.length);
+    const chat = findArchivedChat(id, value);
+    if (chat) chats.set(id, chat);
+  }
+  return [...chats.values()];
+}
+
+function storedHistoryKey(key) {
+  return key.startsWith(archivePrefix) || key.startsWith(chatArchivePrefix) ||
+    (!!liveOwner && key.startsWith(chatInspectionPrefix));
+}
+
+function resetHistory() {
+  archiveEntries.clear();
+  unstoredChats.clear();
+  historyPage = 1;
+  document.querySelector("#storage-note").hidden = true;
+  resetReviewHistory();
 }
 
 function rememberActive(runs, selectedKey) {
@@ -95,11 +160,30 @@ function runStamp(run) {
   return date + " · " + run.id.slice(0, 8);
 }
 
+function formatHistorySize(bytes) {
+  const units = [[1024 ** 2, "MiB"], [1024, "KiB"], [1, "B"]];
+  const [divisor, label] = units.find(([size]) => bytes >= size) ?? units.at(-1);
+  return (bytes / divisor).toLocaleString(locale(), {maximumFractionDigits:1}) + " " + t(label);
+}
+
 function renderHistory() {
-  const runs = readArchive();
+  const stored = reviewPreview ? [] : storedHistoryEntries(storedHistoryKey);
+  const archive = readArchive(stored);
+  const runs = liveOwner && !reviewPreview
+    ? [...archive, ...readChatArchive(stored)].sort((a, b) => b.started - a.started)
+    : archive;
   const pageCount = Math.max(1, Math.ceil(runs.length / historyPageSize));
   historyPage = Math.min(historyPage, pageCount);
-  document.querySelector("#history-empty").hidden = runs.length > 0;
+  const empty = document.querySelector("#history-empty");
+  empty.hidden = runs.length > 0;
+  empty.textContent = t(liveOwner ? "Chats and scenario runs will appear here." : "Completed and stopped runs will appear here.");
+  const hasHistory = runs.length > 0 || stored.length > 0;
+  clearHistoryButton.parentElement.hidden = reviewPreview || !hasHistory;
+  clearHistoryButton.disabled = !hasHistory;
+  // Count two bytes per UTF-16 code unit, as Chromium does for its storage quota.
+  const bytes = stored.reduce((total, [key, value]) => total + 2 * (key.length + value.length), 0);
+  historySize.hidden = bytes === 0;
+  historySize.textContent = "≈ " + formatHistorySize(bytes);
   const start = (historyPage - 1) * historyPageSize;
   const today = new Date();
   const yesterday = new Date(today);
@@ -123,12 +207,15 @@ function renderHistory() {
     const button = document.createElement("button");
     button.type = "button";
     button.dataset.id = run.id;
+    if (run.manual) button.dataset.chat = "";
     const name = document.createElement("strong");
     name.className = "history-name";
     const title = document.createElement("span");
     title.className = "history-title";
     const shortened = run.key === "sequence" && run.parts?.length > 3;
-    title.textContent = shortened ? run.parts.slice(0, 2).map(partName).join(" → ") : runName(run);
+    title.textContent = run.manual ? t("Chat") + " - " + run.id :
+      shortened ? run.parts.slice(0, 2).map(partName).join(" → ") : runName(run);
+    if (run.manual) title.title = title.textContent;
     name.append(title);
     if (shortened) {
       const more = document.createElement("span");
@@ -137,15 +224,19 @@ function renderHistory() {
       name.append(more);
     }
 
-    const status = document.createElement("small");
-    const verdict = run.graded && ["pass", "fail"].includes(run.verdict) ? run.verdict : "ungraded";
-    const outcome = run.state === "completed" ? verdict : run.state;
-    status.dataset.outcome = outcome;
-    status.textContent = t(historyOutcomes[outcome]);
+    button.append(name);
+    if (!run.manual) {
+      const status = document.createElement("small");
+      const verdict = run.graded && ["pass", "fail"].includes(run.verdict) ? run.verdict : "ungraded";
+      const outcome = run.state === "completed" ? verdict : run.state;
+      status.dataset.outcome = outcome;
+      status.textContent = t(historyOutcomes[outcome]);
+      button.append(status);
+    }
     const stamp = document.createElement("time");
     stamp.dateTime = date.toISOString();
     stamp.textContent = date.toLocaleTimeString(locale(), { timeStyle:"medium" });
-    button.append(name, status, stamp);
+    button.append(stamp);
     items.push(button);
   }
   historyItems.replaceChildren(...items);
@@ -178,6 +269,32 @@ historyPagination.onclick = (event) => {
   window.scrollTo(0, 0);
 };
 
+clearHistoryButton.onclick = () => {
+  if (clearHistoryButton.disabled || reviewPreview ||
+      !confirm(t("Clear chat and run history for this user in this browser?"))) return;
+  try {
+    for (const key of Object.keys(localStorage).filter(storedHistoryKey)) localStorage.removeItem(key);
+  } catch {
+    historyStatus.textContent = t("Could not clear the history stored in this browser.");
+    historyStatus.hidden = false;
+    return;
+  }
+  remember("localStorage", historyClearedKey, String(Date.now()));
+  resetHistory();
+  sectionTitle.focus({preventScroll:true});
+};
+
 window.addEventListener("storage", (e) => {
-  if (!historyView.hidden && e.key?.startsWith(archivePrefix)) renderHistory();
+  if (e.storageArea !== localStorage || reviewPreview) return;
+  if (e.key === null || (e.key === historyClearedKey && e.newValue !== null)) {
+    resetHistory();
+    return;
+  }
+  if (!storedHistoryKey(e.key) || historyRefreshPending) return;
+  historyRefreshPending = true;
+  requestAnimationFrame(() => {
+    historyRefreshPending = false;
+    if (!historyView.hidden) renderHistory();
+    if (!statisticsView.hidden) renderAnalysis();
+  });
 });

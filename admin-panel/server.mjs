@@ -148,6 +148,12 @@ async function api(request, url) {
     const {items} = await souz(tester, "/v1/me/provider-keys");
     return {providers:keyProviders, configured:items.filter(({configured}) => configured).map(({provider}) => provider)};
   }
+  if (method === "GET" && pathname === "/api/settings") {
+    const {settings} = await souz(tester, "/v1/me/settings", "GET", undefined, 3000);
+    const {temperature, systemPrompt, enabledTools, mcp} = settings;
+    return {temperature, systemPrompt, enabledTools,
+      mcp: Object.entries(mcp ?? {}).map(([name, {enabled}]) => ({name, enabled}))};
+  }
   const provider = pathname.match(/^\/api\/provider-keys\/([a-z_]+)$/)?.[1];
   if (keyProviders.includes(provider)) {
     const path = "/v1/me/provider-keys/" + provider;
@@ -197,7 +203,12 @@ async function api(request, url) {
   if (method === "GET" && (chat[2] === "events" || chat[2] === "messages")) {
     const cursor = url.searchParams.get("afterSeq");
     if (cursor !== null && !/^\d{1,16}$/.test(cursor)) throw new RequestError(400, "invalid_cursor");
-    const page = await souz(tester, path + (cursor === null ? "" : "?afterSeq=" + cursor));
+    const limit = url.searchParams.get("limit");
+    if (limit !== null && !/^[1-9]\d{0,2}$/.test(limit)) throw new RequestError(400, "invalid_limit");
+    const paging = new URLSearchParams();
+    if (cursor !== null) paging.set("afterSeq", cursor);
+    if (limit !== null) paging.set("limit", limit);
+    const page = await souz(tester, path + (paging.size ? "?" + paging : ""));
     if (chat[2] === "messages") return page;
     const threadId = url.searchParams.get("threadId");
     let threadStatus;

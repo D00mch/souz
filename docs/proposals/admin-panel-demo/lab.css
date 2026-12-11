@@ -582,6 +582,12 @@ button.primary:where(:enabled):hover {
   margin: 0;
   overflow-wrap: anywhere;
 }
+#run-user-settings {
+  margin-top: 12px;
+}
+#run-user-prompt {
+  white-space: pre-wrap;
+}
 @media (max-width: 540px) {
   .settings-row {
     grid-template-columns: minmax(0, 1fr);
@@ -596,6 +602,19 @@ button.primary:where(:enabled):hover {
 #history-empty, #storage-note {
   font-size: 0.85rem;
   color: var(--soft);
+}
+.history-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin-bottom: 12px;
+}
+#history-size {
+  color: var(--soft);
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
 }
 #storage-note {
   margin: 10px 20px;

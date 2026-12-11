@@ -59,12 +59,12 @@ for (const button of settingsCategoryButtons) button.hidden = false;
 for (const id of ["demo-profile","demo-language-note","demo-model-label","demo-model-settings","demo-settings-note","compare-models","statistics-source","comparison-source"])
   document.getElementById(id).hidden = true;
 
-async function liveApi(path, method = "GET", body) {
+async function liveApi(path, method = "GET", body, signal) {
   const url = new URL("/api/" + path, location.origin);
   url.searchParams.set("owner", liveOwner);
   const response = await fetch(url, {
     method, headers:body && {"Content-Type":"application/json"},
-    body:body && JSON.stringify(body),
+    body:body && JSON.stringify(body), signal,
   });
   const data = await response.json();
   if (!response.ok) throw Object.assign(new Error(data.detail || data.error || "backend_unavailable"), {code:data.error});
@@ -670,14 +670,24 @@ async function readLiveEvents(run) {
     entry.clientEventId ? seen.clientEventId === entry.clientEventId :
       seen.executionId === entry.executionId && seen.data.toolCallId === entry.payload.toolCallId));
   const newEvents = [...items, ...newClientEvents].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
-  for (const entry of newEvents) {
+  appendLiveEvents(run, newEvents);
+}
+
+function appendLiveEvents(run, events) {
+  for (const entry of events) {
     if (entry.seq != null) run.cursor = Math.max(run.cursor ?? 0, entry.seq);
     const at = Math.max(0, Date.parse(entry.createdAt) - run.started);
     run.events.push({at, title:backendEventNames[entry.type] || entry.type,
       data:entry.payload || {}, backendType:entry.type, executionId:entry.executionId, clientEventId:entry.clientEventId});
-    if (entry.type === "assistant.message" && entry.clientEventId && entry.executionId === run.pendingTurn?.executionId)
+    if (entry.type === "assistant.message" && entry.clientEventId && run.pendingTurn?.executionId === entry.executionId &&
+        entry.executionId != null)
       run.messages.push({who:"Souz", text:entry.payload.content, at, intermediate:true});
   }
+}
+
+function terminalExecutionStatus(type) {
+  const status = type?.split(".").at(-1);
+  return status === "finished" ? "completed" : status;
 }
 
 function saveExecutionDetails(run, turn, execution, terminal, status) {
@@ -714,17 +724,26 @@ async function advanceLive(run) {
     if (!run.chatId) {
       const chat = await liveApi("chats", "POST", {requestId:run.id, title:runName(run).slice(0,160), demoTrains});
       run.chatId = chat.id;
+      if (run.manual && saveChatReference(run) && !historyView.hidden) renderHistory();
       recordStep(run);
     }
     const path = "chats/" + run.chatId + "/";
     if (!run.stopRequested && !turn.executionId) {
       if (turn.history.length) await liveApi(path + "history", "POST", {history:turn.history});
+      if (run.manual && turn.userSettings === undefined) {
+        turn.userSettings = await liveApi("settings").catch(() => null);
+        saveManualChat();
+      }
       if (!run.stopRequested) {
         const result = await liveApi(path + "messages", "POST", {
           content:turn.content, clientMessageId:turn.clientMessageId, model:run.model,
           options:run.liveOptions, transport,
         });
         turn.executionId = result.execution.id;
+        if (run.manual) {
+          run.latestUserSettings = turn.userSettings;
+          delete turn.userSettings;
+        }
         recordStep(run);
       }
     }
@@ -747,11 +766,8 @@ async function advanceLive(run) {
       run.state = "cancelled";
       return;
     }
-    const terminal = run.events.find((entry) => entry.executionId === turn.executionId &&
-      ["execution.finished", "execution.failed", "execution.cancelled",
-        "thread.completed", "thread.failed", "thread.cancelled"].includes(entry.backendType));
-    const observed = terminal?.backendType.split(".").at(-1) ?? turn.threadStatus?.status;
-    const status = observed === "finished" ? "completed" : observed;
+    const terminal = run.events.find((entry) => entry.executionId === turn.executionId && executionEndEvents.has(entry.backendType));
+    const status = terminalExecutionStatus(terminal?.backendType) ?? turn.threadStatus?.status;
     if (!["completed", "failed", "cancelled"].includes(status)) {
       if (turn.threadStatus?.alive === false) {
         saveExecutionDetails(run, turn, null, null, "disconnected");
@@ -838,8 +854,14 @@ function renderLiveUsage(run) {
   document.querySelector("#review-cost").textContent = "—";
   document.querySelector("#review-call-label").textContent = t("Usage by turn");
   document.querySelector("#review-call-count").textContent = "";
-  document.querySelector("#review-call-list").innerHTML = run.liveTurns.length
-    ? miniTable(["Turn","Input","Output","Cached input","Total tokens"],
-      run.liveTurns.map(({turn,input,output,cached,total}) => [turn,input,output,cached,total].map(numberText)))
+  const rows = new Map((run.executions ?? []).map((execution, index) => [index + 1, {
+    time:executionDuration(execution),
+  }]));
+  for (const {turn, input, output, cached, total} of run.liveTurns)
+    rows.set(turn, {...rows.get(turn), input, output, cached, total});
+  document.querySelector("#review-call-list").innerHTML = rows.size
+    ? miniTable(["Turn","Execution time","Input","Output","Cached input","Total tokens"],
+      [...rows].map(([turn, {time,input,output,cached,total}]) =>
+        [numberText(turn), duration(time), ...[input,output,cached,total].map(numberText)]))
     : t("Usage has not been reported yet.");
 }

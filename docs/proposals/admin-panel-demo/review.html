@@ -5,22 +5,22 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Scenarios · Souz</title>
     <script src="theme.js?v=4"></script>
-    <link rel="stylesheet" href="lab.css?v=63" />
+    <link rel="stylesheet" href="lab.css?v=68" />
     <link rel="stylesheet" href="lab-themes.css?v=4" />
-    <script src="locale.js?v=55" defer></script>
+    <script src="locale.js?v=56" defer></script>
     <script src="fixtures.js?v=18" defer></script>
     <script src="metrics.js?v=27" defer></script>
     <script src="review-flows.js?v=21" defer></script>
     <script src="review-preview.js?v=3" defer></script>
-    <script src="review-history.js?v=27" defer></script>
-    <script src="review-workspace.js?v=33" defer></script>
+    <script src="review-history.js?v=31" defer></script>
+    <script src="review-workspace.js?v=35" defer></script>
     <script src="tour.js?v=17" defer></script>
     <script src="review-library.js?v=28" defer></script>
     <script src="workspace-picker.js?v=2" defer></script>
     <script src="review-delivery.js?v=24" defer></script>
     <script src="message-markdown.js?v=1" defer></script>
-    <script src="review-analysis.js?v=36" defer></script>
-    <script src="review.js?v=46" defer></script>
+    <script src="review-analysis.js?v=40" defer></script>
+    <script src="review.js?v=56" defer></script>
   </head>
   <body>
     <header class="topbar">
@@ -192,7 +192,7 @@
                   <section id="review-result" hidden>
                     <div class="comparison">
                       <div id="review-expected-column"><span class="subhead">Expected</span><div id="review-expected" class="value"></div></div>
-                      <div><span class="subhead">Observed output</span><div id="review-observed" class="value"></div></div>
+                      <div><span class="subhead" id="review-observed-label">Observed output</span><div id="review-observed" class="value"></div></div>
                     </div>
                     <p class="notice" id="run-tool-notice" role="status" hidden></p>
                     <section id="outgoing" aria-label="Delivery" hidden></section>
@@ -208,8 +208,8 @@
                   </section>
                   <section id="review-metrics" hidden>
                     <dl>
-                      <div><dt>Elapsed including waits</dt><dd id="review-elapsed"></dd></div>
-                      <div id="review-execution-time-row" hidden><dt>Execution time</dt><dd id="review-execution-time"></dd></div>
+                      <div id="review-elapsed-row"><dt>Elapsed including waits</dt><dd id="review-elapsed"></dd></div>
+                      <div id="review-execution-time-row" hidden><dt>Total execution time</dt><dd id="review-execution-time"></dd></div>
                       <div><dt>Total tokens</dt><dd id="review-tokens"></dd></div>
                       <div><dt>Estimated cost</dt><dd id="review-cost"></dd></div>
                     </dl>
@@ -217,11 +217,11 @@
                     <div id="review-call-list"></div>
                   </section>
                   <section id="run-config" hidden>
-                    <p class="aux">Settings captured when this run started.</p>
                     <dl class="run-settings-list">
                       <dt>Scenario</dt><dd id="run-scenario"></dd>
                       <dt id="run-owner-row" hidden>Test user</dt><dd id="run-owner" hidden></dd>
                       <dt>Model</dt><dd id="run-model"></dd>
+                      <dt hidden>Chat ID</dt><dd id="run-chat-id" hidden></dd>
                       <dt>Skill bundle</dt><dd id="run-bundle"></dd>
                       <dt>MCP profile</dt><dd id="run-mcp"></dd>
                       <dt>Delivery</dt><dd id="run-destination"></dd>
@@ -230,12 +230,22 @@
                       <p class="aux">Latest execution</p>
                       <dl class="run-settings-list">
                         <dt>Status</dt><dd id="run-execution-status"></dd>
-                        <dt>Actual model</dt><dd id="run-execution-model"></dd>
+                        <dt>Thread ID</dt><dd id="run-execution-id"></dd>
+                        <dt hidden>Actual model</dt><dd id="run-execution-model" hidden></dd>
                         <dt>Provider adapter</dt><dd id="run-execution-provider"></dd>
                         <dt>Started at</dt><dd id="run-execution-started"></dd>
                         <dt>Finished at</dt><dd id="run-execution-finished"></dd>
                       </dl>
                     </div>
+                    <details id="run-user-settings" hidden>
+                      <summary>User settings before submission</summary>
+                      <dl class="run-settings-list">
+                        <dt>Temperature</dt><dd id="run-user-temperature"></dd>
+                        <dt>System prompt</dt><dd id="run-user-prompt"></dd>
+                        <dt>Server tools</dt><dd id="run-user-tools"></dd>
+                        <dt>MCP servers</dt><dd id="run-user-mcp"></dd>
+                      </dl>
+                    </details>
                   </section>
                 </div>
               </div>
@@ -291,7 +301,12 @@
           <p class="stats-note" id="comparison-source">Compare runs the same scripted input on each demo model using simulated timings.</p>
         </section>
         <section id="view-history" class="review-view" hidden>
+          <div class="history-actions" hidden>
+            <span id="history-size" hidden></span>
+            <button type="button" id="clear-history" disabled>Clear history</button>
+          </div>
           <p id="history-empty">Completed and stopped runs will appear here.</p>
+          <p id="history-status" class="settings-status" role="status" hidden></p>
           <div id="history-items"></div>
           <nav id="history-pagination" class="history-pagination" aria-label="History pages" hidden>
             <button type="button" id="history-previous" data-step="-1" aria-label="Previous page"><span aria-hidden="true">‹</span></button>

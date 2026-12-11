@@ -9,6 +9,7 @@ const chatStatus = document.querySelector("#chat-status");
 let manualChat;
 let manualDraft = "";
 let requestedChatModel = "";
+let openingArchivedChat;
 
 const chatModelPicker = setupWorkspacePicker(chatModel, {
   choose(option) {
@@ -32,11 +33,139 @@ if (performance.getEntriesByType("navigation")[0]?.type === "reload") {
 } else {
   remember("sessionStorage", manualChatStorage, "");
 }
+if (manualChat?.started > (Number(preference("localStorage", historyClearedKey)) || 0))
+  saveChatReference(manualChat);
+saveChatInspection(manualChat);
 
 function saveManualChat() {
   remember("sessionStorage", manualChatStorage, JSON.stringify({
     run:manualChat, draft:manualDraft, requestedModel:requestedChatModel,
   }));
+}
+
+function saveChatInspection(run) {
+  if (!run?.chatId || !isTerminal(run) || !findArchivedChat(run.chatId)) return;
+  const liveEvents = run.events.filter((entry) => entry.clientEventId);
+  if (!liveEvents.length && !run.latestUserSettings) return;
+  try {
+    localStorage.setItem(chatInspectionPrefix + run.chatId, JSON.stringify({
+      liveEvents, latestUserSettings:run.latestUserSettings,
+    }));
+    if (!historyView.hidden) renderHistory();
+  } catch {
+    document.querySelector("#storage-note").hidden = false;
+  }
+}
+
+function readChatInspection(chatId) {
+  try {
+    return JSON.parse(preference("localStorage", chatInspectionPrefix + chatId)) ?? {};
+  } catch { return {}; }
+}
+
+function showChatHistoryStatus(message = "") {
+  historyStatus.textContent = t(message);
+  historyStatus.hidden = !message;
+}
+
+function cancelArchivedChatLoad() {
+  openingArchivedChat?.abort();
+  openingArchivedChat = undefined;
+  showChatHistoryStatus();
+}
+
+async function loadChatPages(chatId, resource, signal) {
+  const limit = 100;
+  const items = [];
+  let clientEvents;
+  let afterSeq;
+  for (;;) {
+    const query = new URLSearchParams({limit});
+    if (afterSeq !== undefined) query.set("afterSeq", afterSeq);
+    const page = await liveApi("chats/" + chatId + "/" + resource + "?" + query, "GET", undefined, signal);
+    items.push(...page.items);
+    clientEvents = page.clientEvents ?? clientEvents;
+    if (page.items.length < limit) return {items, clientEvents};
+    const next = page.items.at(-1)?.seq;
+    if (!Number.isSafeInteger(next) || next <= (afterSeq ?? 0)) throw new Error("invalid_chat_history_cursor");
+    afterSeq = next;
+  }
+}
+
+async function restoreChatExecutions(run, events, signal) {
+  const starts = new Map();
+  const terminals = new Map();
+  for (const event of events) {
+    if (!event.executionId) continue;
+    if (event.type === "execution.started") {
+      const {model, provider} = event.payload;
+      starts.set(event.executionId, {model, provider, startedAt:event.createdAt});
+    } else if (executionEndEvents.has(event.type)) {
+      terminals.set(event.executionId, event);
+    }
+  }
+  const ended = [...terminals.values()];
+  const batchSize = 6;
+  for (let i = 0; i < ended.length && !signal.aborted; i += batchSize) {
+    const batch = ended.slice(i, i + batchSize);
+    const details = await Promise.all(batch.map(({executionId}) =>
+      liveApi("chats/" + run.chatId + "/executions/" + executionId, "GET", undefined, signal).catch(() => null)));
+    for (const [index, {executionId, type, payload, createdAt}] of batch.entries()) {
+      saveExecutionDetails(run, {executionId}, details[index] ?? starts.get(executionId),
+        {data:payload, createdAt}, terminalExecutionStatus(type));
+    }
+  }
+}
+
+async function openArchivedChat(entry) {
+  if (manualChat?.state === "running") {
+    if (manualChat.chatId === entry.id) navigateReview("chat");
+    else showChatHistoryStatus("Wait for the current response before opening another chat.");
+    return;
+  }
+  openingArchivedChat?.abort();
+  const controller = new AbortController();
+  openingArchivedChat = controller;
+  showChatHistoryStatus("Loading chat…");
+  try {
+    const [{items:stored}, {items:events = [], clientEvents = []}] = await Promise.all([
+      loadChatPages(entry.id, "messages", controller.signal),
+      loadChatPages(entry.id, "events", controller.signal).catch(() => ({})),
+    ]);
+    if (controller.signal.aborted) return;
+    const inspection = readChatInspection(entry.id);
+    const run = {
+      manual:true, live:true, id:crypto.randomUUID(), chatId:entry.id, transport:"websocket",
+      owner:liveOwner, ownerLabel:liveBootstrap?.user.label, model:entry.model, liveOptions:entry.liveOptions,
+      started:entry.started, elapsed:0, state:"completed", calls:[], events:[], liveTurns:[],
+      latestUserSettings:inspection.latestUserSettings,
+      messages:stored.filter(({role}) => role === "user" || role === "assistant")
+        .map(({role, content, createdAt}) => ({
+          who:role === "user" ? "You" : "Souz", text:content, at:Math.max(0, Date.parse(createdAt) - entry.started),
+        })),
+    };
+    const latestReply = run.messages.findLast(({who}) => who === "Souz");
+    run.results = latestReply ? [{observed:latestReply.text}] : [];
+    appendLiveEvents(run, events);
+    const savedLiveEvents = Array.isArray(inspection.liveEvents) ? inspection.liveEvents : [];
+    run.events.push(...savedLiveEvents);
+    const savedIds = new Set(savedLiveEvents.map(({clientEventId}) => clientEventId));
+    appendLiveEvents(run, clientEvents.filter(({clientEventId}) => !savedIds.has(clientEventId)));
+    run.events.sort((a, b) => a.at - b.at);
+    await restoreChatExecutions(run, events, controller.signal);
+    if (controller.signal.aborted) return;
+    if (manualChat?.chatId !== entry.id) manualDraft = "";
+    manualChat = run;
+    saveManualChat();
+    saveChatInspection(run);
+    navigateReview("chat");
+    replyInput.focus({preventScroll:true});
+  } catch {
+    if (!controller.signal.aborted) showChatHistoryStatus("Could not load chat.");
+  } finally {
+    controller.abort();
+    if (openingArchivedChat === controller) openingArchivedChat = undefined;
+  }
 }
 
 function rememberChatOutcome(run) {
