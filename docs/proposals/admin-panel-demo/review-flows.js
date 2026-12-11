@@ -6,6 +6,17 @@ const flowDoctors = [
   ["Сергей Волков", 3100, "sergei-volkov-526"], ["Иван Соколов", 2400, "ivan-sokolov-668"],
   ["Олег Лебедев", 2700, "oleg-lebedev-802"],
 ];
+const liveDemoScenarios = {
+  "demo-trains-success":"Test scenario — success",
+  "demo-trains-error":"Test scenario — error",
+};
+const previewScenarioKeys = ["clinic", "train", "theatre", "film", "quick", "sequence"];
+
+function availableScenarioKeys() {
+  if (liveOwner) return Object.keys(liveDemoScenarios);
+  return previewScenarioKeys.concat(Object.keys(scenarios).filter((key) => scenarios[key].base));
+}
+
 function flowDates(at = Date.now()) {
   const today = new Intl.DateTimeFormat("sv-SE", {timeZone:"Europe/Moscow", year:"numeric", month:"2-digit", day:"2-digit"}).format(at);
   const utc = new Date(today + "T00:00:00Z");
@@ -14,6 +25,14 @@ function flowDates(at = Date.now()) {
   return {doctor: date(0), train: date(2), theatre: date(3)};
 }
 function flowTurns(key, dates) {
+  if (Object.hasOwn(liveDemoScenarios, key)) return [
+    "Покажи два тестовых поезда из Санкт-Петербурга в Рыбинск на " + dates.train +
+      ". Используй инструмент demo.trains с операцией schedule.",
+    "Какой из этих поездов отправляется после полудня?",
+    key === "demo-trains-error"
+      ? "Проверь, есть ли места на этот поезд. Используй demo.trains с операцией availability и той же датой."
+      : "Назови только номер этого поезда и время отправления.",
+  ];
   if (key === "budget-report") return [
     "Используй Calculator. Посчитай бюджет поездки для четырёх человек: билеты по 1875 ₽ и обед по 940 ₽ на человека, аренда зала 3650 ₽ на всех. Добавь резерв 12% от общей суммы. Пока только расчёт.",
     "С помощью NewFile создай в моей песочнице текстовый отчёт с уникальным именем на souz-panel-budget- и расширением .txt. Запиши строку «ИТОГО-ЭКСКУРСИЯ: » и сумму с резервом из предыдущего ответа. Назови файл. Никуда его не отправляй.",
@@ -34,7 +53,7 @@ function flowTurns(key, dates) {
   ];
 }
 const flowTitles = {clinic:"Find a physician", train:"Train timetable", theatre:"Theatre listings"};
-if (liveOwner) flowTitles["budget-report"] = "Budget report";
+if (liveOwner) Object.assign(flowTitles, {"budget-report":"Budget report"}, liveDemoScenarios);
 for (const [key, name] of Object.entries(flowTitles)) {
   const turns = flowTurns(key, flowDates());
   scenarios[key] = {name, prompt: turns[0], initial: turns[1],

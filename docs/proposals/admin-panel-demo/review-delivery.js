@@ -39,6 +39,7 @@ function deliveryDestination() {
 }
 function showDeliverySettings() {
   targetPicker.value = channel;
+  syncWorkspaceSelect(targetPicker);
   document.querySelector("#hook-settings").hidden = channel === "chat";
   addressField.value = addresses[channel] || "";
   secretField.value = hookSecrets.get(channel + "|" + addressField.value) || "";

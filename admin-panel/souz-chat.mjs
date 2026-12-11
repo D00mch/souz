@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { searchWithPolza, webSearchTool } from "./web-search.mjs";
+import { demoTrainTool, runDemoTrainTool } from "./demo-trains.mjs";
 
 const clientType = "backend";
 const timeoutMs = 12_000;
@@ -104,13 +105,14 @@ export function souzChats(backend, verifyOwner, RequestError) {
         if (frame.type !== "tool.call.started") return;
         const {toolCallId, name, arguments:args} = frame.payload;
         if (toolResults.has(toolCallId)) return;
-        const summary = {toolCallId, name};
+        const summary = name === demoTrainTool.name ? {toolCallId, name, simulated:true, arguments:args} : {toolCallId, name};
         const call = {summary, threadId:frame.threadId, started:performance.now()};
         toolResults.set(toolCallId, call);
         record({type:frame.type, executionId:frame.threadId, createdAt:frame.createdAt,
           payload:{...summary, query:name === webSearchTool.name ? args?.query : undefined, deadlineAt:frame.payload.deadlineAt}});
         let result;
         if (name === webSearchTool.name) result = await searchWithPolza(args?.query);
+        else if (name === demoTrainTool.name) result = runDemoTrainTool(args);
         else if (name === "orion.tools.list") result = {status:"succeeded", result:{tools:[webSearchTool]}};
         else result = {status:"failed", error:{code:"client_tool_unavailable", message:"This panel does not supply the requested device tool."}};
         if (!toolResults.has(toolCallId)) return;

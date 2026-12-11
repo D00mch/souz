@@ -56,7 +56,7 @@ document.querySelector("#live-model-settings").hidden = false;
 document.querySelector("#primary-model-label").hidden = false;
 document.querySelector("#live-language-note").hidden = false;
 for (const button of settingsCategoryButtons) button.hidden = false;
-for (const id of ["demo-profile","demo-language-note","demo-model-label","demo-model-settings","demo-settings-note","compare-models","comparison-source"])
+for (const id of ["demo-profile","demo-language-note","demo-model-label","demo-model-settings","demo-settings-note","compare-models","statistics-source","comparison-source"])
   document.getElementById(id).hidden = true;
 
 async function liveApi(path, method = "GET", body) {
@@ -76,7 +76,6 @@ function renderLiveSettingsLabels() {
   if (placeholder) placeholder.textContent = t(liveBootstrap ? "None" : liveProblem || "Loading models…");
   const unavailable = modelPicker.querySelector("optgroup");
   if (unavailable) unavailable.label = t("Unavailable models");
-  document.querySelector("#statistics-source").textContent = t("Real runs from this browser. Usage is reported by Souz.");
   for (const button of providerOptions.children) {
     const provider = button.dataset.provider;
     const configured = providerKeys.includes(provider);
@@ -102,6 +101,7 @@ function refreshSettingsControls() {
   providerKey.disabled = !selectedProvider || changingKey || savingPreferences;
   providerSave.disabled = providerKey.disabled;
   providerRemove.disabled = providerKey.disabled || !providerKeys.includes(selectedProvider);
+  syncWorkspaceSelects(settingsView);
   refreshSettingsFooter();
 }
 
@@ -229,6 +229,7 @@ function showPreferences(form) {
     updateMcpEditor();
   }
   if (form === messagesForm) updateFeatureWarning();
+  syncWorkspaceSelects(form);
 }
 
 function showTools() {
@@ -391,6 +392,7 @@ async function loadLiveOwner() {
         testerSelect.replaceChildren(...items.map(({label, id}) => new Option(label, id)));
         testerSelect.value = liveOwner;
       }
+      syncWorkspaceSelect(testerSelect);
     })]);
     updateLiveBootstrap(bootstrap);
     settingsForms.forEach(showPreferences);
@@ -485,6 +487,7 @@ async function savePreferences() {
 settingsSave.onclick = savePreferences;
 settingsReset.onclick = () => {
   modelPicker.value = selectedLiveModel();
+  syncWorkspaceSelect(modelPicker);
   applySavedInterfaceLanguage(liveBootstrap.settings.interfaceLanguage);
   applyTheme(savedTheme);
   settingsForms.forEach(showPreferences);
@@ -707,8 +710,9 @@ async function advanceLive(run) {
     const turn = run.pendingTurn;
     if (!turn) return;
     const transport = run.transport ?? "http";
+    const demoTrains = Object.hasOwn(liveDemoScenarios, run.key);
     if (!run.chatId) {
-      const chat = await liveApi("chats", "POST", {requestId:run.id, title:runName(run).slice(0,160)});
+      const chat = await liveApi("chats", "POST", {requestId:run.id, title:runName(run).slice(0,160), demoTrains});
       run.chatId = chat.id;
       recordStep(run);
     }
@@ -792,7 +796,8 @@ async function advanceLive(run) {
       run.state = "waiting";
     } else {
       run.results.push({step:run.partIndex + 1, scenario:currentPart(run).key, observed:response ?? ""});
-      if (run.partIndex + 1 < run.parts.length) {
+      if (demoTrains) finishDemoTrainRun(run, response);
+      else if (run.partIndex + 1 < run.parts.length) {
         run.partIndex += 1;
         run.turnIndex = 0;
         prepareLivePart(run);
@@ -811,6 +816,21 @@ async function advanceLive(run) {
     run.elapsed = Date.now() - run.started;
     recordStep(run);
   }
+}
+
+function finishDemoTrainRun(run, response) {
+  const calls = run.events.filter((entry) => entry.data.simulated === true && entry.data.name === "demo.trains");
+  const schedule = calls.some((entry) => entry.backendType === "tool.call.finished" &&
+    entry.data.arguments?.operation === "schedule" && entry.data.resultPreview?.simulated);
+  if (run.key === "demo-trains-error") {
+    const ticketError = calls.some((entry) => entry.backendType === "tool.call.failed" &&
+      entry.data.resultPreview?.error?.code === "demo_ticket_service_unavailable");
+    const message = ticketError ? "The test ticket service is unavailable." : "The agent did not trigger the test ticket error.";
+    throw new Error(message);
+  }
+  run.graded = true;
+  run.verdict = schedule && /\bDEMO-202\b/i.test(response ?? "") && /\b14:20\b/.test(response ?? "") ? "pass" : "fail";
+  run.state = "completed";
 }
 
 function renderLiveUsage(run) {

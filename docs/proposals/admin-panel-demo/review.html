@@ -4,22 +4,23 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Scenarios · Souz</title>
-    <script src="theme.js?v=3"></script>
-    <link rel="stylesheet" href="lab.css?v=62" />
+    <script src="theme.js?v=4"></script>
+    <link rel="stylesheet" href="lab.css?v=63" />
     <link rel="stylesheet" href="lab-themes.css?v=4" />
-    <script src="locale.js?v=54" defer></script>
+    <script src="locale.js?v=55" defer></script>
     <script src="fixtures.js?v=18" defer></script>
     <script src="metrics.js?v=27" defer></script>
-    <script src="review-flows.js?v=20" defer></script>
+    <script src="review-flows.js?v=21" defer></script>
     <script src="review-preview.js?v=3" defer></script>
     <script src="review-history.js?v=27" defer></script>
-    <script src="review-workspace.js?v=32" defer></script>
+    <script src="review-workspace.js?v=33" defer></script>
     <script src="tour.js?v=17" defer></script>
-    <script src="review-library.js?v=25" defer></script>
-    <script src="review-delivery.js?v=23" defer></script>
+    <script src="review-library.js?v=28" defer></script>
+    <script src="workspace-picker.js?v=2" defer></script>
+    <script src="review-delivery.js?v=24" defer></script>
     <script src="message-markdown.js?v=1" defer></script>
-    <script src="review-analysis.js?v=35" defer></script>
-    <script src="review.js?v=45" defer></script>
+    <script src="review-analysis.js?v=36" defer></script>
+    <script src="review.js?v=46" defer></script>
   </head>
   <body>
     <header class="topbar">
@@ -40,7 +41,7 @@
     </header>
     <div class="review-shell">
       <nav class="activity-rail" aria-label="Workspace navigation">
-        <a id="open-chat" href="#chat" data-section="chat" aria-label="Chat" title="Chat" aria-controls="chat-menu" aria-expanded="false" hidden>
+        <a id="open-chat" href="#chat" data-section="chat" aria-label="Chat" title="Chat" hidden>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5h14A1.5 1.5 0 0 1 20.5 6v9a1.5 1.5 0 0 1-1.5 1.5H10l-6.5 4V6A1.5 1.5 0 0 1 5 4.5ZM8 9h8m-8 3h6"/></svg>
         </a>
         <a id="open-scenarios" href="#scenarios" data-section="scenarios" aria-label="Scenarios" title="Scenarios" aria-controls="scenario-menu" aria-expanded="false" aria-current="page">
@@ -57,9 +58,6 @@
         </a>
       </nav>
       <aside class="section-drawer" id="section-drawer" aria-label="Section menu" hidden>
-        <div id="chat-menu" class="drawer-menu" hidden>
-          <label>Model<select id="chat-model"></select></label>
-        </div>
         <div id="scenario-menu" class="drawer-menu" role="group" aria-label="Scenario type" hidden>
           <button id="simple-mode" type="button" aria-pressed="true">Simple scenarios</button>
           <button id="compound-mode" type="button" aria-pressed="false">Compound scenarios</button>
@@ -79,48 +77,27 @@
       <main class="review-main" aria-labelledby="section-title">
         <section class="review-view" id="view-scenarios">
           <div class="library-controls" id="simple-controls">
-           <div class="scenario-picker">
-            <span id="scenario-label">Choose scenario</span>
+           <div class="workspace-picker scenario-picker">
+            <span id="scenario-label" class="picker-label">Choose scenario</span>
             <button
               type="button"
               id="scenario-trigger"
+              class="picker-trigger"
               role="combobox"
               aria-labelledby="scenario-label scenario-value"
               aria-controls="scenario-options"
               aria-haspopup="listbox"
               aria-expanded="false"
             >
-              <span id="scenario-value">Find a physician</span>
+              <span id="scenario-value" class="picker-value"></span>
             </button>
             <div
               id="scenario-options"
+              class="picker-list"
               role="listbox"
               aria-labelledby="scenario-label"
               hidden
-            >
-              <div role="option" id="option-clinic" data-scenario="clinic" aria-selected="true">Find a physician</div>
-              <div role="option" id="option-train" data-scenario="train" aria-selected="false">Train timetable</div>
-              <div role="option" id="option-theatre" data-scenario="theatre" aria-selected="false">Theatre listings</div>
-              <div role="option" id="option-budget-report" data-scenario="budget-report" aria-selected="false" hidden>Budget report</div>
-              <div role="option" id="option-doctor" data-scenario="doctor" aria-selected="false" hidden>Budget search</div>
-              <div role="option" id="option-sequence" data-scenario="sequence" aria-selected="false" hidden>Scenario sequence</div>
-              <div
-                role="option"
-                id="option-film"
-                data-scenario="film"
-                aria-selected="false"
-              >
-                Movie night
-              </div>
-              <div
-                role="option"
-                id="option-quick"
-                data-scenario="quick"
-                aria-selected="false"
-              >
-                Quick conversation
-              </div>
-            </div>
+            ></div>
            </div>
            <button type="button" id="create-copy" aria-label="New scenario" title="New scenario">+</button>
            <button type="button" id="edit-copy" hidden>Edit copy</button>
@@ -267,6 +244,8 @@
           <div id="scenario-peek" role="tooltip" hidden>
             <strong></strong>
             <p id="personal-brief" hidden></p>
+            <p data-brief="demo-trains-success" hidden>Find two demo trains, narrow the list to the afternoon departure and confirm its number and time.</p>
+            <p data-brief="demo-trains-error" hidden>Find demo trains, choose the afternoon departure and simulate a ticket service error when checking seats.</p>
             <p data-brief="clinic">Select five physicians near Novoslobodskaya, narrow the search to 2,500 RUB and request both links.</p>
             <p data-brief="train" hidden>Compare two trains to Rybinsk and request the afternoon departure.</p>
             <p data-brief="theatre" hidden>Compare two Moscow performances and request the 19:30 show.</p>
@@ -285,11 +264,23 @@
             </p>
           </div>
         </section>
-        <section id="view-chat" class="review-view" hidden></section>
+        <section id="view-chat" class="review-view" hidden>
+          <div class="library-controls">
+            <div class="workspace-picker">
+              <span id="chat-model-label" class="picker-label">Model</span>
+              <button id="chat-model" class="picker-trigger" type="button" role="combobox"
+                aria-labelledby="chat-model-label chat-model-value" aria-controls="chat-model-options"
+                aria-haspopup="listbox" aria-expanded="false" disabled>
+                <span id="chat-model-value" class="picker-value"></span>
+              </button>
+              <div id="chat-model-options" class="picker-list" role="listbox" aria-labelledby="chat-model-label" hidden></div>
+            </div>
+          </div>
+        </section>
         <section id="view-statistics" class="review-view" hidden>
           <div class="stats-controls">
-            <label>Scenario<select id="analysis-scenario"></select></label>
-            <label>Period<select id="analysis-period"></select></label>
+            <div class="filter-field"><span id="analysis-scenario-label">Scenario</span><select id="analysis-scenario" aria-labelledby="analysis-scenario-label"></select></div>
+            <div class="filter-field"><span id="analysis-period-label">Period</span><select id="analysis-period" aria-labelledby="analysis-period-label"></select></div>
             <button id="compare-models" type="button" class="primary">Compare 3 models</button>
             <button id="grade-batch" type="button" hidden>Check this batch</button>
           </div>
@@ -321,11 +312,11 @@
                 <button type="button" data-lang="en" lang="en">EN</button>
               </span>
             </div>
-            <label class="settings-row">Theme<select data-theme-picker>
+            <div class="settings-row"><span id="theme-picker-label">Theme</span><select data-theme-picker aria-labelledby="theme-picker-label">
               <option value="light">Light</option>
               <option value="dark">Dark</option>
               <option value="soyuz">Soyuz</option>
-            </select></label>
+            </select></div>
             <p class="notice">
               <span id="demo-language-note">Language and theme are saved in this browser.</span>
               <span id="live-language-note" hidden>Language is saved for the selected user. Theme is saved in this browser.</span>
@@ -344,9 +335,9 @@
             <p id="tester-status" class="settings-status" role="status"></p>
           </div>
           <div id="settings-model" class="settings-panel" data-settings-panel="model" hidden>
-            <label class="settings-row" for="workspace-model"><span id="demo-model-label">Model</span><span id="primary-model-label" hidden>Primary model</span><select id="workspace-model">
+            <div class="settings-row"><span id="workspace-model-label"><span id="demo-model-label">Model</span><span id="primary-model-label" hidden>Primary model</span></span><select id="workspace-model" aria-labelledby="workspace-model-label">
               <option value="Stand default">Stand default</option>
-            </select></label>
+            </select></div>
             <div id="live-model-settings" hidden>
               <div id="settings-generation" class="settings-panel" data-live-preferences>
                 <fieldset class="settings-fields">
@@ -388,13 +379,13 @@
                 <span id="bundle-error" role="alert" hidden>Choose a .zip archive.</span>
               </div>
             </div>
-            <label class="settings-row" for="workspace-mcp">MCP profile<select id="workspace-mcp">
+            <div class="settings-row"><span id="workspace-mcp-label">MCP profile</span><select id="workspace-mcp" aria-labelledby="workspace-mcp-label">
               <option value="standard">Stand fixtures</option>
               <option value="isolated">Isolated fixtures</option>
-            </select></label>
-            <label class="settings-row">Delivery<select id="delivery-target">
+            </select></div>
+            <div class="settings-row"><span id="delivery-target-label">Delivery</span><select id="delivery-target" aria-labelledby="delivery-target-label">
               <option value="chat">This chat</option><option value="telegram">Telegram</option><option value="vk">VK</option>
-            </select></label>
+            </select></div>
             <div id="hook-settings" hidden>
               <label class="field">Stand hook URL<input type="url" id="hook-url" placeholder="https://stand.example/hooks/…" autocomplete="off"></label>
               <label class="field">Hook bearer token (this tab)<input type="password" id="hook-secret" autocomplete="off" spellcheck="false"></label>
@@ -408,14 +399,14 @@
           </div>
           <div id="settings-agent" class="settings-panel" data-settings-panel="agent" data-live-preferences hidden>
             <fieldset class="settings-fields">
-              <label class="settings-row">Agent locale<select id="tester-locale" name="locale" data-preserve-saved-option required>
+              <div class="settings-row"><span id="tester-locale-label">Agent locale</span><select id="tester-locale" name="locale" aria-labelledby="tester-locale-label" data-preserve-saved-option required>
                 <option value="ru-RU">ru-RU</option>
                 <option value="en-US">en-US</option>
-              </select></label>
-              <label class="settings-row">Time zone<select id="tester-zone" name="timeZone" data-preserve-saved-option required>
+              </select></div>
+              <div class="settings-row"><span id="tester-zone-label">Time zone</span><select id="tester-zone" name="timeZone" aria-labelledby="tester-zone-label" data-preserve-saved-option required>
                 <option value="UTC">UTC</option>
                 <option value="Europe/Moscow">Europe/Moscow</option>
-              </select></label>
+              </select></div>
               <label class="settings-prompt">System prompt<textarea id="tester-prompt" name="systemPrompt" rows="5" maxlength="6000"></textarea></label>
             </fieldset>
           </div>
@@ -447,12 +438,12 @@
           </div>
           <div id="settings-messages" class="settings-panel" data-settings-panel="messages" data-live-preferences hidden>
             <fieldset class="settings-fields">
-              <label class="settings-row">Tool events<select name="showToolEvents" data-server-feature>
+              <div class="settings-row"><span id="show-tool-events-label">Tool events</span><select name="showToolEvents" aria-labelledby="show-tool-events-label" data-server-feature>
                 <option value="true">On</option><option value="false" selected>Off</option>
-              </select></label>
-              <label class="settings-row">Streaming<select name="streamingMessages" data-server-feature>
+              </select></div>
+              <div class="settings-row"><span id="streaming-messages-label">Streaming</span><select name="streamingMessages" aria-labelledby="streaming-messages-label" data-server-feature>
                 <option value="true">On</option><option value="false" selected>Off</option>
-              </select></label>
+              </select></div>
               <label class="settings-check"><input type="checkbox" name="narrateSteps"><span>Narrate steps</span></label>
               <label class="settings-check"><input type="checkbox" name="intermediateMessages"><span>Intermediate messages</span></label>
             </fieldset>
@@ -572,15 +563,7 @@
     <dialog id="copy-dialog" aria-labelledby="copy-heading">
       <form id="copy-form">
         <div class="dialog-head"><h2 id="copy-heading">New scenario</h2><button type="button" class="ghost" data-dismiss aria-label="Close">×</button></div>
-        <label class="field">Start from<select name="base">
-          <option value="clinic">Find a physician</option>
-          <option value="train">Train timetable</option>
-          <option value="theatre">Theatre listings</option>
-          <option value="budget-report" hidden>Budget report</option>
-          <option value="doctor" hidden>Budget search</option>
-          <option value="film">Movie night</option>
-          <option value="quick">Quick conversation</option>
-        </select></label>
+        <div class="field"><span id="copy-base-label">Start from</span><select name="base" aria-labelledby="copy-base-label"></select></div>
         <label class="field">Scenario name<input name="name" required maxlength="70" autocomplete="off" autofocus></label>
         <label class="field">Starting request<textarea name="prompt" required maxlength="3000" rows="3" lang="ru"></textarea></label>
         <label class="field">Scripted user reply<input name="reply" required maxlength="120" lang="ru"></label>

@@ -23,18 +23,6 @@ function validCopy(key, copy) {
 function installCopy(key, copy) {
   if (!validCopy(key, copy)) return;
   scenarios[key] = { ...scenarios[copy.base], ...copy };
-  let option = options.find((o) => o.dataset.scenario === key);
-  if (!option) {
-    option = document.createElement("div");
-    option.id = "option-" + key;
-    option.dataset.scenario = key;
-    option.setAttribute("role", "option");
-    option.setAttribute("aria-selected", "false");
-    options.push(option);
-    list.append(option);
-    bindOption(option);
-  }
-  option.textContent = copy.name;
 }
 function readCopies() {
   try {
@@ -56,12 +44,17 @@ function fillCopyFields(scenario) {
   copyForm.elements.reply.value = turns[1];
 }
 function showCopyEditor(edit, opener) {
-  const key = selected.dataset.scenario;
+  const key = selectedScenario;
   const scenario = scenarios[key];
   editingCopy = edit ? key : null;
   copyForm.reset();
+  const base = fixtureBase(key);
+  const templates = availableScenarioKeys().filter((id) => id !== "sequence" && !scenarios[id].base);
+  if (!templates.includes(base)) templates.push(base);
+  copyForm.elements.base.replaceChildren(...templates.map((id) => new Option(reviewName(id), id)));
   copyForm.elements.base.disabled = edit;
-  copyForm.elements.base.value = fixtureBase(key);
+  copyForm.elements.base.value = base;
+  syncWorkspaceSelect(copyForm.elements.base);
   copyForm.elements.name.value = edit ? scenario.name : "";
   fillCopyFields(scenario);
   for (const input of copyForm.elements) input.setCustomValidity?.("");
@@ -104,20 +97,20 @@ copyForm.onsubmit = (e) => {
   installCopy(key, copy);
   if (isTerminal(reviewRuns.get(key))) reviewRuns.delete(key);
   copyDialog.close();
-  selectOption(options.find((o) => o.dataset.scenario === key));
+  selectScenario(key);
   trigger.focus();
 };
 window.addEventListener("storage", (e) => {
   if (!e.key?.startsWith(copyPrefix) || !e.newValue) return;
   readCopies();
-  scenarioValue.textContent = selected.textContent;
+  renderScenarioPicker();
   renderLaunch();
   if (!historyView.hidden) renderHistory();
   if (!statisticsView.hidden) renderAnalysis();
 });
 
 document.querySelector("#simple-mode").onclick = () => chooseScenario(lastSimple);
-document.querySelector("#compound-mode").onclick = () => chooseScenario(document.querySelector("#option-sequence"));
+document.querySelector("#compound-mode").onclick = () => chooseScenario("sequence");
 function changeSequence() {
   remember("localStorage", sequenceKey, JSON.stringify(sequenceKeys));
   if (isTerminal(reviewRuns.get("sequence"))) reviewRuns.delete("sequence");
@@ -126,13 +119,13 @@ function changeSequence() {
 document.querySelector("#append-part").onclick = () => {
   sequenceKeys.push("clinic");
   changeSequence();
-  document.querySelector("#sequence-parts li:last-child select").focus();
+  document.querySelector("#sequence-parts li:last-child .picker-trigger").focus();
 };
 function renderSequence(run, busy) {
   const locked = !!openedRecord || busy;
   const keys = locked && run?.parts ? run.parts.map((p) => p.key) : sequenceKeys;
   const parent = document.querySelector("#sequence-parts");
-  const available = Object.keys(scenarios).filter((key) => key !== "doctor" && key !== "sequence");
+  const available = availableScenarioKeys().filter((key) => key !== "sequence");
   const signature = JSON.stringify([language, locked, keys, available.map(reviewName), run?.id]);
   if (parent.dataset.signature === signature) return;
   parent.dataset.signature = signature;
@@ -146,7 +139,11 @@ function renderSequence(run, busy) {
       picker.disabled = true;
     } else for (const k of available) picker.add(new Option(reviewName(k), k));
     picker.value = key;
-    picker.onchange = () => { sequenceKeys[i] = picker.value; changeSequence(); parent.children[i].querySelector("select").focus(); };
+    picker.onchange = () => {
+      sequenceKeys[i] = picker.value;
+      changeSequence();
+      parent.children[i].querySelector(".picker-trigger").focus();
+    };
     row.append(picker);
     if (!locked) {
       for (const [delta, symbol, label] of [[-1,"↑","Move up"],[1,"↓","Move down"],[0,"×","Remove step"]]) {
@@ -158,11 +155,12 @@ function renderSequence(run, busy) {
           if (delta) [sequenceKeys[i], sequenceKeys[i + delta]] = [sequenceKeys[i + delta], sequenceKeys[i]];
           else sequenceKeys.splice(i, 1);
           changeSequence();
-          parent.children[Math.min(i + delta, sequenceKeys.length - 1)].querySelector("select").focus();
+          parent.children[Math.min(i + delta, sequenceKeys.length - 1)].querySelector(".picker-trigger").focus();
         };
         row.append(b);
       }
     }
     return row;
   }));
+  parent.querySelectorAll("select").forEach(styleWorkspaceSelect);
 }

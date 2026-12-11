@@ -194,20 +194,6 @@ button.primary:where(:enabled):hover {
 @keyframes drawer-enter {
   from { opacity: 0; transform: translateX(-6px); }
 }
-.drawer-menu label {
-  display: grid;
-  gap: 5px;
-  min-width: 0;
-  color: var(--soft);
-  font-size: 0.82rem;
-}
-.drawer-menu select {
-  width: 100%;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
 .drawer-menu button {
   min-height: 36px;
   border-color: transparent;
@@ -325,6 +311,9 @@ button.primary:where(:enabled):hover {
 }
 #view-settings select {
   padding-inline-end: 25px;
+}
+#view-settings .select-picker .picker-trigger {
+  min-height: 36px;
 }
 #view-settings textarea {
   resize: vertical;
@@ -537,13 +526,6 @@ button.primary:where(:enabled):hover {
   font-size: 1.2rem;
   line-height: 1;
 }
-#scenario-options {
-  max-height: min(52dvh, 22rem, var(--scenario-list-space, 22rem));
-  overflow-y: auto;
-}
-#scenario-options [role="option"], #scenario-trigger {
-  overflow-wrap: anywhere;
-}
 #check-evidence {
   font-weight: 600;
 }
@@ -560,12 +542,29 @@ button.primary:where(:enabled):hover {
 #view-statistics .stats-note {
   margin-inline: 0;
 }
-#view-statistics select {
+#view-statistics .filter-field {
   min-width: 0;
-  max-width: min(15rem, 100%);
+  max-width: 100%;
 }
-#view-statistics label {
+#view-statistics .select-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+#view-statistics .select-picker > :is(select, .picker-trigger) {
+  grid-area: 1 / 1;
   min-width: 0;
+}
+#view-statistics .select-picker > select {
+  /* Let the widest option size the visible trigger without exposing a second control. */
+  display: block;
+  visibility: hidden;
+  max-width: none;
+  height: 0;
+  border: 0;
+  padding: 0 36px 0 10px;
+  font-size: 0.86rem;
 }
 #tour-launch {
   width: 30px;
@@ -778,7 +777,7 @@ button.primary:where(:enabled):hover {
   min-width: 1.5em;
   color: var(--soft);
 }
-#sequence-parts select { flex: 1; min-width: 0; }
+#sequence-parts .select-picker { flex: 1; min-width: 0; }
 #sequence-parts button { padding-inline: 8px; }
 #chat-scroll {
   height: clamp(10rem, 43dvh, 23rem);
@@ -1050,10 +1049,18 @@ button.primary:where(:enabled):hover {
     linear-gradient(currentColor, currentColor) 3px 3px / 7px 1px no-repeat,
     linear-gradient(currentColor, currentColor) 3px 6px / 5px 1px no-repeat;
 }
-.scenario-picker {
+.workspace-picker {
   position: relative;
   flex: 0 1 16rem;
   min-width: 0;
+}
+.workspace-picker.select-picker {
+  flex: 1;
+}
+.select-picker > select {
+  display: none;
+}
+.scenario-picker {
   max-width: calc(100% - 40px);
 }
 #review-metrics dl {
@@ -1088,14 +1095,14 @@ button.primary:where(:enabled):hover {
 #review-call-list :is(th, td):is(:nth-child(3), :nth-child(4), :nth-child(10)) {
   text-align: left;
 }
-#scenario-label {
+.picker-label {
   display: block;
   margin-bottom: 4px;
   color: var(--soft);
   font-size: 0.8rem;
   font-weight: 550;
 }
-#scenario-trigger {
+.picker-trigger {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1105,7 +1112,7 @@ button.primary:where(:enabled):hover {
   padding: 6px 10px;
   text-align: left;
 }
-#scenario-trigger::after {
+.picker-trigger::after {
   content: "";
   width: 6px;
   height: 6px;
@@ -1115,43 +1122,60 @@ button.primary:where(:enabled):hover {
   border: solid var(--soft);
   border-width: 0 1.5px 1.5px 0;
 }
-#scenario-value {
+.picker-value {
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-#scenario-options,
+.picker-list,
 #scenario-peek {
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--surface, white);
   box-shadow: 0 4px 14px #20282019;
 }
-#scenario-options {
+.picker-list {
   position: absolute;
   inset: calc(100% + 4px) 0 auto;
   padding: 3px;
   z-index: 2;
+  max-height: min(52dvh, 22rem, var(--picker-list-space, 22rem));
+  overflow-y: auto;
 }
-#scenario-options.opens-above {
+.picker-list.opens-above {
   inset: auto 0 calc(100% + 4px);
 }
-#scenario-options [role="option"] {
+.picker-list [role="option"] {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   min-height: 34px;
   padding: 5px 8px;
   border-radius: 3px;
   font-size: 0.88rem;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
-#scenario-options .active {
+.picker-list .active {
   background: var(--faint);
 }
-#scenario-options [aria-selected="true"]::after {
+.picker-list [aria-disabled="true"] {
+  color: var(--soft);
+  opacity: 0.6;
+  cursor: default;
+}
+.picker-group-label {
+  padding: 6px 8px 3px;
+  color: var(--soft);
+  font-size: 0.76rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.picker-list [aria-selected="true"]::after {
   content: "";
+  flex: none;
   width: 5px;
   height: 9px;
   border: solid var(--green);
@@ -1766,14 +1790,14 @@ dialog .field {
   flex-wrap: wrap;
   padding: 11px 17px;
 }
-.stats-controls label {
+.stats-controls :is(label, .filter-field) {
   display: flex;
   align-items: center;
   gap: 7px;
   font-size: 0.82rem;
   color: var(--soft);
 }
-.stats-controls select {
+.stats-controls :is(select, .select-picker) {
   max-width: 240px;
 }
 .stats-controls .primary {
@@ -1928,7 +1952,7 @@ dialog .field {
   .stats-controls .primary {
     margin-left: 0;
   }
-  .stats-controls select {
+  .stats-controls :is(select, .select-picker) {
     max-width: 174px;
   }
   .usage-summary {
@@ -2134,12 +2158,12 @@ dialog .field {
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
     gap: 9px 12px;
   }
-  #view-statistics .stats-controls label {
+  #view-statistics .stats-controls .filter-field {
     display: grid;
     gap: 4px;
   }
-  #view-statistics .stats-controls select {
-    max-width: 100%;
+  #view-statistics .stats-controls .select-picker {
+    justify-self: start;
   }
   #view-statistics .stats-controls button {
     justify-self: start;

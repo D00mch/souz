@@ -8,10 +8,8 @@ applyLanguage();
 const trigger = document.querySelector("#scenario-trigger");
 const scenarioValue = document.querySelector("#scenario-value");
 const list = document.querySelector("#scenario-options");
-const options = [...list.querySelectorAll('[role="option"]')];
 const peek = document.querySelector("#scenario-peek");
-let selected = list.querySelector('[aria-selected="true"]');
-let active = selected;
+let selectedScenario = availableScenarioKeys()[0];
 let anchor = null;
 let closeTimer;
 
@@ -61,11 +59,10 @@ function leavePeek() {
   clearTimeout(closeTimer);
   closeTimer = setTimeout(hidePeek, 180);
 }
-function preview(option, from) {
-  if (list.hidden || from === trigger) return;
+function preview(option) {
   clearTimeout(closeTimer);
   anchor?.removeAttribute("aria-describedby");
-  anchor = from;
+  anchor = option;
   peek.querySelector("strong").textContent = option.textContent;
   const personal = scenarios[option.dataset.scenario].base;
   const customBrief = document.querySelector("#personal-brief");
@@ -78,126 +75,45 @@ function preview(option, from) {
   anchor.setAttribute("aria-describedby", peek.id);
   positionPeek();
 }
-function highlight(option, show = true, reveal = false) {
-  active.classList.remove("active");
-  active = option;
-  active.classList.add("active");
-  trigger.setAttribute("aria-activedescendant", active.id);
-  if (reveal) {
-    const row = active.getBoundingClientRect();
-    const viewport = list.getBoundingClientRect();
-    if (row.top < viewport.top) list.scrollTop -= viewport.top - row.top + 3;
-    else if (row.bottom > viewport.bottom) list.scrollTop += row.bottom - viewport.bottom + 3;
-  }
-  if (show) preview(active, active);
+function renderScenarioPicker() {
+  closeList();
+  scenarioValue.textContent = openedRecord ? runName(openedRecord) : reviewName(selectedScenario);
+  list.replaceChildren(...availableScenarioKeys().filter((key) => key !== "sequence").map((key) => {
+    const option = document.createElement("div");
+    option.id = "option-" + key;
+    option.dataset.scenario = key;
+    option.setAttribute("role", "option");
+    option.setAttribute("aria-selected", String(key === selectedScenario));
+    option.textContent = reviewName(key);
+    return option;
+  }));
 }
-function positionScenarioList() {
-  if (list.hidden) return;
-  const {top, bottom} = list.parentElement.getBoundingClientRect();
-  const availableBelow = innerHeight - bottom - 12;
-  const availableAbove = top - 12;
-  const above = availableBelow < 135 && availableAbove > availableBelow;
-  list.classList.toggle("opens-above", above);
-  list.style.setProperty("--scenario-list-space", Math.max(0, above ? availableAbove : availableBelow) + "px");
-  positionPeek();
-}
-function openList(keyboard = false) {
-  list.hidden = false;
-  trigger.setAttribute("aria-expanded", "true");
-  positionScenarioList();
-  highlight(selected.hidden ? options.find((o) => !o.hidden) : selected, keyboard, true);
-}
-function closeList() {
-  list.hidden = true;
-  trigger.setAttribute("aria-expanded", "false");
-  trigger.removeAttribute("aria-activedescendant");
-  hidePeek();
-}
-function selectOption(option, record = null) {
+
+function selectScenario(key, record = null) {
   openedRecord = record;
-  selected.setAttribute("aria-selected", "false");
-  selected = option;
-  const compound = selected.dataset.scenario === "sequence";
+  selectedScenario = key;
+  const compound = !liveOwner && key === "sequence";
   document.querySelector("#simple-controls").hidden = compound;
   document.querySelector("#sequence-editor").hidden = !compound;
   document.querySelector("#simple-mode").setAttribute("aria-pressed", String(!compound));
   document.querySelector("#compound-mode").setAttribute("aria-pressed", String(compound));
-  if (!compound) lastSimple = selected;
-  selected.setAttribute("aria-selected", "true");
-  scenarioValue.textContent = selected.textContent;
-  closeList();
+  if (!compound && availableScenarioKeys().includes(key)) lastSimple = key;
+  renderScenarioPicker();
   renderLaunch();
-  if (reviewRuns.size) rememberActive(reviewRuns, selected.dataset.scenario);
+  if (reviewRuns.size) rememberActive(reviewRuns, selectedScenario);
 }
 
-function chooseScenario(option) {
-  const previous = reviewRuns.get(option.dataset.scenario);
+function chooseScenario(key) {
+  const previous = reviewRuns.get(key);
   if (isTerminal(previous)) reviewRuns.delete(previous.key);
-  selectOption(option);
+  selectScenario(key);
 }
-trigger.onclick = () => (list.hidden ? openList() : closeList());
+const {close:closeList} = setupWorkspacePicker(trigger, {
+  choose:(option) => chooseScenario(option.dataset.scenario), preview, leave:leavePeek,
+  dismiss:hidePeek, reposition:positionPeek, related:peek,
+});
 peek.onpointerenter = () => clearTimeout(closeTimer);
 peek.onpointerleave = leavePeek;
-function bindOption(option) {
-  option.onpointerenter = (e) => {
-    if (e.pointerType !== "touch") highlight(option);
-  };
-  option.onpointerleave = leavePeek;
-  // Keep keyboard focus on the combobox during pointer selection.
-  option.onmousedown = (e) => e.preventDefault();
-  option.onclick = () => chooseScenario(option);
-}
-options.forEach(bindOption);
-trigger.onkeydown = (e) => {
-  if (e.key === "Tab") {
-    closeList();
-    return;
-  }
-  if (["Enter", " "].includes(e.key)) {
-    e.preventDefault();
-    if (list.hidden) openList(true);
-    else chooseScenario(active);
-    return;
-  }
-  if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
-  e.preventDefault();
-  if (list.hidden) {
-    openList(true);
-    return;
-  }
-  const visible = options.filter((o) => !o.hidden);
-  const index = visible.indexOf(active);
-  const next =
-    e.key === "Home"
-      ? 0
-      : e.key === "End"
-        ? visible.length - 1
-        : Math.max(
-            0,
-            Math.min(
-              visible.length - 1,
-              index + (e.key === "ArrowDown" ? 1 : -1),
-            ),
-          );
-  highlight(visible[next], true, true);
-};
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && (!list.hidden || !peek.hidden)) {
-    e.preventDefault();
-    closeList();
-  }
-});
-function closeOutside(e) {
-  if (!e.target.closest(".scenario-picker, #scenario-peek")) closeList();
-}
-document.addEventListener("pointerdown", closeOutside);
-document.addEventListener("focusin", closeOutside);
-window.addEventListener("blur", closeList);
-window.addEventListener("resize", positionScenarioList);
-document.addEventListener("scroll", positionScenarioList, {
-  capture: true,
-  passive: true,
-});
 
 const launchButton = document.querySelector("#launch-run");
 const archiveCaption = document.querySelector("#archive-caption");
@@ -224,7 +140,7 @@ const replySubmit = replyForm.querySelector('[type="submit"]');
 const suggestReply = document.querySelector("#suggest-reply");
 const deliveryChoice = document.querySelector("#delivery-choice");
 const metrics = document.querySelector("#review-metrics");
-let preferAutoReplies = false;
+let preferAutoReplies = !!liveOwner;
 autoReplies.onclick = () => {
   preferAutoReplies = !preferAutoReplies;
   autoReplies.setAttribute("aria-pressed", String(preferAutoReplies));
@@ -301,7 +217,7 @@ function renderConversationOutcome(outcome) {
 
 function renderConversation(run) {
   document.querySelector("#conversation-heading").textContent = t(run ? "Conversation" : "Conversation before launch");
-  previewParts = run ? null : buildParts(selected.dataset.scenario, Date.now());
+  previewParts = run ? null : buildParts(selectedScenario, Date.now());
   renderMessages(run || {
     messages: partOpening(previewParts[0], 1),
     parts: previewParts,
@@ -354,7 +270,7 @@ function renderLaunch() {
     renderManualChat();
     return;
   }
-  const key = selected.dataset.scenario;
+  const key = selectedScenario;
   const latest = reviewRuns.get(key);
   const busy = !!latest && !isTerminal(latest);
   const unavailable = liveOwner && !canLaunchLive();
@@ -365,8 +281,8 @@ function renderLaunch() {
     ["Calculator", "NewFile", "SearchFileContent"].some((tool) => !enabledTools.includes(tool));
   prerequisiteNotice.hidden = !missingBudgetTools || !!openedRecord;
   if (missingBudgetTools) prerequisiteNotice.textContent = t("The budget report requires Calculator, NewFile and SearchFileContent.");
-  document.querySelector("#edit-copy").hidden = !scenarios[key].base || !!openedRecord;
-  if (key === "sequence") renderSequence(run, busy);
+  document.querySelector("#edit-copy").hidden = !!liveOwner || !scenarios[key].base || !!openedRecord;
+  if (!liveOwner && key === "sequence") renderSequence(run, busy);
   const focused = document.activeElement;
   launchButton.disabled = busy || !!openedRecord || unavailable;
   launchButton.hidden = busy || !!openedRecord;
@@ -376,7 +292,7 @@ function renderLaunch() {
   stopButton.disabled = !!latest?.stopRequested;
   if (focused === launchButton && !stopButton.hidden) stopButton.focus();
   if (focused === stopButton && stopButton.hidden && !launchButton.disabled) launchButton.focus();
-  repeatButton.hidden = !openedRecord || !!openedRecord.preview;
+  repeatButton.hidden = !openedRecord || !!openedRecord.preview || (!!liveOwner && !availableScenarioKeys().includes(key));
   repeatButton.disabled = busy || unavailable;
   returnButton.hidden = !openedRecord;
   archiveCaption.hidden = !openedRecord;
@@ -387,16 +303,7 @@ function renderLaunch() {
   renderConversation(run);
   renderRunInspector(run);
   launchStatus.dataset.state = run?.state || "idle";
-  const waitingLabel = run && hasScriptedReply(run) ? "Replaying scripted reply" : "";
-  const statusLabels = {
-    running: run?.stopRequested ? "Stopping…" : "",
-    waiting: waitingLabel,
-    delivery: waitingLabel,
-    completed: "",
-    cancelled: "",
-    failed: "",
-  };
-  const status = t(statusLabels[run?.state] ?? (liveOwner ? liveProblem : ""));
+  const status = !run && liveOwner ? t(liveProblem) : "";
   if (launchStatus.textContent !== status) launchStatus.textContent = status;
 }
 
@@ -475,8 +382,7 @@ function setReviewLanguage(next) {
   language = next;
   applyLanguage();
   renderSectionTitle();
-  scenarioValue.textContent = selected.textContent;
-  if (anchor) preview(list.hidden ? selected : active, anchor);
+  renderScenarioPicker();
   delete messages.dataset.run;
   replyInput.setCustomValidity("");
   renderLaunch();
@@ -484,6 +390,7 @@ function setReviewLanguage(next) {
   if (!statisticsView.hidden) renderAnalysis();
   if (document.querySelector("#tour").open) reviewGuide.placeTour();
   showSettings();
+  syncWorkspaceSelects();
 }
 
 function renderRunMetrics(run) {
@@ -548,8 +455,8 @@ function recordStep(run) {
     if (!historyView.hidden) renderHistory();
     if (!statisticsView.hidden) renderAnalysis();
   }
-  rememberActive(reviewRuns, selected.dataset.scenario);
-  if (selected.dataset.scenario === run.key) renderLaunch();
+  rememberActive(reviewRuns, selectedScenario);
+  if (selectedScenario === run.key) renderLaunch();
   scheduleStep(run);
 }
 
@@ -619,10 +526,10 @@ replyInput.oninput = () => {
     saveManualChat();
     return;
   }
-  const run = reviewRuns.get(selected.dataset.scenario);
+  const run = reviewRuns.get(selectedScenario);
   if (!openedRecord && run?.state === "waiting") {
     run.draft = replyInput.value;
-    rememberActive(reviewRuns, selected.dataset.scenario);
+    rememberActive(reviewRuns, selectedScenario);
   }
 };
 
@@ -641,7 +548,7 @@ replyForm.onsubmit = (e) => {
     if (text) sendManualMessage(text);
     return;
   }
-  const run = reviewRuns.get(selected.dataset.scenario);
+  const run = reviewRuns.get(selectedScenario);
   if (openedRecord || !run || run.state !== "waiting" || hasScriptedReply(run)) return;
   const value = replyInput.value.trim();
   if (!value) {
@@ -665,7 +572,7 @@ replyForm.onsubmit = (e) => {
 
 deliveryChoice.onclick = (e) => {
   const button = e.target.closest("button");
-  const run = reviewRuns.get(selected.dataset.scenario);
+  const run = reviewRuns.get(selectedScenario);
   if (!button || openedRecord || !run || run.state !== "delivery" || hasScriptedReply(run)) return;
   run.elapsed = Date.now() - run.started;
   if (run.parts) flowReply(run, "", button.id !== "allow-delivery");
@@ -675,8 +582,8 @@ deliveryChoice.onclick = (e) => {
 };
 
 function launchRun(source = null) {
-  if (source?.preview || (liveOwner && !canLaunchLive())) return;
-  const key = selected.dataset.scenario;
+  const key = selectedScenario;
+  if (source?.preview || (liveOwner && (!canLaunchLive() || !availableScenarioKeys().includes(key)))) return;
   const prior = reviewRuns.get(key);
   if (prior && !isTerminal(prior)) return;
   const run = createFixtureRun(key, {
@@ -713,7 +620,7 @@ launchButton.onclick = () => launchRun();
 repeatButton.onclick = () => { if (openedRecord) launchRun(openedRecord); };
 stopButton.onclick = () => {
   const manual = reviewSection === "chat";
-  const run = manual ? manualChat : reviewRuns.get(selected.dataset.scenario);
+  const run = manual ? manualChat : reviewRuns.get(selectedScenario);
   if (!run || isTerminal(run) || run.stopRequested || (manual ? !run.pendingTurn : openedRecord)) return;
   if (run.live && run.pendingTurn) {
     run.stopRequested = true;
@@ -730,7 +637,7 @@ stopButton.onclick = () => {
 };
 function openArchivedRun(run) {
   navigateReview("scenarios");
-  selectOption(options.find((o) => o.dataset.scenario === run.key), run);
+  selectScenario(run.key, run);
   (repeatButton.hidden || repeatButton.disabled ? returnButton : repeatButton).focus();
 }
 document.querySelector("#history-items").onclick = (e) => {
@@ -739,7 +646,8 @@ document.querySelector("#history-items").onclick = (e) => {
   openArchivedRun(run);
 };
 returnButton.onclick = () => {
-  selectOption(selected);
+  const available = availableScenarioKeys();
+  selectScenario(available.includes(selectedScenario) ? selectedScenario : available[0]);
   (stopButton.hidden ? launchButton : stopButton).focus();
 };
 
@@ -749,6 +657,7 @@ const sectionDrawer = document.querySelector("#section-drawer");
 const drawerBackdrop = document.querySelector("#drawer-backdrop");
 const reviewMain = document.querySelector(".review-main");
 const compactDrawer = matchMedia("(max-width: 720px)");
+const drawerStateKey = (section) => "souz.review.v1." + demoActor + ".drawer." + section;
 const sections = {
   scenarios: {title: "Scenarios", view: document.querySelector("#view-scenarios"), render: renderLaunch},
   statistics: {title: "Statistics", view: statisticsView, render: renderAnalysis},
@@ -765,12 +674,15 @@ function renderSectionTitle() {
   document.title = title + " · " + t("Souz");
 }
 
-function setSectionDrawer(open) {
+function setSectionDrawer(open, rememberChoice = false) {
   let visible = false;
   for (const link of sectionLinks) {
     const menuId = link.getAttribute("aria-controls");
     if (!menuId) continue;
-    const expanded = open && link.dataset.section === reviewSection;
+    const active = link.dataset.section === reviewSection;
+    const expanded = open && active;
+    if (active && rememberChoice)
+      remember("sessionStorage", drawerStateKey(reviewSection), String(expanded));
     document.getElementById(menuId).hidden = !expanded;
     link.setAttribute("aria-expanded", String(expanded));
     visible ||= expanded;
@@ -783,7 +695,7 @@ function setSectionDrawer(open) {
 }
 
 function dismissSectionDrawer() {
-  setSectionDrawer(false);
+  setSectionDrawer(false, true);
   sectionLinks.find((link) => link.dataset.section === reviewSection)?.focus({ preventScroll:true });
 }
 
@@ -791,10 +703,6 @@ drawerBackdrop.onclick = dismissSectionDrawer;
 compactDrawer.addEventListener("change", () => setSectionDrawer(!sectionDrawer.hidden));
 sectionDrawer.addEventListener("click", (event) => {
   if (compactDrawer.matches && !sectionDrawer.hidden && event.target.closest("#scenario-menu button, #settings-menu button"))
-    dismissSectionDrawer();
-});
-sectionDrawer.addEventListener("change", (event) => {
-  if (compactDrawer.matches && !sectionDrawer.hidden && event.target.id === "chat-model")
     dismissSectionDrawer();
 });
 document.addEventListener("keydown", (event) => {
@@ -805,7 +713,7 @@ document.addEventListener("keydown", (event) => {
   dismissSectionDrawer();
 });
 
-function showReviewSection(section, openDrawer = !compactDrawer.matches) {
+function showReviewSection(section, openDrawer) {
   if (reviewSection === section) return;
   if (reviewSection === "settings") bundleError.hidden = true;
   reviewSection = section;
@@ -816,8 +724,12 @@ function showReviewSection(section, openDrawer = !compactDrawer.matches) {
     if (link.dataset.section === section) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
-  setSectionDrawer(openDrawer);
+  const savedDrawer = preference("sessionStorage", drawerStateKey(section));
+  const defaultOpen = savedDrawer === null ? !compactDrawer.matches : savedDrawer === "true";
+  setSectionDrawer(openDrawer ?? defaultOpen, openDrawer !== undefined);
   closeList();
+  if (liveOwner) chatModelPicker.close();
+  syncWorkspaceSelects();
   renderSectionTitle();
   sections[section].render();
   window.scrollTo(0, 0);
@@ -842,18 +754,18 @@ for (const link of sectionLinks) {
     const menuId = link.getAttribute("aria-controls");
     const switching = reviewSection !== section;
     if (switching) navigateReview(section, true);
-    else if (menuId) setSectionDrawer(sectionDrawer.hidden);
+    else if (menuId) setSectionDrawer(sectionDrawer.hidden, true);
     if (e.detail !== 0) return;
     if (menuId && !sectionDrawer.hidden)
-      document.getElementById(menuId).querySelector("button:not(:disabled, [hidden]), select:not(:disabled)")?.focus();
+      document.getElementById(menuId).querySelector("button:not(:disabled, [hidden])")?.focus();
     else if (switching && !menuId) sectionTitle.focus();
   });
 }
 window.addEventListener("hashchange", restoreReviewSection);
 
-let lastSimple = selected;
+let lastSimple = selectedScenario;
 suggestReply.onclick = () => {
-  const run = reviewRuns.get(selected.dataset.scenario);
+  const run = reviewRuns.get(selectedScenario);
   if (openedRecord || run?.state !== "waiting") return;
   replyInput.value = proposedTurn(run) || "";
   replyInput.dispatchEvent(new Event("input"));
@@ -914,8 +826,10 @@ function showDemoEntry() {
 }
 readCopies();
 if (liveOwner) {
-  document.querySelector("#option-budget-report").hidden = false;
-  document.querySelector('#copy-form option[value="budget-report"]').hidden = false;
+  const scenarioLink = document.querySelector("#open-scenarios");
+  scenarioLink.removeAttribute("aria-controls");
+  scenarioLink.removeAttribute("aria-expanded");
+  document.querySelector("#create-copy").disabled = true;
   if (manualChat) scheduleStep(manualChat);
 }
 sequenceKeys = sequenceKeys.filter((key) => Object.hasOwn(scenarios, key) && key !== "sequence");
@@ -925,7 +839,7 @@ for (const run of restored?.activeRuns || []) {
   reviewRuns.set(run.key, run);
   scheduleStep(run);
 }
-const restoredOption = options.find((o) => o.dataset.scenario === restored?.selectedKey);
-if (restoredOption) selectOption(restoredOption);
+if (availableScenarioKeys().includes(restored?.selectedKey)) selectScenario(restored.selectedKey);
+else renderScenarioPicker();
 restoreReviewSection();
 showDemoEntry();

@@ -71,6 +71,7 @@ function showSettings() {
   link.textContent = t(other === "alex" ? "Open Alex in a new tab" : "Open Sam in a new tab");
   modelPicker.value = settings.model;
   mcpPicker.value = settings.mcp;
+  syncWorkspaceSelects(settingsView);
   document.querySelector("#workspace-bundle-name").textContent = settings.bundle ?? t("Starter bundle");
   document.querySelector("#workspace-reset").hidden = !settings.bundle;
 }

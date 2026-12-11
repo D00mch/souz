@@ -6,7 +6,10 @@ const themes = ["light", "dark", "soyuz"];
 function applyTheme(value) {
   const theme = themes.includes(value) ? value : "light";
   document.documentElement.dataset.theme = theme;
-  for (const picker of document.querySelectorAll("[data-theme-picker]")) picker.value = theme;
+  for (const picker of document.querySelectorAll("[data-theme-picker]")) {
+    picker.value = theme;
+    if (typeof syncWorkspaceSelect === "function") syncWorkspaceSelect(picker);
+  }
   for (const button of document.querySelectorAll("[data-theme-option]"))
     button.setAttribute("aria-pressed", String(button.dataset.themeOption === theme));
 }

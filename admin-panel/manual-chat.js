@@ -2,11 +2,21 @@
 
 const manualChatStorage = "souz.panel." + liveOwner + ".chat";
 const chatModel = document.querySelector("#chat-model");
+const chatModelValue = document.querySelector("#chat-model-value");
+const chatModelMenu = document.querySelector("#chat-model-options");
 const newChatButton = document.querySelector("#new-chat");
 const chatStatus = document.querySelector("#chat-status");
 let manualChat;
 let manualDraft = "";
 let requestedChatModel = "";
+
+const chatModelPicker = setupWorkspacePicker(chatModel, {
+  choose(option) {
+    requestedChatModel = option.dataset.model;
+    saveManualChat();
+    renderManualChat();
+  },
+});
 
 document.querySelector("#open-chat").hidden = false;
 
@@ -47,21 +57,33 @@ function renderManualChat() {
   const available = liveBootstrap?.models ?? [];
   const model = run?.model ?? (available.some((entry) => entry.model === requestedChatModel)
     ? requestedChatModel : liveBootstrap ? selectedLiveModel() : "");
-  const choices = available.map((entry) => new Option(modelLabel(entry.model), entry.model));
+  const choices = available.map((entry) => [entry.model, modelLabel(entry.model)]);
   if (!available.some((entry) => entry.model === model))
-    choices.unshift(new Option(model ? modelLabel(model) : t(liveProblem || "Loading models…"), model));
-  const signature = JSON.stringify(choices.map((option) => [option.value, option.textContent]));
-  if (chatModel.dataset.options !== signature) {
-    chatModel.replaceChildren(...choices);
-    chatModel.dataset.options = signature;
+    choices.unshift([model, model ? modelLabel(model) : t(liveProblem || "Loading models…")]);
+  const signature = JSON.stringify(choices);
+  if (chatModelMenu.dataset.options !== signature) {
+    chatModelPicker.close();
+    chatModelMenu.replaceChildren(...choices.map(([id, label], index) => {
+      const option = document.createElement("div");
+      option.id = "chat-model-option-" + index;
+      option.dataset.model = id;
+      option.setAttribute("role", "option");
+      option.textContent = label;
+      return option;
+    }));
+    chatModelMenu.dataset.options = signature;
   }
   chatModel.value = model;
-  chatModel.title = chatModel.selectedOptions[0]?.textContent ?? "";
+  for (const option of chatModelMenu.children)
+    option.setAttribute("aria-selected", String(option.dataset.model === model));
+  chatModelValue.textContent = chatModelMenu.querySelector('[aria-selected="true"]')?.textContent ?? "";
+  chatModel.title = chatModelValue.textContent;
   chatModel.disabled = !!run || !available.length;
+  if (chatModel.disabled) chatModelPicker.close();
   updateNewChatButton();
   stopButton.hidden = !running;
   stopButton.disabled = !!run?.stopRequested;
-  const status = t(run?.stopRequested && running ? "Stopping…" : running || isTerminal(run) ? "" : liveProblem);
+  const status = t(running || isTerminal(run) ? "" : liveProblem);
   if (chatStatus.textContent !== status) chatStatus.textContent = status;
 
   document.querySelector("#conversation-heading").textContent = t("Conversation");
@@ -102,11 +124,6 @@ function sendManualMessage(content) {
   recordStep(manualChat);
 }
 
-chatModel.onchange = () => {
-  chatModel.title = chatModel.selectedOptions[0]?.textContent ?? "";
-  requestedChatModel = chatModel.value;
-  saveManualChat();
-};
 newChatButton.onclick = () => {
   if (manualChat?.state === "running") return;
   manualChat = undefined;

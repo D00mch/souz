@@ -25,6 +25,8 @@ function renderRunResult(run) {
   let observed;
   if (run.live) {
     if (run.key === "budget-report") expected = "16 699,20 ₽";
+    if (run.key === "demo-trains-success") expected = "DEMO-202 · 14:20";
+    if (run.key === "demo-trains-error") expected = t("The test ticket service is unavailable.");
     const answers = run.results.map((result) => result.observed?.trim()).filter(Boolean);
     observed = answers.length ? answers.join("\n\n") :
       run.messages.findLast((entry) => entry.who === "Souz" && !entry.intermediate && entry.at > 0)?.text.trim();
@@ -123,17 +125,22 @@ document.querySelector("#grade-attempt").onclick = () => {
 function analysisItems(runs) {
   const period = analysisPeriods[periodFilter.value];
   const since = period ? Date.now() - period.days * 86_400_000 : -Infinity;
-  return runs.filter((r) => r.started >= since &&
-    (scenarioFilter.value === "all" || r.key === scenarioFilter.value));
+  const keys = selectedAnalysisScenarios();
+  return runs.filter((r) => r.started >= since && keys.includes(r.key));
+}
+function selectedAnalysisScenarios() {
+  const available = availableScenarioKeys();
+  return scenarioFilter.value === "all" ? available : available.filter((key) => key === scenarioFilter.value);
 }
 function fillFilter(select, entries, first) {
   const previous = select.value;
   select.replaceChildren(new Option(t(first), "all"), ...entries.map(([id, label]) => new Option(label, id)));
   select.value = entries.some(([id]) => id === previous) ? previous : "all";
+  syncWorkspaceSelect(select);
 }
 function renderAnalysis() {
   const runs = readArchive();
-  fillFilter(scenarioFilter, Object.keys(scenarios).filter((key) => key !== "doctor" || runs.some((r) => r.key === key)).map((key) => [key, reviewName(key)]), "All scenarios");
+  fillFilter(scenarioFilter, availableScenarioKeys().map((key) => [key, reviewName(key)]), "All scenarios");
   fillFilter(periodFilter, Object.entries(analysisPeriods).map(([id, {label}]) => [id, t(label)]), "All time");
   const items = analysisItems(runs);
   const groups = aggregateRuns(items).sort(sortModels);
@@ -146,8 +153,7 @@ function renderAnalysis() {
 }
 function runComparison() {
   const batchId = comparisonBatchId = crypto.randomUUID();
-  const keys = scenarioFilter.value === "all" ? Object.keys(scenarios).filter((k) => k !== "doctor") : [scenarioFilter.value];
-  for (const key of keys) {
+  for (const key of selectedAnalysisScenarios()) {
     const scenario = scenarios[key];
     for (const model of modelNames) {
       const run = createFixtureRun(key, {
@@ -206,7 +212,7 @@ const reviewGuide = setupTour([
   ["#run-reply", "Run a conversation", liveOwner
     ? "Run a scenario on the selected model. Reply yourself or turn on scripted replies."
     : "Start the demo and reply in Russian, or enable scripted replies. The run records the conversation and each model call."],
-  ["#create-copy", "Make a personal copy", "Choose a template, name your scenario and edit the first message and scripted reply."],
+  ...(!liveOwner ? [["#create-copy", "Make a personal copy", "Choose a template, name your scenario and edit the first message and scripted reply."]] : []),
   ...(liveOwner ? [["#open-chat", "Chat", "Use Chat to choose a model, send your own message and inspect the response and usage."]] : []),
   ["#open-history", "Reopen a run", "History keeps completed and stopped runs. Open one to inspect its messages, measurements and settings."],
   ["#open-models", "Compare models", liveOwner
@@ -215,7 +221,7 @@ const reviewGuide = setupTour([
 ], () => {
   navigateReview("scenarios");
   if (compactDrawer.matches) setSectionDrawer(false);
-  if (selected.dataset.scenario === "sequence") selectOption(lastSimple);
+  if (selectedScenario === "sequence") selectScenario(lastSimple);
   closeList();
 }, () => remember("localStorage", guideKey, "seen"));
 document.addEventListener("DOMContentLoaded", () => {
