@@ -3,6 +3,7 @@ package ru.souz.agent.nodes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import ru.souz.agent.DEFAULT_ATTACHMENT_HISTORY_LIMIT
+import ru.souz.agent.spi.prepareInputForModel
 import ru.souz.llms.LLMChatAPI
 import ru.souz.llms.LLMException
 import ru.souz.llms.LLMMessageRole
@@ -25,9 +26,10 @@ internal suspend fun LLMChatAPI.compactHistory(
         functions = emptyList(),
         isSummarization = true,
     )
+    val prepared = prepareInputForModel(body)
     // Keep history intact if the complete summary request cannot fit.
-    if (body.exceedsContextBudget(requireNotNull(request.contextSize))) return request.messages
-    val response = withContext(Dispatchers.IO) { message(body) }
+    if (prepared.exceedsContextBudget(requireNotNull(request.contextSize))) return request.messages
+    val response = withContext(Dispatchers.IO) { message(prepared) }
     if (response is LLMResponse.Chat.Error) throw LLMException(response)
     val choice = (response as LLMResponse.Chat.Ok).choices.lastOrNull { it.message.content.isNotBlank() }
         ?: throw LLMException(LLMResponse.Chat.Error(-1, "Summarization returned no text."))

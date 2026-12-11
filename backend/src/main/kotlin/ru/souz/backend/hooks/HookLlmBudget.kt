@@ -1,8 +1,12 @@
 package ru.souz.backend.hooks
 
+import java.util.UUID
 import ru.souz.backend.storage.postgres.postgresStorageMapper
 import ru.souz.llms.LLMRequest
 import ru.souz.llms.runtime.ImageSource
+
+internal suspend fun HookStore.budgetFor(userId: String, executionId: String?): HookLlmBudget? =
+    executionId?.let { find(userId, UUID.fromString(it)) }?.let { HookLlmBudget(it, this) }
 
 /** Applied at the execution API, including retries, nested tools and resumed options. */
 internal class HookLlmBudget(
