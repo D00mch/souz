@@ -87,7 +87,7 @@ import ru.souz.backend.memory.hindsight.ToolForgetAllMemory
 import ru.souz.backend.memory.hindsight.ToolForgetMemoryFact
 import ru.souz.backend.storage.postgres.PostgresHistoryMemoryRepository
 import ru.souz.backend.onboarding.BackendOnboardingService
-import ru.souz.backend.settings.repository.BackendServerPreferenceStore
+import ru.souz.backend.settings.repository.CodexOAuthStore
 import ru.souz.backend.settings.repository.UserSettingsRepository
 import ru.souz.backend.settings.service.BackendSettingsProvider
 import ru.souz.backend.settings.service.EffectiveSettingsResolver
@@ -95,7 +95,7 @@ import ru.souz.backend.settings.service.UserSettingsService
 import ru.souz.backend.storage.postgres.PostgresAgentEventRepository
 import ru.souz.backend.storage.postgres.PostgresAgentExecutionRepository
 import ru.souz.backend.storage.postgres.PostgresAgentStateRepository
-import ru.souz.backend.storage.postgres.PostgresBackendServerPreferenceStore
+import ru.souz.backend.storage.postgres.PostgresCodexOAuthStore
 import ru.souz.backend.storage.postgres.PostgresChatRepository
 import ru.souz.backend.storage.postgres.PostgresClientRequestRepository
 import ru.souz.backend.storage.postgres.PostgresOptionRepository
@@ -201,7 +201,7 @@ fun backendDiModule(
     bindSingleton<HikariDataSource> {
         val metrics = instance<BackendMetrics>()
         (dataSourceFactory?.invoke(appConfig.postgres)
-            ?: PostgresDataSourceFactory.create(appConfig.postgres, metrics.registry))
+            ?: PostgresDataSourceFactory.create(appConfig.postgres, metrics.registry, appConfig.masterKey))
             .also {
                 metrics.executions.bindDatabase(it)
                 metrics.historyMemory.bindDatabase(it)
@@ -212,11 +212,8 @@ fun backendDiModule(
     }
     bindSingleton<JobService> { instance<PostgresJobService>() }
     bindSingleton { PostgresReadinessProbe(instance<HikariDataSource>()) }
-    bindSingleton<BackendServerPreferenceStore> {
-        PostgresBackendServerPreferenceStore(
-            dataSource = instance(),
-            masterKey = appConfig.masterKey ?: error("Master key is required."),
-        )
+    bindSingleton<CodexOAuthStore> {
+        PostgresCodexOAuthStore(instance())
     }
     bindSingleton { SystemBackendConfigSource.loadNamedModels() }
     bindSingleton { ImageModelRoute(appConfig.imageModel, instance()) }
@@ -320,7 +317,6 @@ fun backendDiModule(
     }
     bindSingleton {
         EffectiveSettingsResolver(
-            namedModelNames = instance<NamedLlmConfig>().models.keys,
             baseSettingsProvider = instance(),
             userSettingsRepository = instance(),
             userProviderKeyRepository = instance(),
@@ -405,7 +401,6 @@ fun backendDiModule(
             complexityClassifier = instance<NamedLlmConfig>().routing?.let { instance<TaskComplexityClassifier>() },
             baseSettingsProvider = instance(),
             credentialResolver = instance(),
-            effectiveSettingsResolver = instance(),
             retryPolicy = appConfig.providerRetryPolicy,
             attachmentHistoryLimit = appConfig.attachmentHistoryLimit,
             imageModel = instance(),
@@ -542,7 +537,7 @@ fun backendDiModule(
     }
     bindSingleton {
         PublicClientService(
-            namedModelNames = instance<NamedLlmConfig>().models.keys,
+            namedModelNames = instance<NamedLlmConfig>().selectionNames,
             clientImages = instanceOrNull(),
             chatRepository = instance(),
             executionRepository = instance(),

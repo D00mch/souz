@@ -11,7 +11,7 @@ Souz is a backend-only Kotlin/JVM AI assistant with a Ktor HTTP host, graph-base
 
 - [Client tools and live commands](backend/docs/public-client-websocket.md)
 - [Model routing](agent/docs/execution-lifecycle.md#model-routing) and [public waiting messages](backend/docs/execution-openapi-and-events.md#safe-change-guidance)
-- [Server context configuration](backend/docs/named-llm-connections.md) and [context budget and compaction](agent/docs/skills-oriented-graph.md#invariant)
+- [Named model profiles, cascades and server context configuration](backend/docs/named-llm-connections.md) and [context budget and compaction](agent/docs/skills-oriented-graph.md#invariant)
 - [Subagent lifecycle](agent/docs/subagents.md) and [read-only Skill inventory](sharedLogic/docs/runtime-sandbox-and-skills.md#invariants)
 - [Personality settings](backend/docs/personality-settings.md), [attachment contracts](backend/docs/attachments.md), [remote MCP servers](backend/docs/mcp.md), and [images](backend/docs/images.md)
 

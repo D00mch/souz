@@ -8,6 +8,8 @@ Run [thread recovery](../src/main/kotlin/ru/souz/backend/client/ClientThreadReco
 
 Ordinary trusted-proxy HTTP executions and [scheduled-task occurrences](scheduled-tasks.md) have process-local runtimes without renewable execution leases. [Job claims](../../job-impl/docs/job-ownership.md), [hook receipts](hooks.md), and [JVM plugin leases and pins](jvm-plugins.md) protect only the jobs, receipts, and invocations they own.
 
+Flyway V32 moves the legacy Codex preferences into one `codex_oauth_state` row and decrypts existing values once with `SOUZ_MASTER_KEY`. The row stores tokens in plaintext and represents a rejected deployment refresh token by its SHA-256 fingerprint. Database access and backups grant access to the tokens. Each ordinary provider attempt reads its credentials once. Rotation replaces the row atomically. Absent fields use `CODEX_ACCESS_TOKEN`, `CODEX_REFRESH_TOKEN`, `CODEX_ACCOUNT_ID` and `CODEX_EXPIRES_AT` from deployment configuration. Stop the old backend before upgrading so it cannot rotate tokens against the old schema.
+
 Enable server-managed Codex OAuth on one process only. A terminal refresh rejection suppresses deployment credentials until the configured refresh token changes. Replace the access token, refresh token, account ID, and expiry together before restarting.
 
 ## Why it is fragile
@@ -18,7 +20,7 @@ If a process-local ordinary execution is stranded in `queued`, `running`, or `ca
 
 - Keep `waiting_option` separate from owned runtime work. Clear any runtime lease when entering `waiting_option`, and acquire a fresh lease when an option continuation resumes.
 - Use a shared ownership model when extending recovery. In multi-replica deployments, fail an ordinary execution on startup only when ownership proves it was abandoned.
-- Multi-replica Codex OAuth requires database-coordinated refresh that rereads credentials before refresh and stores the rotated set atomically.
+- Multi-replica Codex OAuth requires database-coordinated refresh that serializes refresh across processes and rereads credentials under that lock.
 
 ## Verification
 

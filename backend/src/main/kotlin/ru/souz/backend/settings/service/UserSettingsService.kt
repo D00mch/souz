@@ -18,6 +18,7 @@ class UserSettingsService(
     private val effectiveSettingsResolver: EffectiveSettingsResolver,
     private val mcpProfiles: McpConnectionProfiles = McpConnectionProfiles.EMPTY,
 ) {
+    val namedModels get() = effectiveSettingsResolver.namedModels
     val namedModelNames: Set<String> get() = effectiveSettingsResolver.namedModelNames
     val advertisedToolNames: Set<String> get() = effectiveSettingsResolver.advertisedToolNames
 

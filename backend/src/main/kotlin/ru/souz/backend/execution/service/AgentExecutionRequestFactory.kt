@@ -67,7 +67,7 @@ internal class AgentExecutionRequestFactory(
                 tools.keys.any { it.startsWith("plugin.${binding.id}.") && it in effectiveSettings.enabledTools }
             } == true
         }
-        val provider = findLLMModel(effectiveSettings.defaultModel)?.provider ?: LlmProvider.OPENAI
+        val provider = effectiveSettingsResolver.namedModels.providerForSelection(effectiveSettings.defaultModel)
         if (provider !in BackendLlmSupport.chatProviders) {
             throw unsupportedBackendModel()
         }

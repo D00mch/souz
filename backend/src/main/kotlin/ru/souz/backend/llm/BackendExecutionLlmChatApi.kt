@@ -3,6 +3,9 @@ package ru.souz.backend.llm
 import java.io.File
 import kotlin.math.min
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.single
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.sync.Mutex
@@ -56,7 +59,6 @@ internal class BackendExecutionLlmChatApi(
     private val hookBudget: HookLlmBudget? = null,
     private val metrics: BackendMetrics? = null,
     private val llmConfig: NamedLlmConfig = NamedLlmConfig(),
-    private val fallbackModels: List<String> = emptyList(),
     private val failureMemory: ModelFailureMemory = ModelFailureMemory(),
     private val attachmentStorage: AttachmentStorage? = null,
     private val visionModel: String? = null,
@@ -117,28 +119,58 @@ internal class BackendExecutionLlmChatApi(
             val request = prepareImages(body.copy(model = summarizationModel, provider = LlmProvider.OPENAI))
             return callProvider(LlmProvider.OPENAI, request, api)
         }
-        val primary = when (val route = chatRoute(body)) {
-            is ChatRoute.Ready -> prepareVision(route)
-            is ChatRoute.Rejected -> return route.error
+        return cascade(body, streaming = false).single()
+    }
+
+    override suspend fun messageStream(body: LLMRequest.Chat): Flow<LLMResponse.Chat> = cascade(body, streaming = true)
+
+    private fun cascade(input: LLMRequest.Chat, streaming: Boolean): Flow<LLMResponse.Chat> = flow {
+        val body = if (input.provider == LlmProvider.OPENAI && input.model == LLMModel.OpenAICompatibleCustom.alias) {
+            input.copy(model = settingsProvider.executionModelId(LLMModel.OpenAICompatibleCustom))
+        } else input
+        val targets = llmConfig.cascades[body.model]
+        val routes = (targets ?: listOf(body.model)).map { name ->
+            val request = if (targets == null) body else body.copy(model = name, provider = llmConfig.providerForSelection(name))
+            when (val route = chatRoute(request)) {
+                is ChatRoute.Ready -> route
+                is ChatRoute.Rejected -> {
+                    emit(route.error)
+                    return@flow
+                }
+            }
         }
-        val prepared = body.copy(messages = primary.request.messages)
-        val fallbacks = fallbackModels.map { chatRoute(prepared.copy(model = it, provider = findLLMModel(it)?.provider ?: LlmProvider.OPENAI)) }
-            .filterIsInstance<ChatRoute.Ready>()
-        val routes = (listOf(primary) + fallbacks).distinctBy { it.target }
-        if (routes.size == 1) return chat(primary)
+        val messages = prepareVision(routes.first()).request.messages
+        fun attempt(route: ChatRoute.Ready): Flow<LLMResponse.Chat> = flow {
+            val prepared = route.copy(request = route.request.copy(messages = messages))
+            if (streaming) {
+                val api = apiFor(route.provider, route.namedModel)
+                emitAll(retryingStream(route.provider, api, prepared.request))
+            } else emit(chat(prepared))
+        }
+        if (routes.size == 1) {
+            emitAll(attempt(routes.first()))
+            return@flow
+        }
         var lastFailure: LLMResponse.Chat.Error? = null
         for (route in routes) {
-            val failureKey = route.target to userId.takeIf { usesUserKey(route) }
-            if (!failureMemory.shouldTry(failureKey)) continue
-            val response = chat(route)
-            val failed = response is LLMResponse.Chat.Error && response.isProviderFailure()
-            failureMemory.record(failureKey, failed)
-            if (!failed) return response
-            log.warn("Model {} failed with status {}; trying the next fallback model", route.request.model, response.status)
-            lastFailure = response
+            val key = route.target to userId.takeIf { usesUserKey(route) }
+            if (!failureMemory.shouldTry(key)) continue
+            var published = false
+            var failure: LLMResponse.Chat.Error? = null
+            attempt(route).takeWhile { response ->
+                failure = (response as? LLMResponse.Chat.Error)?.takeIf { it.isProviderFailure() }
+                published || failure == null
+            }.collect {
+                emit(it)
+                published = true
+            }
+            failureMemory.record(key, failure != null)
+            if (published || failure == null) return@flow
+            log.warn("Model {} failed with status {} in cascade {}", route.request.model, failure?.status, body.model)
+            lastFailure = failure
         }
-        // Every model is cooling down: the requested one is still the best attempt.
-        return lastFailure ?: chat(primary)
+        // If all stages are cooling down, try the primary once.
+        if (lastFailure != null) emit(lastFailure) else emitAll(attempt(routes.first()))
     }
 
     private suspend fun chat(route: ChatRoute.Ready): LLMResponse.Chat {
@@ -156,15 +188,6 @@ internal class BackendExecutionLlmChatApi(
     private suspend fun usesUserKey(route: ChatRoute.Ready): Boolean =
         route.namedModel == null && route.provider in BackendLlmSupport.userManagedKeyProviders &&
             providerStateMutex.withLock { resolveCredentialLocked(route.provider) }.source == CredentialSource.USER_MANAGED
-
-    override suspend fun messageStream(body: LLMRequest.Chat): Flow<LLMResponse.Chat> {
-        val (provider, request, namedModel) = when (val route = chatRoute(body)) {
-            is ChatRoute.Ready -> prepareVision(route)
-            is ChatRoute.Rejected -> return flow { emit(route.error) }
-        }
-        val api = apiFor(provider, namedModel)
-        return retryingStream(provider, api, request)
-    }
 
     override suspend fun embeddings(body: LLMRequest.Embeddings): LLMResponse.Embeddings {
         val configuredModel = settingsProvider.embeddingsModel
@@ -213,19 +236,18 @@ internal class BackendExecutionLlmChatApi(
         return providerStateMutex.withLock { resolveCredentialLocked(provider) }.apiKey
     }
 
-    private fun currentProvider(): LlmProvider = settingsProvider.gigaModel.provider
+    private fun currentSelection() = settingsProvider.executionModelId(settingsProvider.gigaModel)
+    private fun currentProvider() = llmConfig.providerForSelection(currentSelection())
+    private fun currentNamedModel(): NamedLlmModel? {
+        val selection = currentSelection()
+        return llmConfig.models[llmConfig.cascades[selection]?.first() ?: selection]
+    }
 
-    private fun currentNamedModel(): NamedLlmModel? = llmConfig.models[
-        settingsProvider.executionModelId(settingsProvider.gigaModel)
-    ]
-
-    private fun chatRoute(request: LLMRequest.Chat): ChatRoute {
-        val body = if (request.provider == LlmProvider.OPENAI && request.model == LLMModel.OpenAICompatibleCustom.alias) {
-            request.copy(model = settingsProvider.executionModelId(LLMModel.OpenAICompatibleCustom))
-        } else request
-        if (body.provider == null || body.provider == LlmProvider.OPENAI) {
-            llmConfig.models[body.model]?.let { model ->
-                return ChatRoute.Ready(LlmProvider.OPENAI, body.copy(model = model.modelId, provider = LlmProvider.OPENAI), model)
+    private fun chatRoute(body: LLMRequest.Chat): ChatRoute {
+        llmConfig.models[body.model]?.let { model ->
+            if (body.provider == null || body.provider == LlmProvider.OPENAI || body.provider == model.provider) {
+                return ChatRoute.Ready(model.provider, body.copy(model = model.modelId, provider = model.provider,
+                    reasoningEffort = body.reasoningEffort ?: llmConfig.reasoningEfforts[body.model]), model)
             }
         }
         body.provider?.let { provider ->
@@ -254,13 +276,16 @@ internal class BackendExecutionLlmChatApi(
         return providerStateMutex.withLock {
             val cacheKey = provider to namedModel
             providerApis[cacheKey]?.let { return@withLock it }
+            val requestSettings = namedModel?.timeoutMillis?.let {
+                object : SettingsProvider by settingsProvider { override var requestTimeoutMillis = it }
+            } ?: settingsProvider
             val api = providerApiOverride?.invoke(provider) ?: when (provider) {
                 LlmProvider.OPENAI,
                 LlmProvider.AI_TUNNEL,
                 LlmProvider.QWEN,
                 -> OpenAICompatibleChatAPI(
                     provider = provider,
-                    settingsProvider = settingsProvider,
+                    settingsProvider = requestSettings,
                     client = when (provider) {
                         LlmProvider.OPENAI -> httpClients.openAi
                         else -> httpClients.standard
@@ -270,14 +295,16 @@ internal class BackendExecutionLlmChatApi(
                     requestParameters = namedModel?.parameters,
                 )
                 LlmProvider.ANTHROPIC -> AnthropicChatAPI(
-                    settingsProvider,
+                    requestSettings,
                     httpClients.standard,
                     apiKey = resolveCredentialLocked(provider).apiKey,
                 )
                 LlmProvider.CODEX -> CodexChatAPI(
-                    settingsProvider,
+                    requestSettings,
                     codexOAuthService,
                     httpClients.standard,
+                    namedModel?.endpoints ?: codexOAuthService.endpoints,
+                    namedModel?.serviceTier,
                 )
                 LlmProvider.GIGA -> error(BackendLlmSupport.GIGA_UNSUPPORTED_MESSAGE)
             }
@@ -310,7 +337,7 @@ internal class BackendExecutionLlmChatApi(
         }
     }
 
-    private fun contextBudgetError() = LLMResponse.Chat.Error(-1, "Prepared input exceeds the configured context budget.")
+    private fun contextBudgetError() = LLMResponse.Chat.Error(413, "Prepared input exceeds the configured context budget.")
 
     private fun retryingStream(provider: LlmProvider, api: LLMChatAPI, body: LLMRequest.Chat): Flow<LLMResponse.Chat> = flow {
         val prepared = prepareImages(body)
@@ -411,7 +438,10 @@ private fun LLMResponse.Chat.Error.isProviderFailure(): Boolean =
     status !in 400..499 ||
         status in 401..403 ||
         status == 408 ||
-        status == 429
+        status == 429 ||
+        ((status == 400 || status == 404) && runCatching {
+            ru.souz.llms.restJsonMapper.readTree(message)?.path("error")?.path("code")?.asText()
+        }.getOrNull() == "model_not_found")
 
 private class RetryStream(val error: LLMResponse.Chat.Error) : Exception("retry", null, false, false)
 

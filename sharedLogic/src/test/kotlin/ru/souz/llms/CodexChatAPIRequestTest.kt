@@ -38,7 +38,11 @@ class CodexChatAPIRequestTest {
         val configured = captureRequest(chatRequest().copy(reasoningEffort = "low"))
         assertEquals(mapOf("effort" to "low"), configured["reasoning"])
         assertTrue("reasoning_effort" !in configured)
-        assertTrue("reasoning" !in captureRequest(chatRequest()))
+        val plain = captureRequest(chatRequest().copy(responseFormat = mapOf(
+            "type" to "json_schema", "json_schema" to mapOf("name" to "summary", "schema" to mapOf("type" to "object")),
+        )))
+        assertTrue("reasoning" !in plain)
+        assertEquals(mapOf("format" to mapOf("type" to "json_schema", "name" to "summary", "schema" to mapOf("type" to "object"))), plain["text"])
     }
 
     @Test
@@ -145,9 +149,9 @@ class CodexChatAPIRequestTest {
     private fun createApi(client: HttpClient): CodexChatAPI {
         val settingsProvider = mockk<SettingsProvider>(relaxed = true)
         every { settingsProvider.requestTimeoutMillis } returns 1_000L
-        every { settingsProvider.codexAccountId } returns "account-id"
         val oauthService = mockk<CodexOAuthService>()
-        coEvery { oauthService.refreshTokenIfNeeded() } returns "access-token"
+        every { oauthService.endpoints } returns ru.souz.llms.codex.CodexEndpoints()
+        coEvery { oauthService.credentialsFor(any()) } returns ru.souz.db.CodexCredentials("access-token", "refresh", "account-id", Long.MAX_VALUE)
         return CodexChatAPI(settingsProvider, oauthService, client)
     }
 
