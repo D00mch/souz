@@ -87,8 +87,9 @@ class PostgresAttachmentRepository(
     }
 
     /** Quota rejection must roll back the paid receipt as well as the output reservation. */
-    internal suspend fun reserveGeneratedImage(userId: String, sourceKey: String, executionId: UUID,
-        fingerprint: String, size: Int, now: Instant, config: AttachmentStorageConfig): StoredAttachment =
+    internal suspend fun reservePaidOutput(userId: String, sourceKey: String, executionId: UUID,
+        fingerprint: String, size: Int, now: Instant, config: AttachmentStorageConfig,
+        previouslyAttempted: String): StoredAttachment =
         dataSource.write(networkTimeoutMillis = 15_000) { connection ->
             val claimed = connection.attachmentStatement("""
                 insert into image_generation_attempts(user_id, execution_id, fingerprint) values (?, ?, ?)
@@ -99,7 +100,7 @@ class PostgresAttachmentRepository(
                 it.setString(3, fingerprint)
                 it.executeUpdate() == 1
             }
-            if (!claimed) throw AttachmentException("image_previously_attempted")
+            if (!claimed) throw AttachmentException(previouslyAttempted)
             connection.reserve(userId, sourceKey, "image", "application/octet-stream", size.toLong(), "", now,
                 config, validateContent = false)
         }
@@ -151,7 +152,7 @@ class PostgresAttachmentRepository(
             }
         }
 
-    internal suspend fun prepareClientImage(file: StoredAttachment, name: String, mimeType: String,
+    internal suspend fun prepareReservedOutput(file: StoredAttachment, name: String, mimeType: String,
         size: Int, sha256: String, now: Instant): StoredAttachment = dataSource.write(networkTimeoutMillis = 15_000) { connection ->
         connection.attachmentStatement("""
             update stored_attachments set name = ?, mime_type = ?, size_bytes = ?, sha256 = ?
@@ -271,18 +272,27 @@ class PostgresAttachmentRepository(
         """.trimIndent()).use { it.executeUpdate() }
     }
 
-    suspend fun complete(file: StoredAttachment, now: Instant): StoredAttachment = dataSource.write(networkTimeoutMillis = 15_000) { connection ->
+    suspend fun complete(file: StoredAttachment, now: Instant, sourceKey: String? = null): StoredAttachment = dataSource.write(networkTimeoutMillis = 15_000) { connection ->
+        if (sourceKey != null) {
+            // Attempts reserve separate rows so failed automatic STT does not block explicit retry.
+            // Publish one authoritative cache entry; a losing upload stays pending for cleanup.
+            connection.lockAdmission()
+            connection.findReservation(file.userId, sourceKey, "", "", 0, "", validateContent = false)
+                ?.let { return@write it }
+        }
         connection.attachmentStatement("""
-            update stored_attachments set state = 'ready', stored_at = ?, expires_at = ?, cleanup_due_at = ?
+            update stored_attachments set state = 'ready', stored_at = ?, expires_at = ?, cleanup_due_at = ?,
+                source_key = coalesce(?, source_key)
             where id = ? and user_id = ? and state = 'pending' and cleanup_due_at > ?
             returning *
         """.trimIndent()).use {
             it.setInstant(1, now)
             it.setInstant(2, now.plus(ATTACHMENT_RETENTION))
             it.setInstant(3, now.plus(ATTACHMENT_RETENTION))
-            it.setObject(4, file.id)
-            it.setString(5, file.userId)
-            it.setInstant(6, now)
+            it.setString(4, sourceKey)
+            it.setObject(5, file.id)
+            it.setString(6, file.userId)
+            it.setInstant(7, now)
             it.executeQuery().use { rows ->
                 if (!rows.next()) throw AttachmentException("attachment_expired")
                 rows.attachment()

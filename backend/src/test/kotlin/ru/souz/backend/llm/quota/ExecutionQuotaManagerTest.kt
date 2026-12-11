@@ -3,6 +3,9 @@ package ru.souz.backend.llm.quota
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.runCurrent
 import kotlin.test.assertFalse
 import kotlinx.coroutines.test.runTest
@@ -14,6 +17,39 @@ import kotlin.test.assertEquals
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class ExecutionQuotaManagerTest {
+    @Test
+    fun `speech bounds sandbox work per user and globally through cancellation cleanup`() = runTest {
+        val manager = ExecutionQuotaManager(BackendLlmLimits(perUserConcurrentExecutions = 1, globalProviderConcurrency = 2))
+        val entered = mutableListOf<String>()
+        val cleanup = CompletableDeferred<Unit>()
+        val first = async {
+            manager.withSpeechPermit("alice") {
+                entered += "alice"
+                try { awaitCancellation() } finally { withContext(NonCancellable) { cleanup.await() } }
+            }
+        }
+        runCurrent()
+        val sameOwner = async { manager.withSpeechPermit("alice") { error("Per-user waiter entered") } }
+        val release = CompletableDeferred<Unit>()
+        val second = async { manager.withSpeechPermit("bob") { entered += "bob"; release.await() } }
+        val cancelled = async { manager.withSpeechPermit("carol") { error("Cancelled global waiter entered") } }
+        runCurrent()
+        assertEquals(listOf("alice", "bob"), entered)
+        sameOwner.cancelAndJoin()
+        cancelled.cancelAndJoin()
+        val waiting = async { manager.withSpeechPermit("carol") { entered += "carol" } }
+        first.cancel()
+        runCurrent()
+        assertFalse(waiting.isCompleted, "Sandbox cleanup must keep its global capacity")
+        cleanup.complete(Unit)
+        first.join()
+        waiting.await()
+        release.complete(Unit)
+        second.await()
+        assertEquals(listOf("alice", "bob", "carol"), entered)
+        manager.withSpeechPermit("alice") { }
+    }
+
     @Test
     fun `zero token chunks skip quota bookkeeping while positive usage expires normally`() = runTest {
         var clockReads = 0

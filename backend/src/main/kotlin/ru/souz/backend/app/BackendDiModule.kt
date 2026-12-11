@@ -13,6 +13,7 @@ import org.kodein.di.instance
 import org.kodein.di.instanceOrNull
 import ru.souz.backend.attachments.AttachmentCleanupWorker
 import ru.souz.backend.attachments.AttachmentStorage
+import ru.souz.backend.attachments.AttachmentVoice
 import ru.souz.backend.attachments.BackendAttachmentAccess
 import ru.souz.backend.attachments.PreparedAttachmentRuntime
 import ru.souz.backend.attachments.PreparedAttachmentWorkspace
@@ -198,6 +199,7 @@ fun backendDiModule(
         bindSingleton { AttachmentCleanupWorker(instance()) }
         bindSingleton { PreparedAttachmentWorkspace(instance<HikariDataSource>(), instance(), instance(), instance()) }
         bindSingleton { BackendAttachmentAccess(instance(), instance(), instance()) }
+        bindSingleton { AttachmentVoice(config, instance(), instance(), instance(), instance(), instance(), instance()) }
         bindSingleton { ImageGeneration(instance(), instance()) }
         bindSingleton { ClientImages(instance()) }
     }
@@ -418,6 +420,7 @@ fun backendDiModule(
             imageModel = instance(),
             visionModel = appConfig.visionModel,
             imageGeneration = instanceOrNull(),
+            voice = instanceOrNull(),
             attachmentStorage = instanceOrNull(),
             providerHttpClients = instance(),
             localChatApi = instance<LocalChatAPI>(),
@@ -513,7 +516,7 @@ fun backendDiModule(
         AgentToolCatalog.compose(
             instance<RuntimeToolsFactory>().catalog,
             instance<BackendChannelToolCatalog>().catalog,
-            instanceOrNull<BackendAttachmentAccess>()?.let(::attachmentToolCatalog) ?: AgentToolCatalog(),
+            instanceOrNull<BackendAttachmentAccess>()?.let { attachmentToolCatalog(it, instance()) } ?: AgentToolCatalog(),
             AgentToolCatalog(mapOf(ToolCategory.SCHEDULING to listOf(
                 ToolCreateScheduledTask(instance(), instance(), instance(), appConfig.scheduledTasks, instance()).toGiga(),
                 ToolListScheduledTasks(instance()).toGiga(),

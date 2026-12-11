@@ -54,6 +54,16 @@ class ExecutionQuotaManager(
         }
     }
 
+    // Bound sandbox creation and decoding as well as speech provider IO and output storage.
+    internal suspend fun <T> withSpeechPermit(userId: String, block: suspend () -> T): T =
+        withExecutionPermit(userId) {
+            withProviderPermit(LlmProvider.OPENAI) {
+                checkRequestRate(userId)
+                checkTokenQuota(userId)
+                block()
+            }
+        }
+
     suspend fun checkRequestRate(userId: String) {
         mutex.withLock {
             val cutoff = now().minus(Duration.ofMinutes(1))

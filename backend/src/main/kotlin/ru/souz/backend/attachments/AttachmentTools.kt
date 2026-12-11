@@ -13,11 +13,13 @@ import ru.souz.llms.restJsonMapper
 import ru.souz.tool.ToolCategory
 
 /** Explicit file selection tools, with no channel delivery side effects. */
-internal fun attachmentToolCatalog(access: BackendAttachmentAccess): AgentToolCatalog =
+internal fun attachmentToolCatalog(access: BackendAttachmentAccess, voice: AttachmentVoice): AgentToolCatalog =
     AgentToolCatalog(mapOf(ToolCategory.FILES to listOf(
         ToolPrepareAttachment(access),
         ToolAttachFileToReply(access),
         ToolDetachFileFromReply(),
+        voice.transcriptionTool(),
+        voice.synthesisTool(),
     )))
 
 internal class ToolPrepareAttachment(private val access: BackendAttachmentAccess) : LLMToolSetup {
@@ -112,7 +114,7 @@ private inline fun <reified T> LLMResponse.FunctionCall.input(): T = try {
     throw AttachmentException("attachment_invalid_arguments")
 }
 
-private fun toolMessage(
+internal fun toolMessage(
     name: String,
     result: Any,
     files: List<FileContent> = emptyList(),
@@ -122,7 +124,7 @@ private fun toolMessage(
     files = files, replyFiles = replyFiles, detachedReplyFiles = detachedReplyFiles)
 
 // Only safe codes reach the model; credentials, signed URLs and exception messages are never tool output.
-private suspend fun attachmentToolResult(name: String, block: suspend () -> LLMRequest.Message): LLMRequest.Message = try {
+internal suspend fun attachmentToolResult(name: String, block: suspend () -> LLMRequest.Message): LLMRequest.Message = try {
     block()
 } catch (cancelled: CancellationException) {
     throw cancelled

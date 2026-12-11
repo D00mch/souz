@@ -51,12 +51,14 @@ import ru.souz.backend.agent.runtime.BackendConversationTurnRunner
 import ru.souz.backend.config.BackendFeatureFlags
 import ru.souz.backend.app.BackendLlmLimits
 import ru.souz.llms.LLMResponse
+import ru.souz.llms.ToolInvocationMeta
 import org.junit.jupiter.api.io.TempDir
 import ru.souz.backend.hooks.HookConfig
 import ru.souz.backend.hooks.hookInput
 import ru.souz.backend.hooks.sha256
 import ru.souz.backend.attachments.AttachmentMinio
 import ru.souz.backend.attachments.AttachmentStorageConfig
+import ru.souz.backend.attachments.AttachmentVoiceConfig
 import ru.souz.backend.llm.withNamedLlmConfig
 import ru.souz.backend.attachments.AttachmentException
 import io.ktor.client.engine.mock.toByteArray
@@ -369,13 +371,30 @@ class BackendHooksE2eTest {
     fun `nested calls stop at persisted budget and queue admission is bounded`() {
         writeHook()
         val llm = E2eLlmApi().apply { requestSkill("ListActiveChannels", emptyMap()); pauseUntilReleased() }
-        runHooks(HookConfig(setOf(owner), queuePerHook = 2, llmCallsPerEvent = 1, llmCallsPerUserPerDay = 2), llm) {
+        val orion = MockEngine { respond("", HttpStatusCode.BadRequest) }
+        val http = HttpClient(orion) { providerHttpClientDefaults() }
+        val attachments = AttachmentMinio.config(voice = AttachmentVoiceConfig(sttKey = "fixture", ttsEndpoint = "http://orion/speech"))
+        runHooks(HookConfig(setOf(owner), queuePerHook = 2, llmCallsPerEvent = 1, llmCallsPerUserPerDay = 2), llm,
+            attachments = attachments, providerClients = ProviderHttpClients(http, http, mcp = http)) {
             setupOwner()
             val first = invoke().jsonBody()["receiptId"].asText()
             eventually("first provider request") { llm.requests.takeIf { it.size == 1 } }
             val second = invoke().jsonBody()["receiptId"].asText()
-            assertEquals(429, invoke().status.value)
-            llm.release()
+            try {
+                assertEquals(429, invoke().status.value)
+                val chat = awaitStatus(first, "running")["execution"]["chatId"].asText()
+                assertEquals("hook_execution_llm_limit", assertFailsWith<AttachmentException> {
+                    backend.attachmentVoice.synthesize(ToolInvocationMeta(owner, chat, first), "hello")
+                }.code)
+                val audio = checkNotNull(javaClass.getResource("/attachments/stereo-silence.ogg")).readBytes()
+                val source = backend.attachmentStorage.save(owner, "hook-audio", "voice.ogg", audio.inputStream())
+                assertEquals("hook_execution_llm_limit", assertFailsWith<AttachmentException> {
+                    backend.attachmentVoice.transcribe(ToolInvocationMeta(owner, chat, first), source.id.toString())
+                }.code)
+                assertTrue(orion.requestHistory.isEmpty())
+            } finally {
+                llm.release()
+            }
             val failed = awaitStatus(first, "failed")
             assertEquals(1, failed["llmCalls"].asInt())
             assertEquals(1, awaitStatus(second, "failed")["llmCalls"].asInt())
@@ -610,10 +629,10 @@ class BackendHooksE2eTest {
     }
 
     private fun runHooks(config: HookConfig = HookConfig(setOf(owner)), llm: E2eLlmApi = E2eLlmApi(), runner: BackendConversationTurnRunner? = null,
-        attachments: AttachmentStorageConfig? = null, block: suspend BackendE2eScope.() -> Unit) =
+        attachments: AttachmentStorageConfig? = null, providerClients: ProviderHttpClients? = null, block: suspend BackendE2eScope.() -> Unit) =
         backendE2eTest("e2e_hooks", hookConfig = config, llm = llm, turnRunnerOverride = runner,
             featureFlags = BackendFeatureFlags(wsEvents = true, options = runner != null), sandboxFactory = ::localSandbox,
-            attachments = attachments, block = block)
+            attachments = attachments, providerClients = providerClients, block = block)
 
     private fun localSandbox(settings: SettingsProvider) =
         DefaultRuntimeSandboxFactory(settings, RuntimeSandboxModeResolver { "local" }, workspace, workspace.resolve("state"), workspace)

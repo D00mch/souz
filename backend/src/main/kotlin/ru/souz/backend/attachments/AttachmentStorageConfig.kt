@@ -18,6 +18,7 @@ class AttachmentStorageConfig(
     val maxTotalBytes: Long = 100_000_000_000,
     val maxTotalFiles: Int = 100_000,
     val saveBudget: AttachmentSaveBudget = AttachmentSaveBudget(),
+    val voice: AttachmentVoiceConfig = AttachmentVoiceConfig(),
 ) {
     init {
         val uri = try { URI(endpoint) } catch (_: URISyntaxException) {
@@ -64,6 +65,13 @@ class AttachmentStorageConfig(
                 maxOwnerFiles = parsed("MAX_OWNER_FILES", 1_000, String::toIntOrNull),
                 maxTotalBytes = parsed("MAX_TOTAL_BYTES", 100_000_000_000L, String::toLongOrNull),
                 maxTotalFiles = parsed("MAX_TOTAL_FILES", 100_000, String::toIntOrNull),
+                voice = AttachmentVoiceConfig(
+                    sttKey = value("MEDIA_API_KEY"),
+                    sttEndpoint = value("STT_ENDPOINT") ?: AttachmentVoiceConfig.DEFAULT_ENDPOINT,
+                    sttModel = value("STT_MODEL") ?: AttachmentVoiceConfig.DEFAULT_MODEL,
+                    ttsEndpoint = value("TTS_ENDPOINT"),
+                    ttsVoice = value("TTS_VOICE") ?: "joy",
+                ),
                 saveBudget = AttachmentSaveBudget(
                     maxExecutionSaves = parsed("MAX_EXECUTION_SAVES", defaults.maxExecutionSaves, String::toIntOrNull),
                     maxExecutionSaveBytes = parsed("MAX_EXECUTION_SAVE_BYTES", defaults.maxExecutionSaveBytes, String::toLongOrNull),

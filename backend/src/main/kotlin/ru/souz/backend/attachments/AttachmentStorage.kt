@@ -102,11 +102,29 @@ class AttachmentStorage(
 
     /** Reserve the maximum output and paid receipt together before invoking the provider. */
     internal suspend fun saveGeneratedImage(userId: String, sourceKey: String, executionId: UUID, fingerprint: String,
-        generate: suspend () -> ImageSource): StoredAttachment = transfers.withPermit {
-        val reserved = repository.reserveGeneratedImage(userId, sourceKey, executionId, fingerprint,
-            minOf(ImageSource.MAX_BYTES, config.maxFileBytes), clock.instant(), config)
+        generate: suspend () -> ImageSource): StoredAttachment {
+        val reserved = repository.reservePaidOutput(userId, sourceKey, executionId, fingerprint,
+            minOf(ImageSource.MAX_BYTES, config.maxFileBytes), clock.instant(), config, "image_previously_attempted")
+        // Image projection admission bounds retained output; never hold a transfer while waiting for provider admission.
         val image = generate()
-        saveReservedImage(reserved, "image", image.bytes, image.mimeType)
+        return transfers.withPermit { saveReservedImage(reserved, "image", image.bytes, image.mimeType) }
+    }
+
+    /** Speech attempts reserve independently; only successful output publishes the shared cache key. */
+    internal suspend fun saveGeneratedSpeech(userId: String, sourceKey: String, executionId: UUID,
+        fingerprint: String, name: String, limit: Int, generate: suspend () -> ByteArray): StoredAttachment {
+        val reserved = repository.reservePaidOutput(userId, "media:$executionId:${fingerprint.sha256Hex()}",
+            executionId, fingerprint, minOf(limit, config.maxFileBytes), clock.instant(), config,
+            "attachment_media_previously_attempted")
+        // Do not hold a transfer permit while preparing input: preparation reads through this storage.
+        val bytes = generate()
+        if (bytes.size > reserved.sizeBytes) throw AttachmentException("attachment_too_large")
+        return transfers.withPermit {
+            val file = repository.prepareReservedOutput(reserved, name, attachmentMime(bytes, name),
+                bytes.size, bytes.sha256Hex(), clock.instant())
+            objects.put(file, bytes)
+            available(repository.complete(file, clock.instant(), sourceKey))
+        }
     }
 
     private suspend fun saveReservedImage(reserved: StoredAttachment, name: String, bytes: ByteArray,
@@ -114,7 +132,7 @@ class AttachmentStorage(
         require(bytes.size <= reserved.sizeBytes)
         val source = ImageSource.read(bytes)
         require(declaredMime == null || declaredMime == source.mimeType)
-        val file = repository.prepareClientImage(reserved, "$name.${source.mimeType.substringAfter('/')}",
+        val file = repository.prepareReservedOutput(reserved, "$name.${source.mimeType.substringAfter('/')}",
             source.mimeType, bytes.size, bytes.sha256Hex(), clock.instant())
         objects.put(file, bytes)
         return available(repository.complete(file, clock.instant()))

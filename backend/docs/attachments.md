@@ -8,6 +8,20 @@ With S3 configured, the enabled-tool catalogue exposes preparation, attachment, 
 
 Message `files` describe available artifacts. Only trusted tool results change reply selection, in call order. Reject an over-limit selection change as a whole and keep saved artifacts available. Subagents return references without selecting the parent's reply. Propagate cancellation and keep raw exception messages and transport secrets out of tool errors and logs. [Selection rules and limits](../../agent/src/main/kotlin/ru/souz/agent/nodes/ReplyFileSelection.kt) · [Composite commands](../../docs/composite-skill-commands.md)
 
+## Voice input and replies
+
+Audio is transcribed automatically with or without a caption. New transcriptions require Docker and accept up to ten minutes of decoded audio. Decoding uses an admission-bounded disposable container, removed on completion or cancellation, with a two-minute daemon-enforced lifetime. It mounts the owner's prepared files read-only and leaves persistent workspace runtimes untouched. `TranscribeAttachment(fileId)` checks ownership and expiry, reuses the saved transcript for that file and STT route, and can retry a failed automatic attempt. If STT is unavailable, the caption and file reference remain available. [Voice input](../src/main/kotlin/ru/souz/backend/attachments/VoiceAttachmentInput.kt) · [Audio conversion](../src/main/kotlin/ru/souz/backend/attachments/SpeechAudio.kt)
+
+`SynthesizeVoice(text)` accepts up to 4,000 UTF-16 units and saves an owned Ogg/Opus file. The attachment size limit applies to both uploads and generated files. Select it with `AttachFileToReply(fileId, presentation="voice")`. Identical synthesis requests reuse the file within an execution. Output storage capacity and durable receipts are reserved atomically before paid calls; failed attempts retain pending reservations until cleanup. Speech admission bounds sandbox creation and decoding per owner and globally, and retains capacity through storage and cancellation cleanup. Webhook speech calls also share the event and owner call budgets. [Speech providers](../src/main/kotlin/ru/souz/backend/attachments/AttachmentVoice.kt) · [File limits](s3-storage.md)
+
+| Setting | Value |
+| --- | --- |
+| `SOUZ_ATTACHMENTS_MEDIA_API_KEY` | Server-owned STT bearer token. Required for new transcriptions. |
+| `SOUZ_ATTACHMENTS_STT_ENDPOINT` | Defaults to `https://api.openai.com/v1/audio/transcriptions`. |
+| `SOUZ_ATTACHMENTS_STT_MODEL` | Defaults to `gpt-4o-mini-transcribe`. Set the model ID supported by the endpoint. |
+| `SOUZ_ATTACHMENTS_TTS_ENDPOINT` | Orion speech URL, e.g. `http://orion:8092/v1/audio/speech`. Required for synthesis. |
+| `SOUZ_ATTACHMENTS_TTS_VOICE` | Defaults to `joy`. Also accepts `sber`, `afina` and `eva`. |
+
 ## Prepared working copies
 
 `PrepareAttachment(fileId)` exposes an owner-scoped read-only copy at `/souz-attachments/<fileId>/<name>`. Copy it into the workspace to edit or retain it. Existing workspace files under `/souz/workspace/attachments/` are ordinary user data. Preparing the same available file again renews the copy's 24-hour lifetime.
@@ -33,3 +47,5 @@ Session schema 2 reads schema 1. Omit empty attachment fields for text-only comp
 ## Verification
 
 For runtime changes, run `./gradlew :backend:test` with Docker. Cover [expiry, retry, and replay](../src/test/kotlin/ru/souz/backend/e2e/BackendPublicAttachmentsE2eTest.kt) and [selection and sandbox isolation](../src/test/kotlin/ru/souz/backend/e2e/BackendAttachmentContractsE2eTest.kt).
+
+Build the speech sandbox with `./gradlew :sharedLogic:buildRuntimeSandboxImage`. Run `SOUZ_TEST_DOCKER=1 ./gradlew :backend:test --tests "*BackendVoiceAttachmentsE2eTest"` to exercise public voice input through FFmpeg, PostgreSQL and MinIO with stubbed speech providers.
