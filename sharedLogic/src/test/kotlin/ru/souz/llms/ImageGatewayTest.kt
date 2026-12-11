@@ -33,7 +33,6 @@ class ImageGatewayTest {
     private val settings = mockk<SettingsProvider>(relaxed = true).also {
         every { it.requestTimeoutMillis } returns 5_000L
         every { it.contextSize } returns 24_000
-        every { it.codexAccountId } returns "account"
     }
 
     @Test fun `OpenAI generation and editing use the same route and preserve source bytes`() = runTest {
@@ -60,7 +59,8 @@ class ImageGatewayTest {
 
     @Test fun `Codex requires one output image and completed stream without retrying ambiguous outcomes`() = runTest {
         val oauth = mockk<CodexOAuthService>()
-        coEvery { oauth.refreshTokenIfNeeded() } returns "key"
+        every { oauth.endpoints } returns ru.souz.llms.codex.CodexEndpoints()
+        coEvery { oauth.credentialsFor(any()) } returns ru.souz.db.CodexCredentials("key", "refresh", "account", Long.MAX_VALUE)
         val image = "data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"image_generation_call\",\"result\":\"$base64\"}}\n\n"
         val complete = "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[]}}\n\n"
         for ((stream, success) in listOf(image + complete to true, image to false, image + image + complete to false,
@@ -73,7 +73,7 @@ class ImageGatewayTest {
                 assertEquals("data:image/png;base64,$base64", body["input"][0]["content"][1]["image_url"].asText())
                 respond(stream, headers = headersOf(HttpHeaders.ContentType, "text/event-stream"))
             }) { providerHttpClientDefaults() }.use { http ->
-                val gateway = CodexImageGenerationGateway(settings, oauth, http)
+                val gateway = CodexImageGenerationGateway(oauth, http)
                 val input = ImageGenerationInput("edit", "sol-test", images = listOf(ImageSource.read(png)))
                 if (success) assertContentEquals(png, gateway.generate(input).image.bytes)
                 else assertFailsWith<IllegalStateException> { gateway.generate(input) }

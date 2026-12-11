@@ -5,7 +5,6 @@ import ru.souz.backend.common.supportsChatModel
 import ru.souz.backend.config.BackendFeatureFlags
 import ru.souz.backend.http.toDto
 import ru.souz.backend.keys.repository.UserProviderKeyRepository
-import ru.souz.backend.llm.hasCompleteCodexOAuthCredentials
 import ru.souz.backend.security.RequestIdentity
 import ru.souz.backend.settings.service.UserSettingsService
 import ru.souz.db.SettingsProvider
@@ -24,7 +23,7 @@ class BackendBootstrapService(
                 key.provider.takeIf { it in BackendLlmSupport.userManagedKeyProviders }
             }
         val settings = userSettingsService.get(identity.userId, userManagedProviders, advertisedToolNames)
-        val codexAvailable = settingsProvider.hasCompleteCodexOAuthCredentials()
+        val codexAvailable = settingsProvider.hasKey(LlmProvider.CODEX)
         return BootstrapResponse(
             user = BootstrapUser(id = identity.userId),
             features = featureFlags,
@@ -40,8 +39,8 @@ class BackendBootstrapService(
                             serverManagedKey = model.provider == LlmProvider.CODEX || settingsProvider.hasKey(model.provider),
                             userManagedKey = model.provider in userManagedProviders,
                         )
-                    } + userSettingsService.namedModelNames.map {
-                        BootstrapModelCapability(provider = "openai", model = it, serverManagedKey = true, userManagedKey = false)
+                    } + userSettingsService.namedModelNames.filter { codexAvailable || !userSettingsService.namedModels.requiresCodex(it) }.map {
+                        BootstrapModelCapability(provider = userSettingsService.namedModels.providerForSelection(it).name.lowercase(), model = it, serverManagedKey = true, userManagedKey = false)
                     },
                 tools = advertisedToolNames.map { toolName ->
                     BootstrapToolCapability(name = toolName, enabled = true)

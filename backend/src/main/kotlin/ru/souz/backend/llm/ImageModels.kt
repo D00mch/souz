@@ -29,7 +29,7 @@ internal fun validateVisionModel(selection: String?, models: NamedLlmConfig) {
 
 /** Validated at host startup; credentials and accounting are supplied per execution. */
 internal class ImageModelRoute(selection: String, models: NamedLlmConfig) {
-    private val named = models.models[selection]
+    private val named = models.models[selection]?.takeIf { it.provider == LlmProvider.OPENAI }
     private val builtin = findLLMModel(selection)
     private val provider = when {
         named != null || selection in OpenAIImageGenerationGateway.SUPPORTED_MODELS -> LlmProvider.OPENAI
@@ -52,7 +52,7 @@ internal class ImageModelRoute(selection: String, models: NamedLlmConfig) {
         budget: HookLlmBudget?,
     ): ImageGenerationGateway {
         val gateway = if (provider == LlmProvider.CODEX) {
-            CodexImageGenerationGateway(settings, oauth, clients.standard)
+            CodexImageGenerationGateway(oauth, clients.standard)
         } else {
             OpenAIImageGenerationGateway(
                 settings,

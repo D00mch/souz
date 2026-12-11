@@ -52,7 +52,7 @@ class EffectiveSettingsResolverTest {
             Case(null, selected = OpenAICompatibleCustom.alias, listings = 1, language = "en", customOpenAi = true, keys = setOf(OPENAI)),
             Case(
                 null, selected = OpenAICompatibleCustom.alias, listings = 1, language = "en", customOpenAi = true,
-                keys = setOf(OPENAI, ANTHROPIC), named = true, fallbacks = listOf("custom-model", AnthropicHaiku45.alias, named),
+                keys = setOf(OPENAI, ANTHROPIC), named = true,
             ),
             Case(QwenMax.alias, selected = QwenMax.alias, listings = 0, supplied = setOf(QWEN)),
             Case(AiTunnelClaudeHaiku.alias, selected = QwenMax.alias, listings = 0, keys = setOf(AI_TUNNEL), supplied = emptySet()),
@@ -66,7 +66,7 @@ class EffectiveSettingsResolverTest {
             ),
             Case(null, selected = LLMModel.CodexGpt56Sol.alias, listings = 0, codex = true, serverDefault = LLMModel.CodexGpt56Sol),
             Case(null, selected = QwenMax.alias, listings = 0, keys = setOf(OPENAI), serverKeys = setOf(QWEN), serverDefault = QwenMax),
-            Case(null, selected = QwenMax.alias, listings = 1, newUser = true, fallbacks = emptyList()),
+            Case(null, selected = QwenMax.alias, listings = 1, newUser = true),
             Case(null, selected = QwenMax.alias, listings = 1, newUser = true, codexToken = true),
             Case(
                 null, selected = OpenAIGpt5Mini.alias, listings = 1,
@@ -80,9 +80,7 @@ class EffectiveSettingsResolverTest {
             Case(
                 null, selected = OpenAICompatibleCustom.alias, listings = 1, language = language,
                 keys = setOf(OPENAI, ANTHROPIC, AI_TUNNEL), serverKeys = setOf(QWEN), codex = true, customOpenAi = true,
-                named = true, fallbacks = listOf(
-                    "custom-model", CodexGpt54.alias, AnthropicHaiku45.alias, AiTunnelClaudeHaiku.alias, QwenMax.alias, named,
-                ),
+                named = true,
             )
         }
         cases.forEachIndexed { index, case -> assertEquals(case, resolve(case), "Selection case $index") }
@@ -109,7 +107,7 @@ class EffectiveSettingsResolverTest {
                 put("CODEX_EXPIRES_AT", Long.MAX_VALUE.toString())
             }
         }
-        val settings = BackendSettingsProvider(MapBackendServerPreferenceStore(), MapBackendConfigSource(env))
+        val settings = BackendSettingsProvider(TestCodexOAuthStore(), MapBackendConfigSource(env))
         val settingsRepository = mockk<UserSettingsRepository>()
         coEvery { settingsRepository.get(USER) } returns
             if (case.newUser) null else UserSettings(USER, defaultModel = case.model)
@@ -131,12 +129,11 @@ class EffectiveSettingsResolverTest {
         val resolved = resolver.resolve(USER, UserSettingsOverrides(defaultModel = case.requestModel), userManagedProviders = case.supplied)
         assertEquals(case.newUser, created != null)
         assertNull(created?.defaultModel, "New settings inherit the model until the user selects one")
-        val selection = case.copy(selected = resolved.defaultModel, listings = listings)
-        return selection.copy(fallbacks = case.fallbacks?.let { resolver.fallbackModels(USER) })
+        return case.copy(selected = resolved.defaultModel, listings = listings)
     }
 }
 
-/** Resolution inputs with the expected selected model, stored key listings and fallback chain. */
+/** Resolution inputs with the expected selected model, stored key listings. */
 private data class Case(
     val model: String?,
     val requestModel: String? = null,
@@ -152,7 +149,6 @@ private data class Case(
     val newUser: Boolean = false,
     val named: Boolean = false,
     val serverDefault: LLMModel? = null,
-    val fallbacks: List<String>? = null,
 )
 
 private const val USER = "user-1"

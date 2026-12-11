@@ -43,7 +43,6 @@ import ru.souz.backend.personality.PersonalitySync
 import ru.souz.backend.personality.PersonalityTool
 import ru.souz.backend.plugins.PluginExecutionBinding
 import ru.souz.backend.settings.repository.UserSettingsRepository
-import ru.souz.backend.settings.service.EffectiveSettingsResolver
 import ru.souz.db.SettingsProvider
 import ru.souz.llms.LLMChatAPI
 import ru.souz.llms.LLMResponse
@@ -79,7 +78,6 @@ internal class BackendConversationRuntimeFactory(
     private val personalitySync: PersonalitySync,
     private val baseSettingsProvider: SettingsProvider,
     private val credentialResolver: ProviderCredentialResolver,
-    private val effectiveSettingsResolver: EffectiveSettingsResolver,
     private val retryPolicy: BackendProviderRetryPolicy,
     private val providerHttpClients: ProviderHttpClients,
     private val codexOAuthService: CodexOAuthService,
@@ -160,7 +158,6 @@ internal class BackendConversationRuntimeFactory(
             providerApiOverride = providerApiOverride,
             hookBudget = hookBudget,
             metrics = metrics,
-            fallbackModels = effectiveSettingsResolver.fallbackModels(key.userId),
             failureMemory = modelFailures,
             attachmentStorage = attachmentStorage,
             voiceInput = voice?.inputFor(executionScope, voiceMeta, persistedSession?.history.orEmpty() + initialMessages.messages),

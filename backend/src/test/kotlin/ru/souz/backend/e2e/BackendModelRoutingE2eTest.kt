@@ -134,7 +134,7 @@ class BackendModelRoutingE2eTest {
             assertSavedRoutes("Legacy", custom, "legacy-user-model answer" to custom, keyOwner)
 
             // A provider failure keeps the selected route in the execution record.
-            assertEquals("default-model answer" to "route-strong", turn("Fail over"))
+            assertEquals("default-model answer" to "explicit-fallback", turn("Fail over", requestModel = "explicit-fallback"))
         }
     }
 
@@ -239,6 +239,7 @@ class BackendModelRoutingE2eTest {
             "route-strong": {"connection":"router", "modelId":"strong-model"},
             "route-user": {"connection":"router", "modelId":"user-model"}
           },
+          "cascades": {"explicit-fallback":["route-strong","default-chat"]},
           "routing": {"simple": {"model":"route-lite"}, "complex": {"model":"route-strong"}}
         }"""
     }

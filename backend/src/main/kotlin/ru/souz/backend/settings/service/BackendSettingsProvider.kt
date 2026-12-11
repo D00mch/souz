@@ -9,9 +9,15 @@ import ru.souz.backend.config.loadNamedModels
 import ru.souz.backend.config.BackendConfigSource
 import ru.souz.backend.config.SystemBackendConfigSource
 import ru.souz.backend.common.BackendLlmSupport
-import ru.souz.backend.common.hasServerChatAccess
 import ru.souz.backend.common.supportsChatModel
-import ru.souz.backend.settings.repository.BackendServerPreferenceStore
+import ru.souz.backend.settings.repository.ACCESS
+import ru.souz.backend.settings.repository.ACCOUNT
+import ru.souz.backend.settings.repository.EXPIRY
+import ru.souz.backend.settings.repository.REFRESH
+import ru.souz.backend.settings.repository.REJECTED
+import ru.souz.backend.settings.repository.CodexOAuthStore
+import ru.souz.backend.settings.repository.fingerprint
+import ru.souz.db.CodexCredentials
 import ru.souz.db.DEFAULT_REQUEST_TIMEOUT_MILLIS
 import ru.souz.db.SettingsProvider
 import ru.souz.db.SUBAGENT_MODELS_JSON
@@ -25,9 +31,9 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 
 class BackendSettingsProvider(
-    private val preferenceStore: BackendServerPreferenceStore,
+    private val preferenceStore: CodexOAuthStore,
     private val source: BackendConfigSource = SystemBackendConfigSource,
-    namedModels: NamedLlmConfig = source.loadNamedModels(),
+    val namedModels: NamedLlmConfig = source.loadNamedModels(),
 ) : SettingsProvider {
     override val subagentTaskTimeout: Duration = source.value(SUBAGENT_TASK_TIMEOUT_MS, SUBAGENT_TASK_TIMEOUT_MS)?.let { value ->
         requireNotNull(value.trim().toLongOrNull()?.milliseconds?.takeIf { it.isPositive() && it.isFinite() }) {
@@ -39,8 +45,8 @@ class BackendSettingsProvider(
         source.value(SUBAGENT_MODELS_JSON, SUBAGENT_MODELS_JSON),
         BackendLlmSupport.chatProviders,
     ).also { legacy ->
-        require(legacy.keys.intersect(namedModels.models.keys).isEmpty()) { "SUBAGENT_MODELS_JSON IDs must not overlap named model selections." }
-    } + namedModels.subagentModels.associateWith { LlmProvider.OPENAI }
+        require(legacy.keys.intersect(namedModels.selectionNames).isEmpty()) { "SUBAGENT_MODELS_JSON IDs must not overlap named model selections." }
+    } + namedModels.subagentModels.associateWith(namedModels::providerForSelection)
 
     private val promptOverrides = mutableMapOf<Pair<AgentId, LLMModel>, String>()
 
@@ -97,21 +103,25 @@ class BackendSettingsProvider(
             }
         }
         ?: EmbeddingsModel.GigaEmbeddings
-    override var codexAccessToken: String?
-        get() = storedOrConfigured(CODEX_ACCESS_TOKEN)
-        set(value) = putOrTombstone(CODEX_ACCESS_TOKEN, value)
+    override var codexCredentials: CodexCredentials?
+        get() {
+            val state = preferenceStore.read()
+            val rejected = state[REJECTED]
+            if (rejected != null) {
+                if (rejected == deploymentFingerprint()) return null
+                if (!preferenceStore.clearRejection(rejected)) return codexCredentials
+            }
+            fun field(key: String): String? = (state[key] ?: configured(key))?.takeIf(String::isNotBlank)
+            return CodexCredentials(field(ACCESS) ?: return null, field(REFRESH) ?: return null,
+                field(ACCOUNT) ?: return null, field(EXPIRY)?.toLongOrNull() ?: return null)
+        }
+        set(value) = preferenceStore.replace(
+            if (value == null) mapOf(REJECTED to deploymentFingerprint())
+            else mapOf(ACCESS to value.accessToken, REFRESH to value.refreshToken,
+                ACCOUNT to value.accountId, EXPIRY to value.expiresAt.toString()),
+        )
 
-    override var codexRefreshToken: String?
-        get() = storedOrConfigured(CODEX_REFRESH_TOKEN)
-        set(value) = putOrTombstone(CODEX_REFRESH_TOKEN, value)
-
-    override var codexAccountId: String?
-        get() = storedOrConfigured(CODEX_ACCOUNT_ID)
-        set(value) = putOrTombstone(CODEX_ACCOUNT_ID, value)
-
-    override var codexExpiresAt: Long?
-        get() = storedOrConfigured(CODEX_EXPIRES_AT)?.toLongOrNull()
-        set(value) = putOrTombstone(CODEX_EXPIRES_AT, value?.toString())
+    private fun deploymentFingerprint() = fingerprint(configured(REFRESH).orEmpty())
 
     internal val configuredChatModel: LLMModel? = configured(GIGA_MODEL)
         ?.let(::findLLMModel)
@@ -146,43 +156,13 @@ class BackendSettingsProvider(
             ?.trim()
             ?.takeIf(String::isNotEmpty)
 
-    private fun storedOrConfigured(key: String): String? {
-        val rejectedRefreshToken = preferenceStore.get(CODEX_REJECTED_DEPLOY_REFRESH_TOKEN)
-        if (rejectedRefreshToken != null) {
-            if (configured(CODEX_REFRESH_TOKEN).orEmpty() == rejectedRefreshToken) return null
-            CODEX_CREDENTIAL_KEYS.forEach(preferenceStore::remove)
-            preferenceStore.remove(CODEX_REJECTED_DEPLOY_REFRESH_TOKEN)
-        }
-        return when (val stored = preferenceStore.get(key)) {
-            null -> configured(key)
-            "" -> null
-            else -> stored
-        }
-    }
-
-    private fun putOrTombstone(key: String, value: String?) {
-        if (value == null) {
-            // Persist the rejected deployment token first so an interrupted tombstone stays recoverable.
-            preferenceStore.put(CODEX_REJECTED_DEPLOY_REFRESH_TOKEN, configured(CODEX_REFRESH_TOKEN).orEmpty())
-            preferenceStore.put(key, "")
-        } else {
-            preferenceStore.put(key, value)
-            if (key == CODEX_ACCESS_TOKEN) preferenceStore.remove(CODEX_REJECTED_DEPLOY_REFRESH_TOKEN)
-        }
-    }
-
     private fun defaultLlmModel(): LLMModel = BackendLlmSupport.defaultModelOrder
-        .firstOrNull { supportsChatModel(it) && hasServerChatAccess(it.provider) }
+        .firstOrNull { supportsChatModel(it) && hasKey(it.provider) }
         ?: BackendLlmSupport.fallbackChatModel
 
     private companion object {
         const val OPENAI_BASE_URL = "OPENAI_BASE_URL"
         const val OPENAI_MODEL = "OPENAI_MODEL"
-        const val CODEX_ACCESS_TOKEN = "CODEX_ACCESS_TOKEN"
-        const val CODEX_REFRESH_TOKEN = "CODEX_REFRESH_TOKEN"
-        const val CODEX_ACCOUNT_ID = "CODEX_ACCOUNT_ID"
-        const val CODEX_EXPIRES_AT = "CODEX_EXPIRES_AT"
-        const val CODEX_REJECTED_DEPLOY_REFRESH_TOKEN = "CODEX_REJECTED_DEPLOY_REFRESH_TOKEN"
         const val APP_LANGUAGE = "APP_LANGUAGE"
         const val USE_FEW_SHOTS = "USE_FEW_SHOTS"
         const val USE_STREAMING = "USE_STREAMING"
@@ -197,12 +177,6 @@ class BackendSettingsProvider(
         const val TEMPERATURE = "TEMPERATURE"
         const val FORBIDDEN_FOLDERS = "FORBIDDEN_FOLDERS"
         const val EMBEDDINGS_MODEL = "EMBEDDINGS_MODEL"
-        val CODEX_CREDENTIAL_KEYS = listOf(
-            CODEX_ACCESS_TOKEN,
-            CODEX_REFRESH_TOKEN,
-            CODEX_ACCOUNT_ID,
-            CODEX_EXPIRES_AT,
-        )
         val DEFAULT_FORBIDDEN_FOLDERS = listOf(
             "~/Library/",
             "~/.bash_history",

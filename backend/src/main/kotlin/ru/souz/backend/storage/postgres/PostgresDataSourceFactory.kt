@@ -12,7 +12,7 @@ import ru.souz.skilloauth.impl.SkillOAuthMigrations
 import ru.souz.jobs.impl.JobMigrations
 
 object PostgresDataSourceFactory {
-    fun create(config: BackendPostgresConfig, registry: MeterRegistry? = null): HikariDataSource {
+    fun create(config: BackendPostgresConfig, registry: MeterRegistry? = null, masterKey: String? = null): HikariDataSource {
         val postgresConfig = config.validate()
         val schema = postgresConfig.schema.postgresIdentifier()
         val jdbcUrl = postgresConfig.jdbcUrl()
@@ -35,6 +35,7 @@ object PostgresDataSourceFactory {
             Flyway.configure()
                 .dataSource(dataSource)
                 .locations("classpath:db/migration")
+                .javaMigrations(V32__Codex_oauth_state(masterKey))
                 .defaultSchema(schema)
                 .schemas(schema)
                 .createSchemas(false)

@@ -19,6 +19,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.slf4j.LoggerFactory
+import ru.souz.db.CodexCredentials
 import ru.souz.db.SettingsProvider
 import ru.souz.llms.restJsonMapper
 import java.util.Base64
@@ -36,6 +37,7 @@ sealed interface CodexOAuthState {
 class CodexOAuthService(
     private val settingsProvider: SettingsProvider,
     private val client: HttpClient,
+    val endpoints: CodexEndpoints = CodexEndpoints.load(),
 ) {
 
     private val l = LoggerFactory.getLogger(CodexOAuthService::class.java)
@@ -50,7 +52,7 @@ class CodexOAuthService(
         _oauthState.value = CodexOAuthState.Idle
         try {
             // Step 1: request user code
-            val userCodeResponse = client.post(USERCODE_URL) {
+            val userCodeResponse = client.post(endpoints.deviceUserCodeUrl) {
                 timeout { requestTimeoutMillis = OAUTH_REQUEST_TIMEOUT_MILLIS }
                 contentType(ContentType.Application.Json)
                 setBody(mapOf("client_id" to CLIENT_ID))
@@ -79,7 +81,7 @@ class CodexOAuthService(
             var attempts = 0
             while (attempts < MAX_POLL_ATTEMPTS) {
                 attempts++
-                val pollResponse = client.post(TOKEN_POLL_URL) {
+                val pollResponse = client.post(endpoints.deviceTokenUrl) {
                     timeout { requestTimeoutMillis = OAUTH_REQUEST_TIMEOUT_MILLIS }
                     contentType(ContentType.Application.Json)
                     setBody(mapOf("device_auth_id" to deviceAuthId, "user_code" to userCode))
@@ -118,23 +120,17 @@ class CodexOAuthService(
         flowJob = scope.launch { startDeviceFlow() }
     }
 
-    /** Returns a valid access token, refreshing if needed. Thread-safe. */
-    suspend fun refreshTokenIfNeeded(): String = refreshMutex.withLock {
-        val expiresAt = settingsProvider.codexExpiresAt
-        val accessToken = settingsProvider.codexAccessToken
-        if (accessToken.isNullOrBlank()) error("Codex: not authenticated")
-        val needsRefresh = expiresAt != null &&
-            System.currentTimeMillis() / 1000 >= expiresAt - REFRESH_BUFFER_SECONDS
-        if (needsRefresh) refreshToken() else accessToken
+    suspend fun credentialsFor(endpoints: CodexEndpoints = this.endpoints): CodexCredentials = refreshMutex.withLock {
+        val current = settingsProvider.codexCredentials ?: error("Codex: not authenticated")
+        if (System.currentTimeMillis() / 1000 < current.expiresAt - REFRESH_BUFFER_SECONDS) current
+        else refreshToken(current, endpoints)
     }
 
-    private suspend fun refreshToken(): String {
-        val refreshToken = settingsProvider.codexRefreshToken
-            ?: error("Codex: refresh token is missing")
-        val body = "grant_type=refresh_token&refresh_token=${refreshToken.urlEncode()}" +
+    private suspend fun refreshToken(current: CodexCredentials, endpoints: CodexEndpoints): CodexCredentials {
+        val body = "grant_type=refresh_token&refresh_token=${current.refreshToken.urlEncode()}" +
             "&client_id=${CLIENT_ID.urlEncode()}&scope=openid%20profile%20email"
         val response = try {
-            client.post(OAUTH_TOKEN_URL) {
+            client.post(endpoints.oauthTokenUrl) {
                 timeout { requestTimeoutMillis = OAUTH_REQUEST_TIMEOUT_MILLIS }
                 contentType(ContentType.Application.FormUrlEncoded)
                 setBody(body)
@@ -147,18 +143,15 @@ class CodexOAuthService(
         }
         val text = response.bodyAsText()
         if (response.status.isSuccess()) {
-            return parseAndStoreTokens(text, fresh = false) ?: error("Codex: token refresh failed")
+            return parseAndStoreTokens(text, current) ?: error("Codex: token refresh failed")
         }
         // A reused/expired refresh token is terminal: clear the stored credential (null writes a
         // tombstone) so it reads as disconnected everywhere instead of retrying forever.
         if ("refresh_token_reused" in text || "invalid_grant" in text) {
-            settingsProvider.codexAccessToken = null
-            settingsProvider.codexRefreshToken = null
-            settingsProvider.codexAccountId = null
-            settingsProvider.codexExpiresAt = null
+            settingsProvider.codexCredentials = null
             _oauthState.value = CodexOAuthState.Error("Codex: re-authentication required")
         }
-        error("Codex: token refresh failed: ${response.status} $text")
+        error("Codex: token refresh failed: ${response.status}")
     }
 
     private suspend fun exchangeCodeForTokens(authorizationCode: String, codeVerifier: String) {
@@ -169,7 +162,7 @@ class CodexOAuthService(
             append("&client_id=${CLIENT_ID.urlEncode()}")
             append("&code_verifier=${codeVerifier.urlEncode()}")
         }
-        val response = client.post(OAUTH_TOKEN_URL) {
+        val response = client.post(endpoints.oauthTokenUrl) {
             timeout { requestTimeoutMillis = OAUTH_REQUEST_TIMEOUT_MILLIS }
             contentType(ContentType.Application.FormUrlEncoded)
             setBody(body)
@@ -180,19 +173,15 @@ class CodexOAuthService(
             return
         }
         val responseBody = response.bodyAsText()
-        if (refreshMutex.withLock { parseAndStoreTokens(responseBody, fresh = true) } == null) {
+        val saved = refreshMutex.withLock { parseAndStoreTokens(responseBody, null) }
+        if (saved == null) {
             _oauthState.value = CodexOAuthState.Error("Token exchange failed: missing required credentials")
             return
         }
-        _oauthState.value = CodexOAuthState.Success(accountId = settingsProvider.codexAccountId ?: "")
+        _oauthState.value = CodexOAuthState.Success(accountId = saved.accountId)
     }
 
-    /**
-     * Parses a token response, persists it, returns the access token. A [fresh] device-flow
-     * exchange requires an account id and refresh token; a refresh keeps either stored value
-     * when the response omits it.
-     */
-    private fun parseAndStoreTokens(responseBody: String, fresh: Boolean): String? {
+    private fun parseAndStoreTokens(responseBody: String, current: CodexCredentials?): CodexCredentials? {
         val data = runCatching { restJsonMapper.readValue<Map<String, Any>>(responseBody) }.getOrNull()
             ?: return null
         val accessToken = (data["access_token"] as? String)?.takeIf(String::isNotBlank) ?: return null
@@ -203,24 +192,13 @@ class CodexOAuthService(
             is String -> v.toLongOrNull() ?: 3600L
             else -> 3600L
         }
-        val accountId = extractAccountId(accessToken)
-        if (fresh && (accountId == null || rotatedRefreshToken == null)) return null
-        // Publish the access token only after every
-        // other credential field is durable, including when replacing an existing login.
-        if (fresh) settingsProvider.codexAccessToken = null
-        // The provider rotates and immediately invalidates the old refresh token, so persist the
-        // rotated one FIRST: if a later write (or the process) dies, we're left holding a usable
-        // refresh token rather than a fresh access token paired with an already-burned one.
-        if (rotatedRefreshToken != null && rotatedRefreshToken != settingsProvider.codexRefreshToken) {
-            settingsProvider.codexRefreshToken = rotatedRefreshToken
-            l.info("Codex: refresh token rotated and persisted")
-        }
-        if (!fresh) settingsProvider.codexAccessToken = accessToken
-        // On a fresh login accountId is non-null here; on a refresh, keep the stored one on a miss.
-        if (accountId != null) settingsProvider.codexAccountId = accountId
-        settingsProvider.codexExpiresAt = System.currentTimeMillis() / 1000 + expiresIn
-        if (fresh) settingsProvider.codexAccessToken = accessToken
-        return accessToken
+        val credentials = CodexCredentials(
+            accessToken, rotatedRefreshToken ?: current?.refreshToken ?: return null,
+            extractAccountId(accessToken) ?: current?.accountId ?: return null,
+            System.currentTimeMillis() / 1000 + expiresIn,
+        )
+        settingsProvider.codexCredentials = credentials
+        return credentials
     }
 
     private fun extractAccountId(jwt: String): String? {
@@ -244,9 +222,6 @@ class CodexOAuthService(
     companion object {
         const val CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
         private const val ISSUER = "https://auth.openai.com"
-        private const val USERCODE_URL = "$ISSUER/api/accounts/deviceauth/usercode"
-        private const val TOKEN_POLL_URL = "$ISSUER/api/accounts/deviceauth/token"
-        private const val OAUTH_TOKEN_URL = "$ISSUER/oauth/token"
         private const val REDIRECT_URI = "$ISSUER/deviceauth/callback"
         private const val VERIFY_URL = "https://auth.openai.com/codex/device"
         private const val MAX_POLL_ATTEMPTS = 60

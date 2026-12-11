@@ -14,8 +14,7 @@ class StoredProviderCredentialResolver(
         provider: LlmProvider,
     ): ResolvedProviderCredential? {
         if (provider == LlmProvider.CODEX) {
-            return baseSettingsProvider.codexAccessToken
-                .takeIf { baseSettingsProvider.hasCompleteCodexOAuthCredentials() }
+            return baseSettingsProvider.codexCredentials?.accessToken
                 ?.let { accessToken ->
                     ResolvedProviderCredential(
                         provider = provider,

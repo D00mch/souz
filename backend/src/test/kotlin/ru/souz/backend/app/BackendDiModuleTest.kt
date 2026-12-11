@@ -54,13 +54,13 @@ import ru.souz.backend.memory.hindsight.HistoryMemoryDocument
 import ru.souz.backend.e2e.fields
 import ru.souz.backend.e2e.withMemoryLogs
 import ru.souz.backend.metrics.BackendMetrics
-import ru.souz.backend.settings.repository.BackendServerPreferenceStore
+import ru.souz.backend.settings.repository.CodexOAuthStore
 import ru.souz.backend.settings.repository.UserSettingsRepository
 import ru.souz.backend.settings.service.BackendSettingsProvider
 import ru.souz.backend.storage.postgres.PostgresAgentEventRepository
 import ru.souz.backend.storage.postgres.PostgresAgentExecutionRepository
 import ru.souz.backend.storage.postgres.PostgresAgentStateRepository
-import ru.souz.backend.storage.postgres.PostgresBackendServerPreferenceStore
+import ru.souz.backend.storage.postgres.PostgresCodexOAuthStore
 import ru.souz.backend.storage.postgres.PostgresChatRepository
 import ru.souz.backend.storage.postgres.PostgresConversationKnowledgeStore
 import ru.souz.backend.storage.postgres.PostgresMessageRepository
@@ -260,7 +260,7 @@ class BackendDiModuleTest {
             assertIs<PostgresJobService>(di.direct.instance<JobService>())
             assertSame(di.direct.instance<JobService>(), di.direct.instance<PostgresJobService>())
             assertNotNull(di.direct.instance<BackendMetrics>().registry.find("souz.jobs.oldest.due").gauge())
-            assertIs<PostgresBackendServerPreferenceStore>(di.direct.instance<BackendServerPreferenceStore>())
+            assertIs<PostgresCodexOAuthStore>(di.direct.instance<CodexOAuthStore>())
             assertIs<BackendSettingsProvider>(di.direct.instance<ru.souz.db.SettingsProvider>())
             assertIs<UserProviderKeyService>(di.direct.instance<UserProviderKeyService>())
             assertIs<ExecutionQuotaManager>(di.direct.instance<ExecutionQuotaManager>())

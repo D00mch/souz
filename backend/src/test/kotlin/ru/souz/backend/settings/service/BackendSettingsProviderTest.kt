@@ -12,8 +12,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import ru.souz.backend.config.BackendConfigSource
-import ru.souz.backend.llm.hasCompleteCodexOAuthCredentials
-import ru.souz.backend.settings.repository.BackendServerPreferenceStore
+import ru.souz.backend.settings.repository.CodexOAuthStore
 import ru.souz.llms.LLMModel
 import ru.souz.llms.LlmProvider
 import ru.souz.db.SUBAGENT_MODELS_JSON
@@ -67,7 +66,7 @@ class BackendSettingsProviderTest {
         val valid = NAMED_LLM_CONFIG.replace("\"modelId\":\"shared-model\"", """"modelId":"shared-model","parameters":{"top_p":0.8}"""
         ).replace("\"models\":", """"reasoningEfforts":{"${LLMModel.CodexGpt56Sol.name}":"low"},"models":""")
         withNamedLlmConfig(valid) { source ->
-            val settings = BackendSettingsProvider(MapBackendServerPreferenceStore(), source)
+            val settings = BackendSettingsProvider(TestCodexOAuthStore(), source)
             assertEquals(setOf("test-chat", "tv-agent"), source.loadNamedModels().models.keys)
             assertEquals(mapOf("tv-agent" to LlmProvider.OPENAI), settings.subagentModels)
             assertEquals("https://router.test/v1", settings.openaiSummarizationBaseUrl)
@@ -79,7 +78,7 @@ class BackendSettingsProviderTest {
         withNamedLlmConfig { source -> assertNull(source.loadNamedModels().models.getValue("test-chat").parameters) }
         for (port in listOf(1, 65535)) {
             withNamedLlmConfig(valid.replace("router.test/v1", "router.test:$port/v1")) { source ->
-                val settings = BackendSettingsProvider(MapBackendServerPreferenceStore(), source)
+                val settings = BackendSettingsProvider(TestCodexOAuthStore(), source)
                 assertEquals("https://router.test:$port/v1", settings.openaiSummarizationBaseUrl)
             }
         }
@@ -108,7 +107,7 @@ class BackendSettingsProviderTest {
             valid.replace("\"low\"", "\"low\",\"${LLMModel.CodexGpt56Sol.alias}\":\"high\""),
         ).forEach { json ->
             withNamedLlmConfig(json) { source ->
-                assertFailsWith<Exception> { BackendSettingsProvider(MapBackendServerPreferenceStore(), source) }
+                assertFailsWith<Exception> { BackendSettingsProvider(TestCodexOAuthStore(), source) }
             }
         }
     }
@@ -136,7 +135,7 @@ class BackendSettingsProviderTest {
     fun `named model names cannot collide with legacy routing`() {
         for ((key, value) in mapOf("OPENAI_MODEL" to " test-chat ", SUBAGENT_MODELS_JSON to """{"OPENAI":["tv-agent"]}""")) {
             withNamedLlmConfig(environment = mapOf(key to value)) { source ->
-                assertFailsWith<IllegalArgumentException> { BackendSettingsProvider(MapBackendServerPreferenceStore(), source) }
+                assertFailsWith<IllegalArgumentException> { BackendSettingsProvider(TestCodexOAuthStore(), source) }
             }
         }
     }
@@ -157,7 +156,7 @@ class BackendSettingsProviderTest {
 
     @Test
     fun `codex oauth values use postgres store before deploy config`() {
-        val store = MapBackendServerPreferenceStore()
+        val store = TestCodexOAuthStore()
         val provider = provider(
             store = store,
             env = mapOf(
@@ -168,18 +167,11 @@ class BackendSettingsProviderTest {
             ),
         )
 
-        assertEquals("env-access", provider.codexAccessToken)
-        assertTrue(provider.hasCompleteCodexOAuthCredentials())
-
-        provider.codexAccessToken = "stored-access"
-
-        assertEquals("stored-access", store.values.getValue("CODEX_ACCESS_TOKEN"))
-        assertEquals("stored-access", provider.codexAccessToken)
-
-        provider.codexAccessToken = null
-
-        assertEquals("", store.values.getValue("CODEX_ACCESS_TOKEN"))
-        assertNull(provider.codexAccessToken)
+        assertEquals("env-access", provider.codexCredentials?.accessToken)
+        provider.codexCredentials = ru.souz.db.CodexCredentials("stored-access", "rotated", "account", 42)
+        assertEquals("rotated", provider.codexCredentials?.refreshToken)
+        provider.codexCredentials = null
+        assertNull(provider.codexCredentials)
     }
 
     @Test
@@ -215,7 +207,7 @@ class BackendSettingsProviderTest {
     }
 
     private fun provider(
-        store: MapBackendServerPreferenceStore = MapBackendServerPreferenceStore(),
+        store: TestCodexOAuthStore = TestCodexOAuthStore(),
         env: Map<String, String> = emptyMap(),
         properties: Map<String, String> = emptyMap(),
     ): BackendSettingsProvider =
@@ -234,16 +226,18 @@ internal class MapBackendConfigSource(
     override fun property(key: String): String? = properties[key]
 }
 
-internal class MapBackendServerPreferenceStore : BackendServerPreferenceStore {
-    val values = mutableMapOf<String, String>()
-
-    override fun get(key: String): String? = values[key]
-
-    override fun put(key: String, value: String) {
-        values[key] = value
+internal class TestCodexOAuthStore : CodexOAuthStore {
+    private var state = emptyMap<String, String>()
+    var reads = 0
+        private set
+    override fun read(): Map<String, String> {
+        reads++
+        return state
     }
-
-    override fun remove(key: String) {
-        values.remove(key)
+    override fun replace(state: Map<String, String>) { this.state = state }
+    override fun clearRejection(fingerprint: String): Boolean {
+        if (state[ru.souz.backend.settings.repository.REJECTED] != fingerprint) return false
+        state = emptyMap()
+        return true
     }
 }
