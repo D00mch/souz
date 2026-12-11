@@ -8,7 +8,7 @@ import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.*
 import io.ktor.utils.io.readRemaining
 import java.net.URI
-import javax.sql.DataSource
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.io.readByteArray
@@ -49,7 +49,6 @@ internal class AttachmentVoice(
     private val access: BackendAttachmentAccess,
     private val sandboxes: ToolInvocationRuntimeSandboxResolver,
     private val client: HttpClient,
-    private val dataSource: DataSource,
     private val hooks: HookStore,
     private val quotas: ExecutionQuotaManager,
 ) {
@@ -70,28 +69,25 @@ internal class AttachmentVoice(
         if (mode == Transcription.CACHED) return@safeVoice null
         val apiKey = voice.sttKey ?: throw AttachmentException("attachment_stt_unconfigured")
         if (source.sizeBytes > config.maxFileBytes) throw AttachmentException("attachment_too_large")
-        claim(meta, "$key:$mode")
-        val prepared = access.prepare(meta, fileId)
-        val wav = speechWav(sandboxes.resolve(meta), prepared.path)
-        val bytes = post(meta, voice.sttEndpoint, 180_000, 1_000_000, setOf("application/json")) {
-            bearerAuth(apiKey)
-            setBody(MultiPartFormDataContent(formData {
-                append("model", voice.sttModel)
-                append("file", wav, Headers.build {
-                    append(HttpHeaders.ContentType, "audio/wav")
-                    append(HttpHeaders.ContentDisposition, "filename=\"speech.wav\"")
-                })
-            }))
-        }
-        val text = restJsonMapper.readTree(bytes)?.get("text")?.textValue()?.trim()?.takeIf { it.isNotEmpty() }
-            ?: throw AttachmentException("attachment_transcript_empty")
-        try {
-            storage.save(meta.userId, key, "transcript.txt", text.byteInputStream())
-            text
-        } catch (error: AttachmentException) {
-            // Different executions can finish STT concurrently. The first saved transcript is authoritative.
-            if (error.code != "attachment_idempotency_conflict") throw error
-            storage.find(meta.userId, key)?.let { storage.read(it).decodeToString() } ?: throw error
+        quotas.withSpeechPermit(meta.userId) {
+            val file = saveSpeech(meta, key, "$key:$mode", "transcript.txt", 1_000_000) {
+                val prepared = access.prepare(meta, fileId)
+                val wav = speechWav(sandboxes.resolve(meta), prepared.path)
+                val bytes = post(voice.sttEndpoint, 180_000, 1_000_000, setOf("application/json")) {
+                    bearerAuth(apiKey)
+                    setBody(MultiPartFormDataContent(formData {
+                        append("model", voice.sttModel)
+                        append("file", wav, Headers.build {
+                            append(HttpHeaders.ContentType, "audio/wav")
+                            append(HttpHeaders.ContentDisposition, "filename=\"speech.wav\"")
+                        })
+                    }))
+                }
+                val text = restJsonMapper.readTree(bytes)?.get("text")?.textValue()?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: throw AttachmentException("attachment_transcript_empty")
+                text.toByteArray()
+            }
+            storage.read(file).decodeToString()
         }
     }
 
@@ -104,39 +100,40 @@ internal class AttachmentVoice(
         val fingerprint = "tts:${endpoint.sha256Hex()}:${body.sha256Hex()}"
         val key = "${meta.requestId ?: throw AttachmentException("attachment_execution_required")}:$fingerprint"
         storage.find(meta.userId, key)?.let { return@safeVoice it.toContent(FilePresentation.voice) }
-        claim(meta, fingerprint)
-        val bytes = post(meta, endpoint, 75_000, config.maxFileBytes, setOf("audio/ogg", "application/ogg", "audio/opus")) {
-            contentType(ContentType.Application.Json)
-            setBody(body)
+        quotas.withSpeechPermit(meta.userId) {
+            saveSpeech(meta, key, fingerprint, "voice.ogg", config.maxFileBytes) {
+                val bytes = post(endpoint, 75_000, config.maxFileBytes, setOf("audio/ogg", "application/ogg", "audio/opus")) {
+                    contentType(ContentType.Application.Json)
+                    setBody(body)
+                }
+                if (!isCompleteOpusStream(bytes)) throw AttachmentException("attachment_tts_invalid_audio")
+                bytes
+            }.toContent(FilePresentation.voice)
         }
-        if (!isCompleteOpusStream(bytes)) throw AttachmentException("attachment_tts_invalid_audio")
-        storage.save(meta.userId, key, "voice.ogg", bytes.inputStream()).toContent(FilePresentation.voice)
     }
 
-    private suspend fun claim(meta: ToolInvocationMeta, key: String) {
-        if (!dataSource.claimMediaAttempt(meta, key)) throw AttachmentException("attachment_media_previously_attempted")
+    private suspend fun saveSpeech(meta: ToolInvocationMeta, key: String, fingerprint: String, name: String,
+        limit: Int, generate: suspend () -> ByteArray): StoredAttachment {
+        val execution = meta.requestId ?: throw AttachmentException("attachment_execution_required")
+        return storage.saveGeneratedSpeech(meta.userId, key, UUID.fromString(execution), fingerprint, name, limit) {
+            hooks.budgetFor(meta.userId, meta.requestId)?.reserveCall()
+            generate()
+        }
     }
 
     private suspend fun post(
-        meta: ToolInvocationMeta, endpoint: String, deadlineMs: Long, limit: Int, types: Set<String>,
+        endpoint: String, deadlineMs: Long, limit: Int, types: Set<String>,
         configure: HttpRequestBuilder.() -> Unit,
-    ): ByteArray = quotas.withExecutionPermit(meta.userId) {
-        quotas.withProviderPermit(LlmProvider.OPENAI) {
-            quotas.checkRequestRate(meta.userId)
-            quotas.checkTokenQuota(meta.userId)
-            hooks.budgetFor(meta.userId, meta.requestId)?.reserveCall()
-            client.preparePost(endpoint) {
-                timeout { requestTimeoutMillis = deadlineMs }
-                configure()
-            }.execute { response ->
-                if (!response.status.isSuccess()) throw AttachmentException("attachment_media_http_${response.status.value}")
-                if (response.contentType()?.withoutParameters()?.toString()?.lowercase() !in types) {
-                    throw AttachmentException("attachment_media_invalid_type")
-                }
-                response.bodyAsChannel().readRemaining(limit + 1L).use { it.readByteArray() }.also {
-                    if (it.size > limit) throw AttachmentException("attachment_too_large")
-                }
-            }
+    ): ByteArray = client.preparePost(endpoint) {
+        timeout { requestTimeoutMillis = deadlineMs }
+        configure()
+    }.execute { response ->
+        if (!response.status.isSuccess()) throw AttachmentException("attachment_media_http_${response.status.value}")
+        if (response.contentType()?.withoutParameters()?.toString()?.lowercase() !in types) {
+            throw AttachmentException("attachment_media_invalid_type")
+        }
+        response.bodyAsChannel().readRemaining(limit + 1L).use { it.readByteArray() }.also {
+            if (it.size > limit) throw AttachmentException("attachment_too_large")
         }
     }
 }

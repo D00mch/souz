@@ -373,7 +373,7 @@ class BackendHooksE2eTest {
         val llm = E2eLlmApi().apply { requestSkill("ListActiveChannels", emptyMap()); pauseUntilReleased() }
         val orion = MockEngine { respond("", HttpStatusCode.BadRequest) }
         val http = HttpClient(orion) { providerHttpClientDefaults() }
-        val attachments = AttachmentMinio.config(voice = AttachmentVoiceConfig(ttsEndpoint = "http://orion/speech"))
+        val attachments = AttachmentMinio.config(voice = AttachmentVoiceConfig(sttKey = "fixture", ttsEndpoint = "http://orion/speech"))
         runHooks(HookConfig(setOf(owner), queuePerHook = 2, llmCallsPerEvent = 1, llmCallsPerUserPerDay = 2), llm,
             attachments = attachments, providerClients = ProviderHttpClients(http, http, mcp = http)) {
             setupOwner()
@@ -385,6 +385,11 @@ class BackendHooksE2eTest {
                 val chat = awaitStatus(first, "running")["execution"]["chatId"].asText()
                 assertEquals("hook_execution_llm_limit", assertFailsWith<AttachmentException> {
                     backend.attachmentVoice.synthesize(ToolInvocationMeta(owner, chat, first), "hello")
+                }.code)
+                val audio = checkNotNull(javaClass.getResource("/attachments/stereo-silence.ogg")).readBytes()
+                val source = backend.attachmentStorage.save(owner, "hook-audio", "voice.ogg", audio.inputStream())
+                assertEquals("hook_execution_llm_limit", assertFailsWith<AttachmentException> {
+                    backend.attachmentVoice.transcribe(ToolInvocationMeta(owner, chat, first), source.id.toString())
                 }.code)
                 assertTrue(orion.requestHistory.isEmpty())
             } finally {
