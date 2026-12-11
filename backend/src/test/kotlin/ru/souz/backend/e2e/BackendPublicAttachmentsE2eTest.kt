@@ -8,9 +8,6 @@ import io.ktor.websocket.Frame
 import java.time.Instant
 import java.nio.file.Files
 import java.nio.file.Path
-import ru.souz.runtime.sandbox.DefaultRuntimeSandboxFactory
-import ru.souz.runtime.sandbox.RuntimeSandboxModeResolver
-import ru.souz.runtime.sandbox.docker.DockerRuntimeSandbox
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
 import kotlin.test.Test
@@ -48,13 +45,7 @@ class BackendPublicAttachmentsE2eTest {
         val replyReady = CompletableDeferred<Unit>()
         val finishReply = CompletableDeferred<Unit>()
         try {
-            backendE2eTest("ws_file_roundtrip", attachments = config, clock = clock, sandboxFactory = { settings ->
-                DefaultRuntimeSandboxFactory(settings, RuntimeSandboxModeResolver { "docker" }, dockerHostRoot = root, preparedAttachmentsEnabled = true,
-                    dockerSandboxCreator = { scope, hostRoot, image, name, attachments ->
-                        DockerRuntimeSandbox(scope, hostRoot, image, name, autoStart = false, preparedAttachments = attachments)
-                    },
-                )
-            }, llm = E2eLlmApi { request ->
+            backendE2eTest("ws_file_roundtrip", attachments = config, clock = clock, sandboxFactory = dockerSandboxes(root), llm = E2eLlmApi { request ->
                 if (request.messages.last().role == LLMMessageRole.function) {
                     replyReady.complete(Unit)
                     finishReply.await()
@@ -301,13 +292,4 @@ class BackendPublicAttachmentsE2eTest {
             assertEquals(1, messages.count { it["role"].asText() == "user" })
         }
     }
-}
-
-private fun attachmentFrame(chat: String, user: String, request: String, keys: List<String>, text: String? = null,
-    thread: String? = null): String {
-    val frame = restJsonMapper.readTree(messageFrame(chat, user, request, thread)) as ObjectNode
-    val payload = frame["payload"] as ObjectNode
-    if (text == null) payload.remove("content") else (payload["content"] as ObjectNode).put("text", text)
-    payload.putArray("attachments").also { files -> keys.forEach { files.addObject().put("objectKey", it).put("name", "report.md") } }
-    return frame.toString()
 }

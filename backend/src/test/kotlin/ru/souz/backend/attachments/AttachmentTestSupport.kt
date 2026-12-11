@@ -39,12 +39,13 @@ internal object AttachmentMinio {
         return file
     }
 
-    fun config(saveBudget: AttachmentSaveBudget = AttachmentSaveBudget(), maxConcurrentUploads: Int = 16): AttachmentStorageConfig {
+    fun config(saveBudget: AttachmentSaveBudget = AttachmentSaveBudget(), maxConcurrentUploads: Int = 16,
+        voice: AttachmentVoiceConfig = AttachmentVoiceConfig(), maxFileBytes: Int = 20_000_000): AttachmentStorageConfig {
         val id = UUID.randomUUID().toString()
         return AttachmentStorageConfig(
             endpoint = "http://${server.host}:${server.firstMappedPort}", bucket = "attachments-$id",
             accessKey = "user-$id", secretKey = "attachment-user-secret",
-            saveBudget = saveBudget,
+            saveBudget = saveBudget, voice = voice, maxFileBytes = maxFileBytes,
             maxConcurrentUploads = maxConcurrentUploads,
         ).also(::provision)
     }

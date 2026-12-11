@@ -9,6 +9,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
+import ru.souz.agent.spi.ChatInputPreparation
 import ru.souz.backend.app.BackendProviderRetryPolicy
 import ru.souz.backend.common.BackendLlmSupport
 import ru.souz.backend.hooks.HookLlmBudget
@@ -35,6 +36,7 @@ import ru.souz.llms.resolveEmbeddingsModel
 import ru.souz.llms.http.ProviderHttpClients
 import ru.souz.llms.openai.OpenAICompatibleChatAPI
 import ru.souz.backend.attachments.AttachmentStorage
+import ru.souz.backend.attachments.VoiceAttachmentInput
 import ru.souz.llms.exceedsContextBudget
 import ru.souz.llms.LLMMessageRole
 import ru.souz.llms.runtime.VisionGateway
@@ -58,7 +60,8 @@ internal class BackendExecutionLlmChatApi(
     private val failureMemory: ModelFailureMemory = ModelFailureMemory(),
     private val attachmentStorage: AttachmentStorage? = null,
     private val visionModel: String? = null,
-) : LLMChatAPI {
+    private val voiceInput: VoiceAttachmentInput? = null,
+) : LLMChatAPI, ChatInputPreparation {
     private val providerStateMutex = Mutex()
     private val credentials = mutableMapOf<LlmProvider, ResolvedProviderCredential?>()
     private val providerApis = mutableMapOf<Pair<LlmProvider, NamedLlmModel?>, LLMChatAPI>()
@@ -97,6 +100,8 @@ internal class BackendExecutionLlmChatApi(
         if (visionModel == null) route else route.copy(
             request = route.request.withAttachmentImages(userId, attachmentStorage, visionGateway, settingsProvider.contextSize),
         )
+
+    override suspend fun prepareInput(request: LLMRequest.Chat): LLMRequest.Chat = voiceInput?.prepare(request) ?: request
 
     override suspend fun message(body: LLMRequest.Chat): LLMResponse.Chat {
         val summarizationModel = settingsProvider.openaiSummarizationModel

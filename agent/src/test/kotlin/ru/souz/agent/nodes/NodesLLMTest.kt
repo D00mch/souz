@@ -38,6 +38,7 @@ import ru.souz.agent.state.AgentContext
 import ru.souz.agent.spi.AgentSettingsProvider
 import ru.souz.agent.spi.ModelRouting
 import ru.souz.agent.spi.RoutedModel
+import ru.souz.agent.spi.ChatInputPreparation
 import ru.souz.agent.spi.TaskClassification
 import ru.souz.agent.spi.TaskComplexityClassifier
 import ru.souz.agent.state.AgentSettings
@@ -78,6 +79,30 @@ class NodesLLMTest {
             assertEquals(expected.takeLast(limit - 1) + files[1], again[1].files)
             assertEquals(active, again.last())
         }
+    }
+
+    @Test
+    fun `projected transcript can trigger compaction and stays out of history`() = runTest {
+        val calls = mutableListOf<LLMRequest.Chat>()
+        val provider = mockk<LLMChatAPI> {
+            coEvery { message(capture(calls)) } returnsMany listOf(block(0, "summary"), block(0, "answer"))
+        }
+        val file = FileContent("voice", "voice.ogg", "audio/ogg", 100)
+        val transcript = "spoken ".repeat(9000)
+        val api = object : LLMChatAPI by provider, ChatInputPreparation {
+            override suspend fun prepareInput(request: LLMRequest.Chat) = request.copy(messages = request.messages.map {
+                if (it.role == LLMMessageRole.user && file in it.files) it.copy(content = it.content + transcript) else it
+            })
+        }
+        val previous = LLMRequest.Message(LLMMessageRole.user, "caption", files = listOf(file))
+        val current = LLMRequest.Message(LLMMessageRole.user, "reply ".repeat(3000))
+        val nodes = NodesLLM(api, mockk(relaxed = true))
+        val result = nodes.chat().execute(context(listOf(previous, current), activeExchangeStartIndex = 1),
+            GraphRuntime(retryPolicy = RetryPolicy(), maxSteps = 10))
+        assertEquals(listOf(true, false), calls.map { it.isSummarization })
+        assertTrue(calls.first().messages.any { transcript in it.content })
+        assertTrue(result.history.none { transcript in it.content })
+        assertTrue(result.history.any { file in it.files && "summary" in it.content })
     }
 
     @Test

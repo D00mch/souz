@@ -1,11 +1,9 @@
 package ru.souz.backend.attachments
 
-import java.util.UUID
 import javax.sql.DataSource
 import kotlinx.coroutines.CancellationException
 import org.slf4j.LoggerFactory
 import ru.souz.backend.crypto.sha256Hex
-import ru.souz.backend.storage.postgres.write
 import ru.souz.llms.*
 import ru.souz.llms.runtime.*
 
@@ -38,21 +36,7 @@ internal class ImageGeneration(
         storage.find(meta.userId, key)?.let { return it.toContent(FilePresentation.image) }
         // Decode within the shared raster budget before claiming a paid attempt; retain order and original bytes.
         val images = sources.map { ImageSource.read(storage.read(it)) }
-        val claimed = dataSource.write(networkTimeoutMillis = 15_000) { connection ->
-            connection.prepareStatement(
-                """
-                    insert into image_generation_attempts(user_id, execution_id, fingerprint) values (?, ?, ?)
-                    on conflict do nothing
-                """.trimIndent(),
-            ).use {
-                it.queryTimeout = 10
-                it.setString(1, meta.userId)
-                it.setObject(2, UUID.fromString(execution))
-                it.setString(3, fingerprint)
-                it.executeUpdate() == 1
-            }
-        }
-        if (!claimed) throw AttachmentException("image_previously_attempted")
+        if (!dataSource.claimMediaAttempt(meta, fingerprint)) throw AttachmentException("image_previously_attempted")
         val image = gateway.generate(ImageGenerationInput(prompt.trim(), images = images)).image
         return storage.save(
             meta.userId,
