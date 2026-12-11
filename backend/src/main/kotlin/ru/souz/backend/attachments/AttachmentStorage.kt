@@ -102,11 +102,12 @@ class AttachmentStorage(
 
     /** Reserve the maximum output and paid receipt together before invoking the provider. */
     internal suspend fun saveGeneratedImage(userId: String, sourceKey: String, executionId: UUID, fingerprint: String,
-        generate: suspend () -> ImageSource): StoredAttachment = transfers.withPermit {
+        generate: suspend () -> ImageSource): StoredAttachment {
         val reserved = repository.reservePaidOutput(userId, sourceKey, executionId, fingerprint,
             minOf(ImageSource.MAX_BYTES, config.maxFileBytes), clock.instant(), config, "image_previously_attempted")
+        // Image projection admission bounds retained output; never hold a transfer while waiting for provider admission.
         val image = generate()
-        saveReservedImage(reserved, "image", image.bytes, image.mimeType)
+        return transfers.withPermit { saveReservedImage(reserved, "image", image.bytes, image.mimeType) }
     }
 
     /** Speech attempts reserve independently; only successful output publishes the shared cache key. */

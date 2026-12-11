@@ -199,8 +199,7 @@ fun backendDiModule(
         bindSingleton { AttachmentCleanupWorker(instance()) }
         bindSingleton { PreparedAttachmentWorkspace(instance<HikariDataSource>(), instance(), instance(), instance()) }
         bindSingleton { BackendAttachmentAccess(instance(), instance(), instance()) }
-        bindSingleton { AttachmentVoice(config, instance(), instance(), instance(), instance<ProviderHttpClients>().standard,
-            instance(), instance()) }
+        bindSingleton { AttachmentVoice(config, instance(), instance(), instance(), instance(), instance(), instance()) }
         bindSingleton { ImageGeneration(instance(), instance()) }
         bindSingleton { ClientImages(instance()) }
     }

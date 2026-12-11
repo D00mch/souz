@@ -10,11 +10,71 @@ import kotlinx.coroutines.*
 import ru.souz.backend.app.BackendLlmLimits
 import ru.souz.backend.attachments.*
 import ru.souz.backend.llm.quota.QuotaExceededException
+import ru.souz.llms.LlmProvider
 import ru.souz.llms.ToolInvocationMeta
 import ru.souz.llms.http.ProviderHttpClients
+import ru.souz.llms.runtime.GeneratedImage
+import ru.souz.llms.runtime.ImageGenerationGateway
+import ru.souz.llms.runtime.ImageSource
 
 class BackendSpeechAdmissionE2eTest {
     private val opus = checkNotNull(javaClass.getResource("/attachments/stereo-silence.ogg")).readBytes()
+
+    @Test
+    fun `image admission leaves the transfer slot free for speech completion`() {
+        for (perUser in listOf(true, false)) {
+            val speechEntered = CompletableDeferred<Unit>()
+            val releaseSpeech = CompletableDeferred<Unit>()
+            val http = HttpClient(MockEngine {
+                speechEntered.complete(Unit)
+                releaseSpeech.await()
+                respond(opus, headers = headersOf(HttpHeaders.ContentType, "audio/ogg"))
+            })
+            backendE2eTest("speech_image_admission",
+                attachments = AttachmentMinio.config(maxConcurrentUploads = 1,
+                    voice = AttachmentVoiceConfig(ttsEndpoint = "http://orion/speech")),
+                llmLimits = BackendLlmLimits(perUserConcurrentExecutions = if (perUser) 1 else 4,
+                    globalProviderConcurrency = if (perUser) 4 else 1),
+                providerClients = ProviderHttpClients(http, http, mcp = http)) {
+                val meta = speechMeta(UUID.randomUUID().toString())
+                val imageMeta = if (perUser) meta else speechMeta(UUID.randomUUID().toString())
+                coroutineScope {
+                    val speech = async { backend.attachmentVoice.synthesize(meta, "hello") }
+                    withTimeout(5_000) { speechEntered.await() }
+                    val imageWaiting = CompletableDeferred<Unit>()
+                    val image = async {
+                        backend.imageGeneration.generate(imageMeta, "draw", emptyList(), "fixture",
+                            ImageGenerationGateway {
+                                imageWaiting.complete(Unit)
+                                backend.executionQuotas.withExecutionPermit(imageMeta.userId) {
+                                    backend.executionQuotas.withProviderPermit(LlmProvider.OPENAI) {
+                                        GeneratedImage(ImageSource.read(attachmentPng), "OPENAI")
+                                    }
+                                }
+                            })
+                    }
+                    try {
+                        withTimeout(5_000) {
+                            imageWaiting.await()
+                            // The image is waiting on speech's owner/provider permit, after reserving its paid output.
+                            assertFalse(image.isCompleted)
+                            val probe = backend.attachmentStorage.save(meta.userId, "probe", "probe.txt", "probe".byteInputStream())
+                            assertEquals("probe", backend.attachmentStorage.read(meta.userId, probe.id).decodeToString())
+                            releaseSpeech.complete(Unit)
+                            val audio = speech.await()
+                            val pixels = image.await()
+                            assertContentEquals(opus, backend.attachmentStorage.read(meta.userId, UUID.fromString(audio.fileId)))
+                            assertContentEquals(attachmentPng, backend.attachmentStorage.read(imageMeta.userId, UUID.fromString(pixels.fileId)))
+                        }
+                    } finally {
+                        releaseSpeech.complete(Unit)
+                        speech.cancelAndJoin()
+                        image.cancelAndJoin()
+                    }
+                }
+            }
+        }
+    }
 
     @Test
     fun `owner and global output byte and count quotas reject both speech routes without spending the attempt`() {

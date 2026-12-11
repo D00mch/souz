@@ -19,6 +19,7 @@ import ru.souz.backend.http.BackendV1Exception
 import ru.souz.backend.llm.quota.ExecutionQuotaManager
 import ru.souz.backend.llm.quota.QuotaExceededException
 import ru.souz.llms.*
+import ru.souz.llms.http.ProviderHttpClients
 import ru.souz.runtime.sandbox.RuntimeSandboxFactory
 
 class AttachmentVoiceConfig(
@@ -48,7 +49,7 @@ internal class AttachmentVoice(
     private val storage: AttachmentStorage,
     private val workspace: PreparedAttachmentWorkspace,
     private val sandboxes: RuntimeSandboxFactory,
-    private val client: HttpClient,
+    private val clients: ProviderHttpClients,
     private val hooks: HookStore,
     private val quotas: ExecutionQuotaManager,
 ) {
@@ -75,7 +76,7 @@ internal class AttachmentVoice(
                     val prepared = workspace.prepare(source) { storage.read(source) }
                     speechWav(sandbox, prepared.path)
                 }
-                val bytes = post(voice.sttEndpoint, 180_000, 1_000_000, setOf("application/json")) {
+                val bytes = post(clients.openAi, voice.sttEndpoint, 180_000, 1_000_000, setOf("application/json")) {
                     bearerAuth(apiKey)
                     setBody(MultiPartFormDataContent(formData {
                         append("model", voice.sttModel)
@@ -104,7 +105,7 @@ internal class AttachmentVoice(
         storage.find(meta.userId, key)?.let { return@safeVoice it.toContent(FilePresentation.voice) }
         quotas.withSpeechPermit(meta.userId) {
             saveSpeech(meta, key, fingerprint, "voice.ogg", config.maxFileBytes) {
-                val bytes = post(endpoint, 75_000, config.maxFileBytes, setOf("audio/ogg", "application/ogg", "audio/opus")) {
+                val bytes = post(clients.standard, endpoint, 75_000, config.maxFileBytes, setOf("audio/ogg", "application/ogg", "audio/opus")) {
                     contentType(ContentType.Application.Json)
                     setBody(body)
                 }
@@ -124,7 +125,7 @@ internal class AttachmentVoice(
     }
 
     private suspend fun post(
-        endpoint: String, deadlineMs: Long, limit: Int, types: Set<String>,
+        client: HttpClient, endpoint: String, deadlineMs: Long, limit: Int, types: Set<String>,
         configure: HttpRequestBuilder.() -> Unit,
     ): ByteArray = client.preparePost(endpoint) {
         timeout { requestTimeoutMillis = deadlineMs }

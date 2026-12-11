@@ -71,8 +71,9 @@ class BackendVoiceAttachmentsE2eTest {
                 else -> reply(request, "done")
             }
         }
+        val openAi = HttpClient(MockEngine { error("Orion must use the standard transport") })
         backendE2eTest("voice_reply", attachments = config, llm = llm,
-            providerClients = ProviderHttpClients(http, http, mcp = http)) {
+            providerClients = ProviderHttpClients(http, openAi, mcp = http)) {
             val user = UUID.randomUUID().toString()
             val chat = UUID.fromString(createPublicChat(user))
             val input = backend.attachmentStorage.save(user, "input", "speech.ogg", opus.inputStream())
@@ -109,6 +110,7 @@ class BackendVoiceAttachmentsE2eTest {
         val speech = checkNotNull(javaClass.getResource("/attachments/stereo-gap.m4a")).readBytes()
         val receivedFrames = mutableListOf<Long>()
         val http = HttpClient(MockEngine { request ->
+            assertEquals(AttachmentVoiceConfig.DEFAULT_ENDPOINT, request.url.toString())
             assertEquals("Bearer speech-key", request.headers[HttpHeaders.Authorization])
             val multipart = request.body.toByteArray()
             val parts = multipart.toString(Charsets.ISO_8859_1)
@@ -125,10 +127,11 @@ class BackendVoiceAttachmentsE2eTest {
             if (receivedFrames.size == 2) return@MockEngine respond("", HttpStatusCode.ServiceUnavailable)
             respond("""{"text":"spoken words"}""", headers = headersOf(HttpHeaders.ContentType, "application/json"))
         }) { providerHttpClientDefaults() }
-        val config = AttachmentMinio.config(voice = AttachmentVoiceConfig(sttKey = "speech-key", sttEndpoint = "http://stt/transcribe"), maxFileBytes = 1024)
+        val config = AttachmentMinio.config(voice = AttachmentVoiceConfig(sttKey = "speech-key"), maxFileBytes = 1024)
+        val standard = HttpClient(MockEngine { error("STT must use the OpenAI trust profile") })
         val root = Files.createTempDirectory(Path.of("build"), "voice-sandbox-").toRealPath()
         try {
-            backendE2eTest("voice_input", attachments = config, providerClients = ProviderHttpClients(http, http, mcp = http),
+            backendE2eTest("voice_input", attachments = config, providerClients = ProviderHttpClients(standard, http, mcp = standard),
                 sandboxFactory = dockerSandboxes(root) {
                     fail("Voice input must not create a persistent owner sandbox")
                 }) {
