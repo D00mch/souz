@@ -134,7 +134,7 @@ class BackendModelRoutingE2eTest {
             assertSavedRoutes("Legacy", custom, "legacy-user-model answer" to custom, keyOwner)
 
             // A provider failure keeps the selected route in the execution record.
-            assertEquals("default-model answer" to "explicit-fallback", turn("Fail over", "explicit-fallback"))
+            assertEquals("default-model answer" to "explicit-fallback", turn("Fail over", requestModel = "explicit-fallback"))
         }
     }
 
