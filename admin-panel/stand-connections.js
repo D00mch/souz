@@ -103,6 +103,7 @@ async function loadStandConnections() {
     standItems = state.items;
     standSection.hidden = !state.enabled;
     standAdd.disabled = standBusy || state.busy;
+    renderPolzaSearchSetting();
     if (changed) renderStandConnections();
     poll = state.pending || state.busy;
   } finally {
@@ -227,4 +228,7 @@ standList.onclick = (event) => {
   if (button.dataset.action === "delete" && confirm(t("Delete this connection?")))
     void runStandAction("DELETE", item.id);
 };
+settingsCategoryButtons.find((button) => button.dataset.settingsSection === "skills").addEventListener("click", () => {
+  if (liveBootstrap) void loadStandConnections().catch(() => {});
+});
 void liveWorkspaceReady.then(loadStandConnections).catch(() => {});

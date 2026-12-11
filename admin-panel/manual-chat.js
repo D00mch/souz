@@ -136,7 +136,7 @@ async function openArchivedChat(entry) {
     const inspection = readChatInspection(entry.id);
     const run = {
       manual:true, live:true, id:crypto.randomUUID(), chatId:entry.id, transport:"websocket",
-      owner:liveOwner, ownerLabel:liveBootstrap?.user.label, model:entry.model, liveOptions:entry.liveOptions,
+      owner:liveOwner, ownerLabel:liveBootstrap?.user.label, model:entry.model, liveOptions:entry.liveOptions, webSearch:entry.webSearch,
       started:entry.started, elapsed:0, state:"completed", calls:[], events:[], liveTurns:[],
       latestUserSettings:inspection.latestUserSettings,
       messages:stored.filter(({role}) => role === "user" || role === "assistant")

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { activeStandModelLabels, checkStandConnection, checkStandConnectionDraft, saveStandConnection, standConnectionState } from "./stand-connections.mjs";
 import { souzChats } from "./souz-chat.mjs";
-import { webSearchTool } from "./web-search.mjs";
+import { polzaSearchAvailable, webSearchTool } from "./web-search.mjs";
 import { demoTrainTool } from "./demo-trains.mjs";
 
 const panelDir = fileURLToPath(new URL(".", import.meta.url));
@@ -129,13 +129,15 @@ async function api(request, url) {
     throw new RequestError(405, "method_not_allowed");
   }
   if (method === "GET" && pathname === "/api/bootstrap") {
-    const [data, labels] = await Promise.all([souz(tester, "/v1/bootstrap"), activeStandModelLabels()]);
+    const [data, labels, polzaWebSearch] = await Promise.all([
+      souz(tester, "/v1/bootstrap"), activeStandModelLabels(), polzaSearchAvailable(),
+    ]);
     const models = data.capabilities.models;
     return {
       user: tester,
       settings: Object.fromEntries(userSettingFields.map((field) => [field, data.settings[field]])),
       tools: data.capabilities.tools.map(({name}) => name),
-      features: {showToolEvents:data.features.toolEvents, streamingMessages:data.features.streamingMessages},
+      features: {showToolEvents:data.features.toolEvents, streamingMessages:data.features.streamingMessages, polzaWebSearch},
       models: models.filter((model) => model.serverManagedKey || model.userManagedKey)
         .map(({provider, model, serverManagedKey, userManagedKey}) => ({
           provider, model, serverManagedKey, userManagedKey, label:labels.get(model),
@@ -185,11 +187,11 @@ async function api(request, url) {
     return {settings:Object.fromEntries(userSettingFields.map((field) => [field, settings[field]]))};
   }
   if (method === "POST" && pathname === "/api/chats") {
-    const {requestId, title, history = [], demoTrains = false} = await requestJson(request);
+    const {requestId, title, history = [], demoTrains = false, webSearch = false} = await requestJson(request);
     if (typeof requestId !== "string" || !uuid.test(requestId) || typeof title !== "string" || title.length > 160 ||
-        typeof demoTrains !== "boolean")
+        typeof demoTrains !== "boolean" || typeof webSearch !== "boolean")
       throw new RequestError(400, "invalid_chat_request");
-    const tools = demoTrains ? [demoTrainTool] : [webSearchTool];
+    const tools = demoTrains ? [demoTrainTool] : webSearch ? [webSearchTool] : [];
     const data = await souz(tester, "/v1/chats", "POST", {
       userId:tester.id, requestId, clientType:"backend", title, tools,
     });
@@ -216,7 +218,8 @@ async function api(request, url) {
       if (!uuid.test(threadId)) throw new RequestError(400, "invalid_thread");
       threadStatus = await souz(tester, "/v1/chats/" + chat[1] + "/threads/" + threadId + "?clientType=backend",
         "GET", undefined, 2500).catch(() => undefined);
-      if (threadStatus?.alive) void chatSockets.resume(tester, chat[1], Math.min(Number(cursor), Number.MAX_SAFE_INTEGER))
+      if (threadStatus?.alive) void chatSockets.resume(tester, chat[1], Math.min(Number(cursor), Number.MAX_SAFE_INTEGER),
+        threadId, url.searchParams.get("webSearch") === "true")
         .catch(() => {});
     }
     return {...page, threadStatus, clientEvents:chatSockets.events(tester, chat[1])};
@@ -234,10 +237,10 @@ async function api(request, url) {
     return chatSockets.send(tester, chat[1], {kind:"thread.cancel", threadId, requestId});
   }
   if (method === "POST" && chat[2] === "messages") {
-    const {content, model, clientMessageId, options:preferences, transport} = await requestJson(request);
+    const {content, model, clientMessageId, options:preferences, transport, webSearch = false} = await requestJson(request);
     if (typeof content !== "string" || !content.trim() || content.length > 3000 ||
         typeof clientMessageId !== "string" || !uuid.test(clientMessageId) ||
-        typeof model !== "string" || model.length > 128)
+        typeof model !== "string" || model.length > 128 || typeof webSearch !== "boolean")
       throw new RequestError(400, "invalid_message");
     if (transport === "websocket") {
       const {thread} = await chatSockets.send(tester, chat[1], {
@@ -247,7 +250,7 @@ async function api(request, url) {
           content:{type:"text", source:"text", text:content},
           meta:{model, locale:preferences?.locale, timeZone:preferences?.timeZone},
         },
-      });
+      }, webSearch);
       return {execution:{id:thread.id}};
     }
     const options = {model, temperature:preferences?.temperature, locale:preferences?.locale, timeZone:preferences?.timeZone,

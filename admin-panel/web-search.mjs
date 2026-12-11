@@ -31,15 +31,26 @@ function sourceDocuments(annotations) {
   return [...documents.values()];
 }
 
+async function activePolzaSearchConnection() {
+  const {revision, items} = await activeStandConnections();
+  const connection = items.find(({baseUrl}) => baseUrl === polzaBaseUrl);
+  if (!connection) return null;
+  return {connection, apiKey:await readStandConnectionKey(revision, connection.id)};
+}
+
+export async function polzaSearchAvailable() {
+  try { return !!(await activePolzaSearchConnection())?.apiKey; }
+  catch { return false; }
+}
+
 export async function searchWithPolza(query) {
   if (typeof query !== "string" || !query.trim() || query.length > 2000)
     return failed("Web search requires a query of 1 to 2000 characters.");
 
   try {
-    const {revision, items} = await activeStandConnections();
-    const connection = items.find(({baseUrl}) => baseUrl === polzaBaseUrl);
-    if (!connection) return failed("Configure an active Polza model under External models to use web search.");
-    const apiKey = await readStandConnectionKey(revision, connection.id);
+    const active = await activePolzaSearchConnection();
+    if (!active) return failed("Configure an active Polza model under External models to use web search.");
+    const {connection, apiKey} = active;
     if (!apiKey) return failed("The active Polza connection key is unavailable.");
 
     const body = {

@@ -76,7 +76,8 @@ function findArchivedRun(id) {
 
 function saveChatReference(run) {
   if (!run?.chatId) return false;
-  const entry = {manual:true, id:run.chatId, started:run.started, model:run.model, liveOptions:run.liveOptions};
+  const entry = {manual:true, id:run.chatId, started:run.started, model:run.model, liveOptions:run.liveOptions,
+    webSearch:run.webSearch};
   const key = chatArchivePrefix + entry.id;
   try {
     if (localStorage.getItem(key)) return false;

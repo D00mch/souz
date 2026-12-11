@@ -7,12 +7,12 @@
     <script src="theme.js?v=4"></script>
     <link rel="stylesheet" href="lab.css?v=68" />
     <link rel="stylesheet" href="lab-themes.css?v=4" />
-    <script src="locale.js?v=56" defer></script>
+    <script src="locale.js?v=57" defer></script>
     <script src="fixtures.js?v=18" defer></script>
     <script src="metrics.js?v=27" defer></script>
     <script src="review-flows.js?v=21" defer></script>
     <script src="review-preview.js?v=3" defer></script>
-    <script src="review-history.js?v=31" defer></script>
+    <script src="review-history.js?v=32" defer></script>
     <script src="review-workspace.js?v=35" defer></script>
     <script src="tour.js?v=17" defer></script>
     <script src="review-library.js?v=28" defer></script>
@@ -332,7 +332,7 @@
               <option value="dark">Dark</option>
               <option value="soyuz">Soyuz</option>
             </select></div>
-            <p class="notice">
+            <p class="notice" id="language-theme-note" hidden>
               <span id="demo-language-note">Language and theme are saved in this browser.</span>
               <span id="live-language-note" hidden>Language is saved for the selected user. Theme is saved in this browser.</span>
             </p>
@@ -434,14 +434,19 @@
               </div>
               <div id="tool-list"></div>
               <p class="settings-hint" id="tools-empty" hidden>No tools available.</p>
-              <label class="settings-check"><input type="checkbox" name="useFewShotExamples"><span>Tool call examples</span></label>
+              <label class="settings-check"><input type="checkbox" name="useFewShotExamples"><span>Include few-shot examples</span></label>
             </fieldset>
           </div>
           <div id="settings-skills" class="settings-panel" data-settings-panel="skills" hidden>
             <div class="settings-fields">
-              <strong>polza-web-search</strong>
+              <strong id="polza-search-title">polza-web-search</strong>
               <p class="settings-hint">Web search built into the admin panel. Uses Polza via web_search_options.</p>
+              <label class="settings-check">
+                <input type="checkbox" id="polza-search-enabled" aria-labelledby="polza-search-title polza-search-state" disabled>
+                <span id="polza-search-state">Inactive</span>
+              </label>
             </div>
+            <p class="notice" id="polza-search-warning" hidden>Add a Polza API key under Model → External models and apply the connection to activate web search.</p>
           </div>
           <div id="settings-mcp" class="settings-panel" data-settings-panel="mcp" data-live-preferences hidden>
             <fieldset class="settings-fields">

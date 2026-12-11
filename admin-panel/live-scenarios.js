@@ -9,6 +9,11 @@ const settingsFooter = document.querySelector("#settings-footer");
 const settingsSave = document.querySelector("#settings-save");
 const settingsReset = document.querySelector("#settings-reset");
 const settingsStatus = document.querySelector("#settings-status");
+const languageThemeNote = document.querySelector("#language-theme-note");
+const polzaSearchToggle = document.querySelector("#polza-search-enabled");
+const polzaSearchState = document.querySelector("#polza-search-state");
+const polzaSearchWarning = document.querySelector("#polza-search-warning");
+const polzaSearchKey = settingsPrefix + "polzaWebSearch";
 const settingsForms = [...document.querySelectorAll("[data-live-preferences]")];
 const toolForm = document.querySelector("#settings-tools");
 const toolList = document.querySelector("#tool-list");
@@ -36,6 +41,8 @@ let savingPreferences = false;
 let changingKey = false;
 let savedTheme = document.documentElement.dataset.theme;
 let draftInterfaceLanguage;
+let savedPolzaSearch = preference("localStorage", polzaSearchKey) === "true";
+let draftPolzaSearch = savedPolzaSearch;
 let pendingPreferences = false;
 const liveWorkspaceReady = new Promise((resolve) => {
   document.addEventListener("DOMContentLoaded", () => {
@@ -87,6 +94,24 @@ function renderLiveSettingsLabels() {
   for (const caption of mcpList.querySelectorAll("[data-mcp-caption]"))
     caption.textContent = t(caption.dataset.mcpCaption);
   if (typeof renderStandConnections === "function") renderStandConnections();
+  renderPolzaSearchSetting();
+}
+
+function renderPolzaSearchSetting() {
+  const available = liveBootstrap?.features?.polzaWebSearch === true;
+  polzaSearchToggle.disabled = !available || changingKey || savingPreferences;
+  polzaSearchToggle.checked = available && draftPolzaSearch;
+  polzaSearchState.textContent = t(available ? (polzaSearchToggle.checked ? "On" : "Off") : "Inactive");
+  polzaSearchWarning.hidden = liveBootstrap?.features?.polzaWebSearch !== false;
+  if (!polzaSearchWarning.hidden) {
+    polzaSearchWarning.textContent = t(standState?.enabled === false
+      ? "Ask the stand administrator to configure a Polza connection to activate web search."
+      : "Add a Polza API key under Model → External models and apply the connection to activate web search.");
+  }
+}
+
+function panelWebSearchEnabled() {
+  return savedPolzaSearch && liveBootstrap?.features?.polzaWebSearch === true;
 }
 
 function refreshSettingsControls() {
@@ -101,6 +126,7 @@ function refreshSettingsControls() {
   providerKey.disabled = !selectedProvider || changingKey || savingPreferences;
   providerSave.disabled = providerKey.disabled;
   providerRemove.disabled = providerKey.disabled || !providerKeys.includes(selectedProvider);
+  renderPolzaSearchSetting();
   syncWorkspaceSelects(settingsView);
   refreshSettingsFooter();
 }
@@ -345,10 +371,13 @@ function preventUnsavedReload(event) {
 }
 
 function refreshSettingsFooter(edited = false) {
+  const generalChanged = !!liveBootstrap && (savedTheme !== document.documentElement.dataset.theme ||
+    draftInterfaceLanguage !== liveBootstrap.settings.interfaceLanguage);
+  languageThemeNote.hidden = !generalChanged;
   let dirty = savingPreferences && pendingPreferences;
   if (liveBootstrap && !savingPreferences) {
     try {
-      dirty = savedTheme !== document.documentElement.dataset.theme || !!Object.keys(workspaceChanges()).length;
+      dirty = generalChanged || draftPolzaSearch !== savedPolzaSearch || !!Object.keys(workspaceChanges()).length;
     } catch {
       dirty = true;
     }
@@ -471,6 +500,10 @@ async function savePreferences() {
       rememberFeaturePreferences(saved, changes);
     }
     savePanelTheme();
+    if (draftPolzaSearch !== savedPolzaSearch) {
+      savedPolzaSearch = draftPolzaSearch;
+      remember("localStorage", polzaSearchKey, String(savedPolzaSearch));
+    }
     modelPicker.value = selectedLiveModel();
     settingsForms.forEach(showPreferences);
     renderLiveSettingsLabels();
@@ -490,16 +523,30 @@ settingsReset.onclick = () => {
   syncWorkspaceSelect(modelPicker);
   applySavedInterfaceLanguage(liveBootstrap.settings.interfaceLanguage);
   applyTheme(savedTheme);
+  draftPolzaSearch = savedPolzaSearch;
+  renderPolzaSearchSetting();
   settingsForms.forEach(showPreferences);
   refreshSettingsFooter(true);
 };
 window.addEventListener("storage", (event) => {
+  if (event.key === polzaSearchKey) {
+    const edited = draftPolzaSearch !== savedPolzaSearch;
+    savedPolzaSearch = event.newValue === "true";
+    if (!edited) draftPolzaSearch = savedPolzaSearch;
+    renderPolzaSearchSetting();
+    refreshSettingsFooter();
+  }
   if (event.key !== themeKey) return;
   const keepPreview = document.documentElement.dataset.theme !== savedTheme;
   savedTheme = themes.includes(event.newValue) ? event.newValue : "light";
   if (!keepPreview) applyTheme(savedTheme);
   refreshSettingsFooter();
 });
+polzaSearchToggle.onchange = () => {
+  draftPolzaSearch = polzaSearchToggle.checked;
+  renderPolzaSearchSetting();
+  refreshSettingsFooter(true);
+};
 for (const event of ["input", "change"]) {
   settingsView.addEventListener(event, (e) => {
     if (!e.target.closest("[data-live-preferences], #workspace-model, [data-theme-picker]")) return;
@@ -660,7 +707,10 @@ async function readLiveEvents(run) {
   const turn = run.pendingTurn;
   const checkStatus = run.transport === "websocket" && turn?.executionId && Date.now() >= (turn.nextStatusCheck ?? 0);
   const query = new URLSearchParams({afterSeq:run.cursor ?? 0});
-  if (checkStatus) query.set("threadId", turn.executionId);
+  if (checkStatus) {
+    query.set("threadId", turn.executionId);
+    if (turn.webSearch) query.set("webSearch", "true");
+  }
   const {items, clientEvents = [], threadStatus} = await liveApi("chats/" + run.chatId + "/events?" + query);
   if (checkStatus) {
     turn.nextStatusCheck = Date.now() + 2000;
@@ -721,8 +771,11 @@ async function advanceLive(run) {
     if (!turn) return;
     const transport = run.transport ?? "http";
     const demoTrains = Object.hasOwn(liveDemoScenarios, run.key);
+    run.webSearch ??= !demoTrains && (!!run.chatId || panelWebSearchEnabled());
+    turn.webSearch ??= run.webSearch && panelWebSearchEnabled();
     if (!run.chatId) {
-      const chat = await liveApi("chats", "POST", {requestId:run.id, title:runName(run).slice(0,160), demoTrains});
+      const chat = await liveApi("chats", "POST", {requestId:run.id, title:runName(run).slice(0,160), demoTrains,
+        webSearch:run.webSearch});
       run.chatId = chat.id;
       if (run.manual && saveChatReference(run) && !historyView.hidden) renderHistory();
       recordStep(run);
@@ -737,7 +790,7 @@ async function advanceLive(run) {
       if (!run.stopRequested) {
         const result = await liveApi(path + "messages", "POST", {
           content:turn.content, clientMessageId:turn.clientMessageId, model:run.model,
-          options:run.liveOptions, transport,
+          options:run.liveOptions, transport, webSearch:turn.webSearch,
         });
         turn.executionId = result.execution.id;
         if (run.manual) {
