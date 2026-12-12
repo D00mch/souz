@@ -7,6 +7,7 @@ services:
   backend:
     image: ${SOUZ_ADMIN_BACKEND_IMAGE:-souz-backend}
     init: true
+    restart: "on-failure:3"
     command: ["bash", "/panel-backend-connections.sh"]
     ports: !override
       - "127.0.0.1:${SOUZ_BACKEND_HOST_PORT:-8080}:8080"
@@ -21,7 +22,7 @@ services:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/ready"]
       interval: 3s
       timeout: 3s
-      retries: 30
+      retries: 55
 
   panel:
     image: node:24-alpine

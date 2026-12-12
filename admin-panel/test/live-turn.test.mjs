@@ -180,3 +180,23 @@ test("storage quota failures keep bounded fallback history and remove stale pend
   ui.rememberActive(new Map([["run", running()]]), "run");
   assert.deepEqual(removed, ["souz.panel.tester.chat", "test.active"]);
 });
+
+test("model refresh stops retrying after repeated failures and can start again", async () => {
+  let next, calls = 0;
+  const context = createContext({
+    liveOwner:"tester", settingsCategoryButtons:[], liveWorkspaceReady:new Promise(() => {}),
+    document:{querySelector:() => ({addEventListener() {}})},
+    setTimeout(callback) { next = callback; }, clearTimeout() { next = undefined; },
+    async liveApi() { calls++; throw new Error("backend_unavailable"); },
+  });
+  runInContext(readFileSync(new URL("../public/js/stand-connections.js", import.meta.url), "utf8"), context);
+  await assert.rejects(context.loadStandConnections(), /backend_unavailable/);
+  for (let i = 0; i < 40; i++) {
+    next();
+    await new Promise(setImmediate);
+  }
+  assert.equal(next, undefined);
+  assert.equal(calls, 41);
+  await assert.rejects(context.loadStandConnections(), /backend_unavailable/);
+  assert.equal(typeof next, "function");
+});

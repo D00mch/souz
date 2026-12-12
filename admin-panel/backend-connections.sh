@@ -81,7 +81,11 @@ previous=$(read_revision stable)
 while true; do
     start_backend "$revision" "$@" &
     child=$!
-    deadline=$((SECONDS + 25))
+    if [[ "$revision" == "$previous" ]]; then
+        deadline=$((SECONDS + 90))
+    else
+        deadline=$((SECONDS + 60))
+    fi
     while kill -0 "$child" 2>/dev/null; do
         if curl --max-time 1 -fsS -o /dev/null http://127.0.0.1:8080/ready 2>/dev/null; then
             write_revision stable "$revision" && write_revision applied "$revision" || { stop_backend; exit 1; }
@@ -94,7 +98,8 @@ while true; do
             rm -f "$directory/applied"
             exit "$status"
         fi
-        if (( SECONDS >= deadline )) && [[ "$revision" != "$previous" ]]; then
+        if (( SECONDS >= deadline )); then
+            echo "Backend readiness deadline exceeded" >&2
             break
         fi
         sleep 0.5

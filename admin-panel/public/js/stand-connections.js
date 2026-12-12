@@ -79,7 +79,7 @@ function renderStandConnections() {
   syncStandListControls();
 }
 
-async function loadStandConnections() {
+async function loadStandConnections(retries = 40) {
   clearTimeout(standPoll);
   const loadNumber = ++standLoadNumber;
   const owner = liveOwner;
@@ -111,8 +111,8 @@ async function loadStandConnections() {
     if (changed) renderStandConnections();
     poll = state.pending || state.busy;
   } finally {
-    if (poll && loadNumber === standLoadNumber)
-      standPoll = setTimeout(() => { void loadStandConnections().catch(() => {}); }, 15_000);
+    if (poll && retries > 0 && loadNumber === standLoadNumber)
+      standPoll = setTimeout(() => { void loadStandConnections(retries - 1).catch(() => {}); }, 15_000);
   }
 }
 
@@ -255,7 +255,8 @@ standList.onclick = (event) => {
   if (button.dataset.action === "delete" && confirm(t("Delete this connection?")))
     void runStandAction("DELETE", item.id);
 };
-settingsCategoryButtons.find((button) => button.dataset.settingsSection === "skills").addEventListener("click", () => {
-  if (liveBootstrap) void loadStandConnections().catch(() => {});
-});
-void liveWorkspaceReady.then(loadStandConnections).catch(() => {});
+for (const button of settingsCategoryButtons) {
+  if (!["model", "skills"].includes(button.dataset.settingsSection)) continue;
+  button.addEventListener("click", () => { void loadStandConnections().catch(() => {}); });
+}
+void liveWorkspaceReady.then(() => loadStandConnections()).catch(() => {});

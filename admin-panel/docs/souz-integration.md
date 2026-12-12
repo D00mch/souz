@@ -8,6 +8,10 @@ The inspector combines durable events and execution usage from Souz with transie
 
 ## Configuration readiness
 
+The Compose launcher waits up to 60 seconds for a new revision and 90 seconds for the last stable revision. A failed new revision triggers one fallback to the stable revision. The panel Compose override limits backend failure restarts to three.
+
+The browser retries pending configuration checks at 15-second intervals up to 40 times. Opening **Model** or **Skills** requests a fresh check.
+
 MCP entries are saved in the selected Souz user's settings. A protected endpoint requires an authorization profile configured on the backend. The MCP connection check runs from Souz, so both connectivity and the allowlist are evaluated there. [MCP configuration](../../backend/docs/mcp.md)
 
 External model connections are deployment configuration. The panel treats a saved revision as applied when the backend startup script records it after a successful readiness check. When a saved model is missing from the picker, compare the desired and applied revisions, then check the selected user's bootstrap catalog. [Local connections guide](../README.md#test-users-and-runs)
