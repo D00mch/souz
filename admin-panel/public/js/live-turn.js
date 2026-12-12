@@ -103,6 +103,10 @@ function saveExecutionDetails(run, turn, execution, terminal, status) {
   (run.executions ??= []).push(detail);
   if (detail.model) run.effectiveModel = detail.model;
   const usage = execution?.usage ?? terminal?.data;
+  if (!execution && run.manual && !Number.isFinite(usage?.totalTokens)) {
+    detail.incomplete = true;
+    (run.pendingDetails ??= []).push(run.executions.length);
+  }
   if (Number.isFinite(usage?.totalTokens)) {
     run.liveTurns.push({turn:run.executions.length, input:usage.promptTokens,
       output:usage.completionTokens, cached:usage.precachedTokens, total:usage.totalTokens});

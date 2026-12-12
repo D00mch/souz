@@ -10,8 +10,10 @@ let manualChat;
 let manualDraft = "";
 let requestedChatModel = "";
 let openingArchivedChat;
+let loadingDetails;
 let draftTimer;
 const manualDraftKey = manualChatStorage + ".draft";
+const detailButton = document.querySelector("#load-usage");
 
 const chatModelPicker = setupWorkspacePicker(chatModel, {
   choose(option) {
@@ -64,10 +66,12 @@ function saveManualChat() {
 function saveChatInspection(run) {
   if (!run?.chatId || !isTerminal(run) || !findArchivedChat(run.chatId)) return;
   const liveEvents = run.events.filter((entry) => entry.clientEventId);
-  if (!liveEvents.length && !run.latestUserSettings) return;
+  const usages = new Map(run.liveTurns.map((usage) => [usage.turn, usage]));
+  const details = (run.executions ?? []).map((execution, index) => ({execution, usage:usages.get(index + 1)}))
+    .filter(({execution}) => !execution.incomplete).slice(-500);
   try {
     localStorage.setItem(chatInspectionPrefix + run.chatId, JSON.stringify({
-      liveEvents, latestUserSettings:run.latestUserSettings,
+      liveEvents, latestUserSettings:run.latestUserSettings, details,
     }));
     if (!historyView.hidden) renderHistory();
   } catch {
@@ -110,30 +114,77 @@ async function loadChatPages(chatId, resource, signal) {
   }
 }
 
-async function restoreChatExecutions(run, events, signal) {
-  const starts = new Map();
+function restoreChatExecutions(run, events, inspection) {
+  const cached = new Map((inspection.details ?? []).map((item) => [item.execution.id, item]));
   const terminals = new Map();
+  run.pendingDetails = [];
+  run.executions = [];
   for (const event of events) {
-    if (!event.executionId) continue;
-    if (event.type === "execution.started") {
-      const {model, provider} = event.payload;
-      starts.set(event.executionId, {model, provider, startedAt:event.createdAt});
-    } else if (executionEndEvents.has(event.type)) {
-      terminals.set(event.executionId, event);
-    }
+    if (event.executionId && executionEndEvents.has(event.type)) terminals.set(event.executionId, event);
   }
-  const ended = [...terminals.values()];
-  const batchSize = 6;
-  for (let i = 0; i < ended.length && !signal.aborted; i += batchSize) {
-    const batch = ended.slice(i, i + batchSize);
-    const details = await Promise.all(batch.map(({executionId}) =>
-      liveApi("chats/" + run.chatId + "/executions/" + executionId, "GET", undefined, signal).catch(() => null)));
-    for (const [index, {executionId, type, payload, createdAt}] of batch.entries()) {
-      saveExecutionDetails(run, {executionId}, details[index] ?? starts.get(executionId),
-        {data:payload, createdAt}, terminalExecutionStatus(type));
+  for (const {executionId:id, type, createdAt} of terminals.values()) {
+    const entry = cached.get(id);
+    run.executions.push(entry?.execution ?? {id, status:terminalExecutionStatus(type), finishedAt:createdAt, incomplete:true});
+    const turn = run.executions.length;
+    if (!entry) run.pendingDetails.push(turn);
+    if (entry?.usage) {
+      run.liveTurns.push({...entry.usage, turn});
+      run.liveTokenTotal = (run.liveTokenTotal ?? 0) + entry.usage.total;
     }
   }
 }
+
+function updateDetailButton(run) {
+  const remaining = run.pendingDetails?.length;
+  detailButton.hidden = !remaining;
+  detailButton.disabled = !!loadingDetails || !isTerminal(run);
+  if (remaining) {
+    detailButton.textContent = t("Load more usage") + " (" + remaining + ")";
+    document.querySelector("#review-tokens").textContent = "—";
+  }
+}
+
+async function loadExecutionDetails(run, count, signal) {
+  signal = AbortSignal.any([signal, AbortSignal.timeout(45_000)]);
+  const turns = run.pendingDetails.slice(-count).reverse();
+  for (let offset = 0; offset < turns.length && !signal.aborted; offset += 4) {
+    await Promise.all(turns.slice(offset, offset + 4).map(async (turn) => {
+      const detail = run.executions[turn - 1];
+      const data = await liveApi("chats/" + run.chatId + "/executions/" + detail.id, "GET", undefined, signal).catch(() => null);
+      if (!data || signal.aborted) return;
+      Object.assign(detail, {model:data.model, provider:data.provider, startedAt:data.startedAt, finishedAt:data.finishedAt});
+      delete detail.incomplete;
+      const usage = data.usage;
+      if (Number.isFinite(usage?.totalTokens)) {
+        run.liveTurns.push({turn, input:usage.promptTokens, output:usage.completionTokens,
+          cached:usage.precachedTokens, total:usage.totalTokens});
+        run.liveTokenTotal = (run.liveTokenTotal ?? 0) + usage.totalTokens;
+      }
+    }));
+  }
+  run.pendingDetails = run.pendingDetails.filter((turn) => run.executions[turn - 1].incomplete);
+}
+
+detailButton.onclick = async () => {
+  const run = manualChat;
+  if (!run?.pendingDetails?.length || loadingDetails) return;
+  const controller = new AbortController();
+  loadingDetails = controller;
+  detailButton.disabled = true;
+  try {
+    await loadExecutionDetails(run, 20, controller.signal);
+    if (!controller.signal.aborted && manualChat === run) {
+      saveManualChat();
+      saveChatInspection(run);
+    }
+  } finally {
+    if (loadingDetails === controller) loadingDetails = undefined;
+    if (inspectedRun === run) {
+      delete metrics.dataset.version;
+      renderRunInspector(run);
+    }
+  }
+};
 
 async function openArchivedChat(entry) {
   if (manualChat?.state === "running") {
@@ -141,14 +192,16 @@ async function openArchivedChat(entry) {
     else showChatHistoryStatus("Wait for the current response before opening another chat.");
     return;
   }
+  loadingDetails?.abort();
   openingArchivedChat?.abort();
   const controller = new AbortController();
   openingArchivedChat = controller;
   showChatHistoryStatus("Loading chat…");
   try {
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(120_000)]);
     const [{items:stored}, {items:events = [], clientEvents = []}] = await Promise.all([
-      loadChatPages(entry.id, "messages", controller.signal),
-      loadChatPages(entry.id, "events", controller.signal).catch(() => ({})),
+      loadChatPages(entry.id, "messages", signal),
+      loadChatPages(entry.id, "events", signal).catch(() => ({})),
     ]);
     if (controller.signal.aborted) return;
     const inspection = readChatInspection(entry.id);
@@ -170,7 +223,8 @@ async function openArchivedChat(entry) {
     const savedIds = new Set(savedLiveEvents.map(({clientEventId}) => clientEventId));
     appendLiveEvents(run, clientEvents.filter(({clientEventId}) => !savedIds.has(clientEventId)));
     run.events.sort((a, b) => a.at - b.at);
-    await restoreChatExecutions(run, events, controller.signal);
+    restoreChatExecutions(run, events, inspection);
+    await loadExecutionDetails(run, 1, signal);
     if (controller.signal.aborted) return;
     if (manualChat?.chatId !== entry.id) manualDraft = "";
     manualChat = run;
@@ -271,6 +325,7 @@ function sendManualMessage(content) {
 
 newChatButton.onclick = () => {
   if (manualChat?.state === "running") return;
+  loadingDetails?.abort();
   manualChat = undefined;
   manualDraft = "";
   saveManualChat();

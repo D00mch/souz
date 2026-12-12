@@ -286,19 +286,16 @@ function renderTrace(run) {
     container.dataset.run = run.id;
     container.dataset.lang = language;
   }
+  const first = container.childElementCount;
+  const version = [run.executions?.length, run.pendingDetails?.length].join("/");
+  const timesChanged = container.dataset.executions !== version;
+  if (first === run.events.length && !timesChanged) return;
   const executionTimes = new Map((run.executions ?? []).map((execution) => [execution.id, executionDuration(execution)]));
-  for (const [index, entry] of run.events.entries()) {
+  container.dataset.executions = version;
+  for (let index = first; index < run.events.length; index++) {
+    const entry = run.events[index];
     const elapsed = executionEndEvents.has(entry.backendType) ? executionTimes.get(entry.executionId) : entry.data.durationMs;
     const elapsedText = Number.isFinite(elapsed) ? duration(elapsed) : "";
-    const rendered = container.children[index];
-    if (rendered) {
-      const time = rendered.querySelector("time");
-      if (time.textContent !== elapsedText) {
-        time.textContent = elapsedText;
-        time.hidden = !elapsedText;
-      }
-      continue;
-    }
     const details = document.createElement("details");
     const summary = document.createElement("summary");
     const time = document.createElement("time");
@@ -308,11 +305,19 @@ function renderTrace(run) {
     if (entry.backendType === "thread.status") caption.push(t(threadStatusLabels[entry.data.status] ?? entry.data.status));
     if (entry.backendType?.startsWith("tool.call.") && entry.data.name) caption.push(entry.data.name);
     if (entry.data.query) caption.push(entry.data.query);
+    if (executionEndEvents.has(entry.backendType)) time.dataset.execution = entry.executionId;
     summary.append(caption.join(" · "), time);
     const payload = document.createElement("pre");
     payload.textContent = JSON.stringify(entry.data, null, 2);
     details.append(summary, payload);
     container.append(details);
+  }
+  if (!first || !timesChanged) return;
+  for (const time of container.querySelectorAll("time[data-execution]")) {
+    const elapsed = executionTimes.get(time.dataset.execution);
+    if (!Number.isFinite(elapsed)) continue;
+    time.textContent = duration(elapsed);
+    time.hidden = false;
   }
 }
 
@@ -346,11 +351,12 @@ function renderRunInspector(run) {
     document.getElementById(tab.getAttribute("aria-controls")).hidden = !run || !active;
   }
   if (!run) return;
-  // Keep all tabs current, including the one the user opens after a turn.
-  renderRunResult(run);
-  renderRunMetrics(run);
-  renderTrace(run);
-  displayRunSettings(run);
+  switch (activeInspectorTab.getAttribute("aria-controls")) {
+    case "review-result": renderRunResult(run); break;
+    case "review-metrics": renderRunMetrics(run); break;
+    case "execution-events": renderTrace(run); break;
+    case "run-config": displayRunSettings(run); break;
+  }
 }
 
 function setReviewLanguage(next) {
@@ -369,20 +375,21 @@ function setReviewLanguage(next) {
 }
 
 function renderRunMetrics(run) {
+  const usageVersion = [run.id, run.state, run.liveTurns?.length, run.executions?.length, run.pendingDetails?.length, language].join("/");
+  if (metrics.dataset.version === usageVersion) return;
+  metrics.dataset.version = usageVersion;
   const executionTimes = (run.executions ?? []).map(executionDuration);
   const hasExecutionTime = executionTimes.length > 0 && executionTimes.every(Number.isFinite);
   document.querySelector("#review-execution-time-row").hidden = !hasExecutionTime;
   if (hasExecutionTime)
     document.querySelector("#review-execution-time").textContent = duration(executionTimes.reduce((sum, time) => sum + time, 0));
-  const usageVersion = [run.id, run.state, run.liveTurns?.length, run.executions?.length, language].join("/");
-  if (metrics.dataset.version === usageVersion) return;
-  metrics.dataset.version = usageVersion;
   const callList = document.querySelector("#review-call-list");
   const previous = callList.querySelector(".table-wrap");
   const scrollLeft = metrics.dataset.run === run.id ? previous?.scrollLeft ?? 0 : 0;
   const keepFocus = !!previous && document.activeElement === previous;
   metrics.dataset.run = run.id;
   renderLiveUsage(run);
+  updateDetailButton(run);
   const tableViewport = callList.querySelector(".table-wrap");
   if (tableViewport) {
     tableViewport.tabIndex = 0;

@@ -64,6 +64,7 @@ const russian = {
   "Model responded.": "Модель ответила на проверочный запрос.",
   "Connection request failed.": "Запрос к панели не удался.",
   "Use HTTPS or ask the operator to allow this local model URL.": "Используй HTTPS или попроси администратора разрешить этот адрес локальной модели.",
+  "Load more usage": "Загрузить ещё данные о расходе",
   "The turn finished, but its reply could not be restored. Reopen the chat from History.": "Выполнение завершилось, но ответ восстановить не удалось. Открой чат из истории.",
   "The panel stopped waiting. The agent may still be running.": "Время ожидания истекло. Агент может продолжать работу.",
   "Cancellation could not be confirmed. The agent may still be running.": "Не удалось подтвердить отмену. Агент может продолжать работу.",

@@ -131,6 +131,39 @@ test("replayed transient events are deduplicated and idle polling backs off", as
   assert.equal(run.pendingTurn.pollDelay, 2000);
 });
 
+test("250 turns use paged history, a cached usage record and bounded detail batches", async () => {
+  let requests = 0, active = 0, peak = 0;
+  const ui = panel(async path => {
+    requests++;
+    if (path.includes("/executions/")) {
+      peak = Math.max(peak, ++active);
+      await new Promise(setImmediate);
+      active--;
+      return {usage:{totalTokens:2}};
+    }
+    const url = new URL(path, "http://localhost/");
+    const start = Number(url.searchParams.get("afterSeq"));
+    const end = url.pathname.endsWith("/events") ? 250 : 500;
+    return {items:Array.from({length:Math.min(100, end - start)}, (_, i) => ({
+      seq:start + i + 1, type:"thread.completed", executionId:String(start + i + 1),
+    }))};
+  });
+  const signal = new AbortController().signal;
+  const run = running();
+  const {items:events} = await ui.loadChatPages("chat", "events", signal);
+  const {items:messages} = await ui.loadChatPages("chat", "messages", signal);
+  assert.equal(messages.length, 500);
+  ui.restoreChatExecutions(run, events, {details:[{execution:{id:"250"}, usage:{total:5}}]});
+  await ui.loadExecutionDetails(run, 1, signal);
+  assert.equal(requests, 10);
+  assert.equal(run.pendingDetails.length, 248);
+  await ui.loadExecutionDetails(run, 20, signal);
+  assert.equal(requests, 30);
+  assert.equal(peak, 4);
+  assert.equal(run.liveTokenTotal, 47);
+  assert.equal(run.pendingDetails.length, 228);
+});
+
 test("storage quota failures keep bounded fallback history and remove stale pending submissions", () => {
   const ui = panel();
   const removed = [];

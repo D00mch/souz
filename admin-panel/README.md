@@ -57,7 +57,7 @@ On the first visit, select **Enter demo profile** to enter as the configured tes
 
 The guided tour opens after first entry and shows the side menu, chat, run inspector, scenarios, history, statistics and settings. It highlights the active section alongside the control being explained. The settings steps show external model connections, the system prompt and MCP servers. Finishing or skipping the tour stores a browser cookie. Clear the cookie to see the tour on entry again, or use **?** in the header to replay it at any time.
 
-**History** lists chats started in this browser alongside scenario runs. The browser keeps chat references, the captured live events, and the settings snapshot from the latest turn for the selected tester. Opening a chat loads its saved messages and execution usage from Souz and continues the same conversation.
+**History** lists chats started in this browser alongside scenario runs. The browser keeps chat references, captured live events, the latest settings snapshot and up to 500 execution summaries per chat. Opening a chat loads its messages and events from Souz and fetches at most one missing execution summary. In **LLM calls**, use **Load more usage** for up to 20 older summaries at a time. The total stays blank while summaries are missing.
 
 **Stop** waits for confirmation from Souz once submission has started. The panel stops polling after 15 minutes per turn, with up to 60 seconds after a stop request and up to 30 seconds for recovering a missing final reply within that limit. A timeout does not guarantee that the backend stopped the agent. Check the conversation in **History** before retrying.
 
