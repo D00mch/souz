@@ -77,9 +77,9 @@ internal class BackendExecutionLlmChatApi(
     // Vision has its own model and retries, but shares this execution's credentials, usage and hook budget.
     // Never send its pixels to the main conversation's text-model fallbacks.
     val visionGateway = VisionGateway { input ->
-        val route = when {
-            visionModel == null -> currentRoute()
-            visionModel in llmConfig.selections -> llmConfig.selections.getValue(visionModel).first()
+        val route = when (visionModel) {
+            null -> currentRoute()
+            in llmConfig.selections -> llmConfig.selections.getValue(visionModel).first()
             else -> requireNotNull(findLLMModel(visionModel)).let { RoutedModel(it.alias, it.provider) }
         }
         check(route.provider.supportsImageInput()) { "Image understanding is unavailable for ${route.provider}" }

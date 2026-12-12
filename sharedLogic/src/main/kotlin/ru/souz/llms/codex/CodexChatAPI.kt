@@ -134,7 +134,7 @@ class CodexChatAPI(
         if (body.functions.isNotEmpty()) put("tools", body.functions.map { fn ->
             mapOf(
                 "type" to "function", "name" to fn.name, "description" to fn.description,
-                "parameters" to buildMap<String, Any> {
+                "parameters" to buildMap {
                     put("type", fn.parameters.type)
                     put("properties", fn.parameters.properties.mapValues { it.value.schema() })
                     put("required", fn.parameters.required)
