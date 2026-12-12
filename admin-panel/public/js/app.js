@@ -422,7 +422,7 @@ function scheduleStep(run) {
   timers.set(run.id, setTimeout(() => {
     timers.delete(run.id);
     advanceLive(run);
-  }, 400));
+  }, run.pendingTurn?.pollDelay ?? 400));
 }
 
 const nativeReplySizing = CSS.supports("field-sizing", "content");
@@ -540,6 +540,10 @@ stopButton.onclick = () => {
   if (!run || isTerminal(run) || run.stopRequested || (manual ? !run.pendingTurn : openedRecord)) return;
   if (run.pendingTurn) {
     run.stopRequested = true;
+    clearTimeout(timers.get(run.id));
+    timers.delete(run.id);
+    run.pendingTurn.pollDelay = 0;
+    run.pendingTurn.deadline = Math.min(run.pendingTurn.deadline ?? Infinity, Date.now() + 60_000);
     recordStep(run);
     return;
   }

@@ -59,6 +59,8 @@ The guided tour opens after first entry and shows the side menu, chat, run inspe
 
 **History** lists chats started in this browser alongside scenario runs. The browser keeps chat references, the captured live events, and the settings snapshot from the latest turn for the selected tester. Opening a chat loads its saved messages and execution usage from Souz and continues the same conversation.
 
+**Stop** waits for confirmation from Souz once submission has started. The panel stops polling after 15 minutes per turn, with up to 60 seconds after a stop request and up to 30 seconds for recovering a missing final reply within that limit. A timeout does not guarantee that the backend stopped the agent. Check the conversation in **History** before retrying.
+
 **Clear history** removes the selected tester's browser history, including the scenario runs used in Statistics. Souz retains chats and executions in PostgreSQL.
 
 The two train demo scenarios run three turns on the configured model. The panel's `demo.trains` client tool supplies two synthetic departures and returns a controlled error for seat availability. The success scenario checks that the agent requested the demo schedule and correctly recalled the afternoon train number and departure time. The error scenario displays the tool failure in the transcript and run history. The demo tool makes no requests to external booking services.

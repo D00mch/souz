@@ -72,7 +72,8 @@ async function liveApi(path, method = "GET", body, signal) {
   url.searchParams.set("owner", liveOwner);
   const response = await fetch(url, {
     method, headers:body && {"Content-Type":"application/json"},
-    body:body && JSON.stringify(body), signal,
+    body:body && JSON.stringify(body),
+    signal:signal ? AbortSignal.any([signal, AbortSignal.timeout(100_000)]) : AbortSignal.timeout(100_000),
   });
   const data = await response.json();
   if (!response.ok) throw Object.assign(new Error(data.detail || data.error || "backend_unavailable"), {code:data.error});
@@ -545,7 +546,7 @@ function canSwitchTester() {
     testerStatus.textContent = t("Save or discard settings before switching users.");
     return false;
   }
-  if ([...reviewRuns.values()].some((run) => !isTerminal(run))) {
+  if (manualChat?.state === "running" || [...reviewRuns.values()].some((run) => !isTerminal(run))) {
     testerSelect.value = liveOwner;
     testerStatus.textContent = t("Finish or stop active runs before switching testers.");
     return false;

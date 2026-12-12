@@ -1,6 +1,9 @@
 "use strict";
 
 const advancingRuns = new Set();
+const clientEventIds = new WeakMap();
+const turnTimeout = 15 * 60_000;
+const recoveryTimeout = 30_000;
 
 function replyLive(run, content) {
   run.inputs[0].push({text:content});
@@ -11,7 +14,8 @@ function replyLive(run, content) {
 
 function queueLiveMessage(run, content) {
   message(run, "You", content);
-  run.pendingTurn = {content, clientMessageId:crypto.randomUUID()};
+  run.pendingTurn = {content, clientMessageId:crypto.randomUUID(), deadline:Date.now() + turnTimeout,
+    eventOffset:run.events.length};
   run.state = "running";
 }
 
@@ -38,28 +42,38 @@ const threadStatusLabels = {
 };
 
 function isLiveConnectionError(error) {
-  return ["chat_socket_unavailable", "chat_socket_timeout", "chat_command_timeout", "backend_unavailable", "Failed to fetch"]
+  return error.name === "TimeoutError" || ["chat_socket_unavailable", "chat_socket_timeout", "chat_command_timeout", "backend_unavailable", "Failed to fetch"]
     .includes(error.code ?? error.message);
 }
 
-async function readLiveEvents(run) {
+async function readLiveEvents(run, signal) {
   const turn = run.pendingTurn;
   const checkStatus = turn?.executionId && Date.now() >= (turn.nextStatusCheck ?? 0);
   const query = new URLSearchParams({afterSeq:run.cursor ?? 0});
+  if (run.lastClientEventId) query.set("afterClientEvent", run.lastClientEventId);
   if (checkStatus) {
     query.set("threadId", turn.executionId);
     if (turn.webSearch) query.set("webSearch", "true");
   }
-  const {items, clientEvents = [], threadStatus} = await liveApi("chats/" + run.chatId + "/events?" + query);
+  const {items, clientEvents = [], threadStatus} = await liveApi("chats/" + run.chatId + "/events?" + query, "GET", undefined, signal);
   if (checkStatus) {
     turn.nextStatusCheck = Date.now() + 2000;
     turn.threadStatus = threadStatus?.threadId === turn.executionId ? threadStatus : null;
   }
-  const newClientEvents = clientEvents.filter((entry) => !run.events.some((seen) =>
-    entry.clientEventId ? seen.clientEventId === entry.clientEventId :
-      seen.executionId === entry.executionId && seen.data.toolCallId === entry.payload.toolCallId));
+  let seen = clientEventIds.get(run);
+  if (!seen) {
+    seen = new Set(run.events.map((entry) => entry.clientEventId).filter(Boolean));
+    clientEventIds.set(run, seen);
+  }
+  const newClientEvents = clientEvents.filter(({clientEventId}) => {
+    if (!clientEventId || seen.has(clientEventId)) return false;
+    seen.add(clientEventId);
+    return true;
+  });
+  if (clientEvents.length) run.lastClientEventId = clientEvents.at(-1).clientEventId;
   const newEvents = [...items, ...newClientEvents].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
   appendLiveEvents(run, newEvents);
+  turn.pollDelay = newEvents.length ? 400 : Math.min(2000, (turn.pollDelay ?? 400) + 200);
 }
 
 function appendLiveEvents(run, events) {
@@ -92,13 +106,45 @@ function saveExecutionDetails(run, turn, execution, terminal, status) {
   if (Number.isFinite(usage?.totalTokens)) {
     run.liveTurns.push({turn:run.executions.length, input:usage.promptTokens,
       output:usage.completionTokens, cached:usage.precachedTokens, total:usage.totalTokens});
-    run.liveTokenTotal = run.liveTurns.reduce((sum, entry) => sum + entry.total, 0);
+    run.liveTokenTotal = (run.liveTokenTotal ?? 0) + usage.totalTokens;
+  }
+}
+
+function waitError(turn) {
+  return new Error(turn.recoverUntil
+    ? "The turn finished, but its reply could not be restored. Reopen the chat from History."
+    : "The panel stopped waiting. The agent may still be running.");
+}
+
+function remainingTime(turn) {
+  const ms = Math.min(turn.deadline, turn.recoverUntil ?? Infinity) - Date.now();
+  if (ms <= 0) throw waitError(turn);
+  return AbortSignal.timeout(ms);
+}
+
+async function recoverReply(path, turn, assistantId) {
+  if (!assistantId) return;
+  let after = turn.messageCursor;
+  for (;;) {
+    const query = new URLSearchParams({limit:100});
+    if (after) query.set("afterSeq", after);
+    const {items} = await liveApi(path + "messages?" + query, "GET", undefined, remainingTime(turn));
+    const reply = items.find((item) => item.id === assistantId);
+    if (reply) return reply.content;
+    const next = items.at(-1)?.seq;
+    if (items.length && (!Number.isSafeInteger(next) || next <= (after ?? 0)))
+      throw new Error("invalid_chat_history_cursor");
+    if (items.length) turn.messageCursor = after = next;
+    if (items.length < 100) return;
   }
 }
 
 async function advanceLive(run) {
   if (advancingRuns.has(run.id) || isTerminal(run)) return;
   advancingRuns.add(run.id);
+  const previousCount = run.events.length;
+  const previousStatus = run.pendingTurn?.threadStatus?.status;
+  let unchanged = false;
   try {
     if (run.state === "waiting") {
       const input = nextRecordedInput(run)?.text ?? proposedTurn(run);
@@ -108,39 +154,55 @@ async function advanceLive(run) {
     }
     const turn = run.pendingTurn;
     if (!turn) return;
+    turn.deadline ??= Date.now() + turnTimeout;
+    if (run.stopRequested && !turn.submitted && !turn.executionId) {
+      delete run.pendingTurn;
+      run.state = "cancelled";
+      return;
+    }
+    const signal = remainingTime(turn);
     const demoTrains = !run.manual;
     run.webSearch ??= !demoTrains && (!!run.chatId || panelWebSearchEnabled());
     turn.webSearch ??= run.webSearch && panelWebSearchEnabled();
     if (!run.chatId) {
       const chat = await liveApi("chats", "POST", {requestId:run.id, title:runName(run).slice(0,160), demoTrains,
-        webSearch:run.webSearch});
+        webSearch:run.webSearch}, signal);
       run.chatId = chat.id;
       if (run.manual && saveChatReference(run) && !historyView.hidden) renderHistory();
       recordStep(run);
     }
     const path = "chats/" + run.chatId + "/";
-    if (!run.stopRequested && !turn.executionId) {
+    if (!turn.executionId) {
       if (run.manual && turn.userSettings === undefined) {
-        turn.userSettings = await liveApi("settings").catch(() => null);
+        turn.userSettings = await liveApi("settings", "GET", undefined, signal).catch(() => null);
         saveManualChat();
       }
-      if (!run.stopRequested) {
-        const result = await liveApi(path + "messages", "POST", {
-          content:turn.content, clientMessageId:turn.clientMessageId, model:run.model,
-          options:run.liveOptions, webSearch:turn.webSearch,
-        });
-        turn.executionId = result.execution.id;
-        if (run.manual) {
-          run.latestUserSettings = turn.userSettings;
-          delete turn.userSettings;
-        }
+      if (run.stopRequested && !turn.submitted) {
+        delete run.pendingTurn;
+        run.state = "cancelled";
+        return;
+      }
+      // A lost ACK leaves acceptance unknown. Recover the exact receipt before cancelling.
+      if (!turn.submitted) {
+        turn.submitted = true;
         recordStep(run);
       }
+      const result = await liveApi(path + "messages", "POST", {
+        content:turn.content, clientMessageId:turn.clientMessageId, model:run.model,
+        options:run.liveOptions, webSearch:turn.webSearch,
+      }, signal);
+      turn.executionId = result.execution.id;
+      if (run.manual) {
+        run.latestUserSettings = turn.userSettings;
+        delete turn.userSettings;
+      }
+      recordStep(run);
     }
-    if (run.stopRequested && turn.executionId && !turn.cancelSent) {
+    if (run.stopRequested && !turn.cancelSent) {
       const cancellation = {threadId:turn.executionId, requestId:turn.cancelRequestId ??= crypto.randomUUID()};
+      recordStep(run);
       try {
-        await liveApi(path + "cancel-active", "POST", cancellation);
+        await liveApi(path + "cancel-active", "POST", cancellation, signal);
         turn.cancelSent = true;
       }
       catch (error) {
@@ -149,13 +211,9 @@ async function advanceLive(run) {
         turn.cancelSent = true;
       }
     }
-    await readLiveEvents(run);
-    delete turn.connectionRetries;
-    if (run.stopRequested && !turn.executionId) {
-      run.state = "cancelled";
-      return;
-    }
-    const terminal = run.events.find((entry) => entry.executionId === turn.executionId && executionEndEvents.has(entry.backendType));
+    await readLiveEvents(run, signal);
+    const terminal = run.events.slice(turn.eventOffset ?? 0).findLast((entry) =>
+      entry.executionId === turn.executionId && executionEndEvents.has(entry.backendType));
     const status = terminalExecutionStatus(terminal?.backendType) ?? turn.threadStatus?.status;
     if (!["completed", "failed", "cancelled"].includes(status)) {
       if (turn.threadStatus?.alive === false) {
@@ -163,12 +221,16 @@ async function advanceLive(run) {
         throw new Error("The agent runtime stopped responding.");
       }
       if (turn.threadStatus?.alive) delete turn.pollStarted;
-      else if (Date.now() - (turn.pollStarted ??= Date.now()) > 180000)
-        throw new Error("execution_timeout");
+      else if (Date.now() - (turn.pollStarted ??= Date.now()) > 180000) throw waitError(turn);
+      delete turn.connectionRetries;
+      turn.eventOffset = run.events.length;
+      unchanged = previousCount === run.events.length && previousStatus === status;
       return;
     }
     const payload = terminal?.data ?? {};
-    const execution = await liveApi(path + "executions/" + turn.executionId).catch(() => null);
+    if (status === "completed" && typeof payload.response !== "string")
+      turn.recoverUntil ??= Date.now() + recoveryTimeout;
+    const execution = await liveApi(path + "executions/" + turn.executionId, "GET", undefined, remainingTime(turn)).catch(() => null);
     if (status === "failed") {
       saveExecutionDetails(run, turn, execution, terminal, status);
       const code = execution?.errorCode ?? payload.errorCode ?? payload.error?.code ?? turn.threadStatus?.error?.code;
@@ -184,10 +246,11 @@ async function advanceLive(run) {
     let response = payload.response;
     if (typeof response !== "string") {
       const assistantId = execution?.assistantMessageId ?? payload.assistantMessageId;
-      if (!assistantId && !terminal) return;
-      const {items} = await liveApi(path + "messages");
-      response = items.find((item) => item.id === assistantId)?.content;
-      if (typeof response !== "string" && !terminal) return;
+      response = await recoverReply(path, turn, assistantId);
+      if (typeof response !== "string") {
+        turn.pollDelay = 2000;
+        return;
+      }
     }
     saveExecutionDetails(run, turn, execution, terminal, status);
     if (response) message(run, "Souz", response);
@@ -205,16 +268,21 @@ async function advanceLive(run) {
     }
   } catch (error) {
     const turn = run.pendingTurn;
-    if (turn && isLiveConnectionError(error) && (turn.connectionRetries ?? 0) < 3) {
+    const expired = turn && Date.now() >= Math.min(turn.deadline, turn.recoverUntil ?? Infinity);
+    if (!expired && turn && isLiveConnectionError(error) && (turn.connectionRetries ?? 0) < 3) {
       turn.connectionRetries = (turn.connectionRetries ?? 0) + 1;
+      turn.pollDelay = 400 * 2 ** (turn.connectionRetries - 1);
       return;
     }
     run.state = "failed";
-    run.liveError = error.message;
+    run.liveError = expired ? waitError(turn).message :
+      run.stopRequested && turn?.submitted && !turn.cancelSent
+        ? "Cancellation could not be confirmed. The agent may still be running." : error.message;
   } finally {
     advancingRuns.delete(run.id);
     run.elapsed = Date.now() - run.started;
-    recordStep(run);
+    if (unchanged) scheduleStep(run);
+    else recordStep(run);
   }
 }
 
