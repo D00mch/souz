@@ -1,7 +1,11 @@
-import { createCipheriv, createDecipheriv, createHmac, pbkdf2Sync, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHmac, pbkdf2, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { modelUrlAllowed } from "./http.mjs";
+
+const derive = promisify(pbkdf2);
+const readingKeys = new Map();
 
 const directory = process.env.PANEL_CONNECTIONS_DIR;
 const secretDirectory = process.env.PANEL_CONNECTIONS_SECRET_DIR;
@@ -182,7 +186,7 @@ async function keyPassword() {
 
 async function writeKey(path, apiKey) {
   const nonce = randomBytes(16).toString("hex");
-  const material = pbkdf2Sync(await keyPassword() + "-" + nonce, "", 100000, 48, "sha256");
+  const material = await derive(await keyPassword() + "-" + nonce, "", 100000, 48, "sha256");
   const cipher = createCipheriv("aes-256-cbc", material.subarray(0, 32), material.subarray(32));
   const encrypted = Buffer.concat([cipher.update(apiKey, "utf8"), cipher.final()]);
   const payload = encrypted.toString("base64").match(/.{1,64}/g).join("\n");
@@ -193,12 +197,19 @@ function keyFile(id) {
   return "PANEL_MODEL_KEY_" + id.replaceAll("-", "") + ".enc";
 }
 
-export async function readStandConnectionKey(revision, id) {
+export function readStandConnectionKey(revision, id) {
+  const key = revision + "/" + id;
+  if (!readingKeys.has(key))
+    readingKeys.set(key, decryptKey(revision, id).finally(() => readingKeys.delete(key)));
+  return readingKeys.get(key);
+}
+
+async function decryptKey(revision, id) {
   if (!revisionId.test(revision) || !connectionId.test(id)) return null;
   const contents = await readOptional(join(directory, revision, keyFile(id)));
   if (!contents) return null;
   const [nonce, ...encrypted] = contents.split("\n");
-  const material = pbkdf2Sync(await keyPassword() + "-" + nonce, "", 100000, 48, "sha256");
+  const material = await derive(await keyPassword() + "-" + nonce, "", 100000, 48, "sha256");
   const decipher = createDecipheriv("aes-256-cbc", material.subarray(0, 32), material.subarray(32));
   return Buffer.concat([decipher.update(Buffer.from(encrypted.join(""), "base64")), decipher.final()]).toString("utf8");
 }

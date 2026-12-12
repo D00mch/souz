@@ -39,7 +39,7 @@ async function activePolzaSearchConnection() {
 }
 
 export async function polzaSearchAvailable() {
-  try { return !!(await activePolzaSearchConnection())?.apiKey; }
+  try { return (await activeStandConnections()).items.some(({baseUrl}) => baseUrl === polzaBaseUrl); }
   catch { return false; }
 }
 
