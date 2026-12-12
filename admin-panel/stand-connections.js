@@ -106,7 +106,7 @@ async function loadStandConnections() {
     poll = state.pending || state.busy;
   } finally {
     if (poll && loadNumber === standLoadNumber)
-      standPoll = setTimeout(() => { void loadStandConnections().catch(() => {}); }, 2000);
+      standPoll = setTimeout(() => { void loadStandConnections().catch(() => {}); }, 15_000);
   }
 }
 
