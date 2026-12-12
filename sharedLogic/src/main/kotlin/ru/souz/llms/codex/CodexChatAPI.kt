@@ -5,7 +5,6 @@ import com.fasterxml.jackson.module.kotlin.readValue
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.timeout
 import io.ktor.client.request.header
-import io.ktor.client.request.post
 import io.ktor.client.request.preparePost
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsChannel
@@ -14,11 +13,11 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
+import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.readUTF8Line
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.CancellationException
-import org.slf4j.LoggerFactory
 import ru.souz.db.SettingsProvider
 import ru.souz.llms.LLMChatAPI
 import ru.souz.llms.LLMMessageRole
@@ -31,99 +30,70 @@ class CodexChatAPI(
     private val settingsProvider: SettingsProvider,
     private val oauthService: CodexOAuthService,
     private val client: HttpClient,
+    private val endpoints: CodexEndpoints = oauthService.endpoints,
+    private val serviceTier: String? = null,
+    private val timeoutMillis: Long? = null,
 ) : LLMChatAPI {
+    // The Responses endpoint streams both modes. Only a completed response commits buffered tool calls.
+    override suspend fun messageStream(body: LLMRequest.Chat): Flow<LLMResponse.Chat> = flow { emit(message(body)) }
 
-    private val l = LoggerFactory.getLogger(CodexChatAPI::class.java)
-
-    // Codex API requires stream=true; accumulate all chunks into one response.
     override suspend fun message(body: LLMRequest.Chat): LLMResponse.Chat = try {
-        messageStream(body).let { flow ->
-            var last: LLMResponse.Chat = LLMResponse.Chat.Error(-1, "No response from Codex")
-            flow.collect { chunk -> last = chunk }
-            last
-        }.also { result ->
-            if (result is LLMResponse.Chat.Ok) l.info("Codex model: ${body.model}. Response received")
+        val login = oauthService.credentialsFor(endpoints)
+        client.preparePost(endpoints.responsesUrl) {
+            timeout { requestTimeoutMillis = timeoutMillis ?: settingsProvider.requestTimeoutMillis }
+            contentType(ContentType.Application.Json)
+            header(HttpHeaders.Authorization, "Bearer ${login.accessToken}")
+            header("Chatgpt-Account-Id", login.accountId)
+            header("originator", ORIGINATOR)
+            header("OpenAI-Beta", OPENAI_BETA)
+            serviceTier?.let { header("x-codex-routing-hint", "model=${body.model};tier=$it") }
+            setBody(buildResponsesRequest(body))
+        }.execute { response ->
+            if (response.status.isSuccess()) readResponse(response.bodyAsChannel(), body.model)
+            else LLMResponse.Chat.Error(response.status.value, response.bodyAsText())
         }
-    } catch (cancellation: CancellationException) {
-        throw cancellation
-    } catch (t: Throwable) {
-        l.error("Codex model: ${body.model}. Error in chat", t)
-        LLMResponse.Chat.Error(-1, "Codex error: ${t.message}")
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        LLMResponse.Chat.Error(-1, "Codex request failed: ${error.message}")
     }
 
-    override suspend fun messageStream(body: LLMRequest.Chat): Flow<LLMResponse.Chat> = channelFlow {
-        try {
-            val token = oauthService.refreshTokenIfNeeded()
-            val accountId = settingsProvider.codexAccountId.orEmpty()
-            val requestBody = buildResponsesRequest(body, stream = true)
-
-            client.preparePost(CODEX_BASE_URL) {
-                timeout { requestTimeoutMillis = settingsProvider.requestTimeoutMillis }
-                contentType(ContentType.Application.Json)
-                header(HttpHeaders.Authorization, "Bearer $token")
-                header("Chatgpt-Account-Id", accountId)
-                header("originator", ORIGINATOR)
-                header("OpenAI-Beta", OPENAI_BETA)
-                setBody(requestBody)
-            }.execute { response ->
-                if (!response.status.isSuccess()) {
-                    send(LLMResponse.Chat.Error(response.status.value, response.bodyAsText()))
-                    return@execute
-                }
-
-                val channel = response.bodyAsChannel()
-                var pendingEvent: String? = null
-                val collectedItems = mutableListOf<JsonNode>()
-                val created = System.currentTimeMillis() / 1000
-
-                while (!channel.isClosedForRead) {
-                    val line = channel.readUTF8Line() ?: break
-                    when {
-                        line.startsWith("event: ") -> pendingEvent = line.removePrefix("event: ").trim()
-                        line.startsWith("data: ") -> {
-                            val data = line.removePrefix("data: ").trim()
-                            if (data == "[DONE]") break
-                            try {
-                                val node = restJsonMapper.readTree(data)
-                                // Event type: prefer SSE header, fall back to JSON "type" field
-                                val eventType = pendingEvent ?: node["type"]?.asText()
-                                l.info("Codex SSE event: $eventType")
-                                when (eventType) {
-                                    "response.output_item.done" -> {
-                                        val item = node["item"] ?: node
-                                        collectedItems.add(item)
-                                    }
-                                    "response.completed" -> {
-                                        val resp = node["response"] ?: node
-                                        send(buildChatOkFromItems(collectedItems, resp["usage"], body.model, created))
-                                        return@execute
-                                    }
-                                    "error", "response.failed", "response.incomplete" -> {
-                                        send(streamFailure(node, eventType))
-                                        return@execute
-                                    }
-                                }
-                            } catch (cancellation: CancellationException) {
-                                throw cancellation
-                            } catch (e: Exception) {
-                                l.debug("Codex SSE parse error: ${e.message}")
-                            }
-                            pendingEvent = null
-                        }
+    private suspend fun readResponse(channel: ByteReadChannel, model: String): LLMResponse.Chat {
+        val items = mutableListOf<JsonNode>()
+        val data = StringBuilder()
+        var event: String? = null
+        while (true) {
+            val line = channel.readUTF8Line(MAX_FRAME_CHARS)
+            if (!line.isNullOrEmpty()) {
+                when {
+                    line.startsWith("event:") -> event = line.substringAfter(':').trim()
+                    line.startsWith("data:") -> {
+                        if (data.isNotEmpty()) data.append('\n')
+                        data.append(line.substringAfter(':').removePrefix(" "))
+                        check(data.length <= MAX_FRAME_CHARS) { "Codex event too large" }
                     }
                 }
-
-                // fallback: if response.completed never fired but items were collected
-                if (collectedItems.isNotEmpty()) {
-                    send(buildChatOkFromItems(collectedItems, null, body.model, created))
-                }
+                continue
             }
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (t: Throwable) {
-            l.error("Codex stream error", t)
-            send(LLMResponse.Chat.Error(-1, "Codex stream error: ${t.message}"))
+            if (data.isNotEmpty()) {
+                if (data.toString() == "[DONE]") break
+                val node = restJsonMapper.readTree(data.toString())
+                when (val type = event ?: node.path("type").asText()) {
+                    "response.output_item.done" -> items.add(node["item"] ?: node)
+                    "error", "response.failed", "response.incomplete" -> return streamFailure(node, type)
+                    "response.completed" -> {
+                        val response = node["response"] ?: node
+                        if (response.path("status").asText("completed") != "completed") return streamFailure(node, type)
+                        val output = response["output"]?.toList().orEmpty().ifEmpty { items }
+                        return buildChatOkFromItems(output, response["usage"], model, System.currentTimeMillis() / 1000)
+                    }
+                }
+                data.clear()
+            }
+            if (line == null) break
+            event = null
         }
+        return LLMResponse.Chat.Error(502, "Codex response did not complete.")
     }
 
     private fun streamFailure(node: JsonNode, eventType: String): LLMResponse.Chat.Error {
@@ -148,54 +118,40 @@ class CodexChatAPI(
 
     // --- Request building ---
 
-    private fun buildResponsesRequest(body: LLMRequest.Chat, stream: Boolean): Map<String, Any?> {
-        val instructions = body.messages.firstOrNull { it.role == LLMMessageRole.system }?.content
-        val inputItems = body.messages
-            .filter { it.role != LLMMessageRole.system }
-            .mapNotNull { msg -> mapMessageToInputItem(msg) }
-
-        l.info("Codex input[${inputItems.size}]: ${inputItems.mapIndexed { i, item ->
-            val type = item["type"] as? String ?: "?"
-            val extra = when (type) {
-                "function_call" -> " call_id=${item["call_id"]} name=${item["name"]}"
-                "function_call_output" -> " call_id=${item["call_id"]}"
-                "message" -> " role=${item["role"]}"
-                else -> ""
-            }
-            "[$i]$type$extra"
-        }}")
-
-        val tools: List<Map<String, Any>>? = body.functions.takeIf { it.isNotEmpty() }?.map { fn ->
+    private fun buildResponsesRequest(body: LLMRequest.Chat): Map<String, Any> = buildMap {
+        put("model", body.model)
+        put("store", false)
+        put("stream", true)
+        put("instructions", body.messages.filter { it.role == LLMMessageRole.system }.joinToString("\n\n") { it.content })
+        put("input", body.messages.mapNotNull(::mapMessageToInputItem))
+        serviceTier?.let { put("service_tier", it) }
+        body.reasoningEffort?.let { put("reasoning", mapOf("effort" to it)) }
+        body.responseFormat?.let { format ->
+            val schema = format["json_schema"] as? Map<*, *>
+            val textFormat = if (format["type"] == "json_schema") requireNotNull(schema) + ("type" to "json_schema") else format
+            put("text", mapOf("format" to textFormat))
+        }
+        if (body.functions.isNotEmpty()) put("tools", body.functions.map { fn ->
             mapOf(
-                "type" to "function",
-                "name" to fn.name,
-                "description" to fn.description,
-                "parameters" to mapOf(
-                    "type" to fn.parameters.type,
-                    "properties" to fn.parameters.properties.mapValues { (_, prop) ->
-                        buildMap {
-                            put("type", prop.type)
-                            if (!prop.description.isNullOrBlank()) put("description", prop.description)
-                            if (!prop.enum.isNullOrEmpty()) put("enum", prop.enum)
-                            if (prop.type == "array") {
-                                put("items", emptyMap<String, Any>())
-                            }
-                        }
-                    },
-                    "required" to fn.parameters.required,
-                )
+                "type" to "function", "name" to fn.name, "description" to fn.description,
+                "parameters" to buildMap {
+                    put("type", fn.parameters.type)
+                    put("properties", fn.parameters.properties.mapValues { it.value.schema() })
+                    put("required", fn.parameters.required)
+                    fn.parameters.additionalProperties?.let { put("additionalProperties", it) }
+                },
             )
-        }
+        })
+    }
 
-        return buildMap {
-            put("model", body.model)
-            body.reasoningEffort?.let { put("reasoning", mapOf("effort" to it)) }
-            put("input", inputItems)
-            if (!instructions.isNullOrBlank()) put("instructions", instructions)
-            put("store", false)
-            put("stream", stream)
-            if (!tools.isNullOrEmpty()) put("tools", tools)
-        }
+    private fun LLMRequest.Property.schema(): Map<String, Any> = buildMap {
+        put("type", type)
+        description?.let { put("description", it) }
+        enum?.let { put("enum", it) }
+        if (type == "array") put("items", items?.schema().orEmpty())
+        properties?.let { put("properties", it.mapValues { entry -> entry.value.schema() }) }
+        required?.let { put("required", it) }
+        additionalProperties?.let { put("additionalProperties", it) }
     }
 
     private fun mapMessageToInputItem(msg: LLMRequest.Message): Map<String, Any?>? {
@@ -240,19 +196,6 @@ class CodexChatAPI(
 
     // --- Response parsing ---
 
-    private fun parseResponsesResponse(text: String, model: String): LLMResponse.Chat {
-        return try {
-            val node = restJsonMapper.readTree(text)
-            val outputArray = node["output"] ?: return LLMResponse.Chat.Error(-1, "No output in response")
-            val usageNode = node["usage"]
-            val created = node["created_at"]?.asLong() ?: (System.currentTimeMillis() / 1000)
-            buildChatOkFromItems(outputArray.toList(), usageNode, model, created)
-        } catch (e: Exception) {
-            l.error("Codex: failed to parse response: $text", e)
-            LLMResponse.Chat.Error(-1, "Parse error: ${e.message}")
-        }
-    }
-
     private fun buildChatOkFromItems(
         items: List<JsonNode>,
         usageNode: JsonNode?,
@@ -261,7 +204,6 @@ class CodexChatAPI(
     ): LLMResponse.Chat.Ok {
         val choices = mutableListOf<LLMResponse.Choice>()
 
-        l.info("Codex: parsing ${items.size} output items: ${items.map { it["type"]?.asText() }}")
         items.forEach { item ->
             val type = item["type"]?.asText()
             when (type) {
@@ -319,14 +261,14 @@ class CodexChatAPI(
             promptTokens = usageNode?.get("input_tokens")?.asInt() ?: 0,
             completionTokens = usageNode?.get("output_tokens")?.asInt() ?: 0,
             totalTokens = usageNode?.get("total_tokens")?.asInt() ?: 0,
-            precachedTokens = 0,
+            precachedTokens = usageNode?.path("input_tokens_details")?.path("cached_tokens")?.asInt() ?: 0,
         )
 
         return LLMResponse.Chat.Ok(choices = choices, created = created, model = model, usage = usage)
     }
 
     companion object {
-        private const val CODEX_BASE_URL = "https://chatgpt.com/backend-api/codex/responses"
+        private const val MAX_FRAME_CHARS = 8 * 1024 * 1024
         private const val ORIGINATOR = "codex_cli_rs"
         private const val OPENAI_BETA = "responses=experimental"
     }

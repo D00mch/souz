@@ -139,7 +139,9 @@ class BackendPluginExecutionE2eTest {
                 assertEquals(listOf(v1), restJsonMapper.readValue(waiting.metadata.getValue("pluginBindings"), Array<PluginBinding>::class.java).toList())
                 assertTrue(waiting.metadata.getValue("enabledTools").contains(REPORT))
                 assertEquals("reported-v1", wait.output)
-                assertTrue(backend.pluginRuntime.snapshot.status.single().versions.all { it.executions == 0 && it.calls == 0 })
+                eventually("plugin calls and execution references released during saved wait") {
+                    true.takeIf { backend.pluginRuntime.snapshot.status.single().versions.all { it.executions == 0 && it.calls == 0 } }
+                }
 
                 val v2 = installPlugin("kotlin-v2", 1)
                 assertEquals(setOf("v1", "v2"), backend.pluginRuntime.snapshot.status.single().versions.map { it.binding.version }.toSet())
@@ -149,9 +151,7 @@ class BackendPluginExecutionE2eTest {
                 }
                 assertEquals(HttpStatusCode.Accepted, retired.status)
                 backend.pluginRuntime.reconcile()
-                eventually("retired v1 unloaded during saved wait") {
-                    true.takeIf { backend.pluginRuntime.snapshot.status.single().versions.none { it.binding.version == "v1" } }
-                }
+                awaitPluginUnloaded(v1)
                 // Changes apply to subsequent requests; a persisted continuation retains its own allowlist.
                 assertEquals(HttpStatusCode.OK, client.patch(BackendHttpRoutes.SETTINGS) {
                     trusted(user); jsonBody("""{"enabledTools":[]}""")
@@ -176,7 +176,7 @@ class BackendPluginExecutionE2eTest {
                     val expected = if (legacy) "reported-skill_unavailable" else "reported-v1"
                     assertEquals(expected, lastAssistant(user, chat))
                     assertEquals(AgentExecutionStatus.COMPLETED, backend.executionRepository.get(user, executionId)?.status)
-                    assertTrue(backend.pluginRuntime.snapshot.status.single().versions.none { it.binding.version == "v1" })
+                    awaitPluginUnloaded(v1)
 
                     val denied = submitPluginRequest(user, chat, "changed allowlist")
                     backend.awaitExecution(denied)
@@ -325,6 +325,11 @@ class BackendPluginExecutionE2eTest {
 
     private suspend fun BackendE2eScope.awaitPlugin(binding: PluginBinding) = eventually("plugin ${binding.version} applied", 15.seconds) {
         true.takeIf { binding in backend.pluginRuntime.snapshot.defaultBindings }
+    }
+
+    // The execution can finish before the plugin worker closes the retired version.
+    private suspend fun BackendE2eScope.awaitPluginUnloaded(binding: PluginBinding) = eventually("plugin ${binding.version} unloaded") {
+        true.takeIf { backend.pluginRuntime.snapshot.status.single().versions.none { it.binding == binding } }
     }
 
     private suspend fun BackendE2eScope.submitPluginRequest(user: String, chat: String, prompt: String): UUID {

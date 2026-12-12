@@ -1,6 +1,7 @@
 package ru.souz.backend.llm
 
 import ru.souz.agent.AgentId
+import ru.souz.db.CodexCredentials
 import ru.souz.db.SettingsProvider
 import ru.souz.llms.EmbeddingsModel
 import ru.souz.llms.LLMModel
@@ -19,10 +20,7 @@ internal class LlmSettingsStub : SettingsProvider {
     override var openaiSummarizationBaseUrl: String? = null
     override var openaiSummarizationModel: String? = null
     override var openaiSummarizationParameters: String? = null
-    override var codexAccessToken: String? = null
-    override var codexRefreshToken: String? = null
-    override var codexAccountId: String? = null
-    override var codexExpiresAt: Long? = null
+    override var codexCredentials: CodexCredentials? = null
     override var activeAgentId: AgentId = AgentId.default
     override var gigaModel: LLMModel = LLMModel.Max
     override var useFewShotExamples: Boolean = false

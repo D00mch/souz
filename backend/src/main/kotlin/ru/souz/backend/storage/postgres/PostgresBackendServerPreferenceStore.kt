@@ -1,5 +1,6 @@
 package ru.souz.backend.storage.postgres
 
+import com.fasterxml.jackson.module.kotlin.readValue
 import javax.sql.DataSource
 import ru.souz.backend.settings.repository.BackendServerPreferenceStore
 import ru.souz.db.AesGcmSecretCodec
@@ -8,59 +9,39 @@ class PostgresBackendServerPreferenceStore(
     private val dataSource: DataSource,
     private val masterKey: String,
 ) : BackendServerPreferenceStore {
-    override fun get(key: String): String? =
-        dataSource.connection.use { connection ->
-            connection.prepareStatement(
-                """
-                select encrypted_value
-                from backend_server_preferences
-                where preference_key = ?
-                """.trimIndent()
-            ).use { statement ->
-                statement.setString(1, key)
-                statement.executeQuery().use { resultSet ->
-                    if (resultSet.next()) {
-                        AesGcmSecretCodec.decrypt(
-                            masterKey = masterKey,
-                            payload = resultSet.getBytes("encrypted_value").toString(Charsets.UTF_8),
-                        )
-                    } else {
-                        null
+    override var codexState: Map<String, String>
+        get() = dataSource.connection.use { connection ->
+            connection.createStatement().use { statement ->
+                statement.executeQuery(
+                    "select preference_key, encrypted_value from backend_server_preferences where preference_key in ($LEGACY, 'CODEX_OAUTH')"
+                ).use { rows ->
+                    val legacy = mutableMapOf<String, String>()
+                    while (rows.next()) {
+                        val key = rows.getString(1)
+                        val value = AesGcmSecretCodec.decrypt(masterKey, rows.getBytes(2).decodeToString())
+                        if (key == "CODEX_OAUTH") return postgresStorageMapper.readValue(value)
+                        legacy[key] = value
                     }
+                    legacy
+                }
+            }
+        }
+        set(value) {
+            val encrypted = AesGcmSecretCodec.encrypt(masterKey, postgresStorageMapper.writeValueAsString(value))
+            // Retire the individual fields atomically with the first rotation or terminal rejection.
+            dataSource.connection.use { connection ->
+                connection.prepareStatement(
+                    """with retired as (delete from backend_server_preferences where preference_key in ($LEGACY))
+                       insert into backend_server_preferences(preference_key, encrypted_value) values ('CODEX_OAUTH', ?)
+                       on conflict (preference_key) do update set encrypted_value = excluded.encrypted_value, updated_at = now()"""
+                ).use {
+                    it.setBytes(1, encrypted.toByteArray())
+                    it.executeUpdate()
                 }
             }
         }
 
-    override fun put(key: String, value: String) {
-        val encryptedValue = AesGcmSecretCodec.encrypt(masterKey = masterKey, plainText = value)
-        dataSource.connection.use { connection ->
-            connection.prepareStatement(
-                """
-                insert into backend_server_preferences(preference_key, encrypted_value)
-                values (?, ?)
-                on conflict (preference_key) do update
-                set encrypted_value = excluded.encrypted_value,
-                    updated_at = now()
-                """.trimIndent()
-            ).use { statement ->
-                statement.setString(1, key)
-                statement.setBytes(2, encryptedValue.toByteArray(Charsets.UTF_8))
-                statement.executeUpdate()
-            }
-        }
-    }
-
-    override fun remove(key: String) {
-        dataSource.connection.use { connection ->
-            connection.prepareStatement(
-                """
-                delete from backend_server_preferences
-                where preference_key = ?
-                """.trimIndent()
-            ).use { statement ->
-                statement.setString(1, key)
-                statement.executeUpdate()
-            }
-        }
+    private companion object {
+        const val LEGACY = "'CODEX_ACCESS_TOKEN','CODEX_REFRESH_TOKEN','CODEX_ACCOUNT_ID','CODEX_EXPIRES_AT','CODEX_REJECTED_DEPLOY_REFRESH_TOKEN'"
     }
 }

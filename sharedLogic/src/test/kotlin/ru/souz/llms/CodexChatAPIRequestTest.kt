@@ -8,7 +8,6 @@ import io.ktor.client.engine.mock.toByteArray
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.headersOf
-import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlin.test.Test
@@ -18,7 +17,9 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
+import ru.souz.db.CodexCredentials
 import ru.souz.db.SettingsProvider
+import ru.souz.llms.codex.CodexEndpoints
 import ru.souz.llms.codex.CodexChatAPI
 import ru.souz.llms.codex.CodexOAuthService
 import ru.souz.llms.http.providerHttpClientDefaults
@@ -38,7 +39,10 @@ class CodexChatAPIRequestTest {
         val configured = captureRequest(chatRequest().copy(reasoningEffort = "low"))
         assertEquals(mapOf("effort" to "low"), configured["reasoning"])
         assertTrue("reasoning_effort" !in configured)
-        assertTrue("reasoning" !in captureRequest(chatRequest()))
+        val schema = mapOf("name" to "summary", "schema" to mapOf("type" to "object"))
+        val plain = captureRequest(chatRequest().copy(responseFormat = mapOf("type" to "json_schema", "json_schema" to schema)))
+        assertTrue("reasoning" !in plain && "max_output_tokens" !in plain)
+        assertEquals(mapOf("format" to (schema + ("type" to "json_schema"))), plain["text"])
     }
 
     @Test
@@ -61,36 +65,36 @@ class CodexChatAPIRequestTest {
     }
 
     @Test
-    fun `tool array properties include an item schema`() = runTest {
-        val request = captureRequest(
-            body = LLMRequest.Chat(
-                model = LLMModel.CodexGpt54.alias,
-                maxTokens = 256,
-                messages = listOf(
-                    LLMRequest.Message(role = LLMMessageRole.user, content = "list skills"),
-                ),
-                functions = listOf(
-                    LLMRequest.Function(
-                        name = "GetSkills",
-                        description = "Get skills",
-                        parameters = LLMRequest.Parameters(
-                            type = "object",
-                            properties = mapOf(
-                                "skillIds" to LLMRequest.Property(type = "array"),
-                            ),
-                        ),
-                    )
-                ),
-            ),
-        )
+    fun `a partial stream fails and a completed multiline event supplies output and cached usage`() = runTest {
+        val complete = """event:response.completed
+            |data:{"response":{"output":[{"type":"message","content":"final"}],
+            |data:"usage":{"input_tokens_details":{"cached_tokens":7}}}}
+            |
+        """.trimMargin()
+        for (end in listOf("data: [DONE]", complete)) {
+            HttpClient(responseEngine("$PARTIAL_ITEM\n\n$end\n\n")) { providerHttpClientDefaults() }.use {
+                val response = createApi(it).message(chatRequest())
+                if (end == complete) {
+                    assertEquals("final", assertIs<LLMResponse.Chat.Ok>(response).choices.single().message.content)
+                    assertEquals(7, response.usage.precachedTokens)
+                } else assertEquals(502, assertIs<LLMResponse.Chat.Error>(response).status)
+            }
+        }
+    }
 
-        @Suppress("UNCHECKED_CAST")
-        val tools = request["tools"] as List<Map<String, Any?>>
-        @Suppress("UNCHECKED_CAST")
-        val parameters = tools.single()["parameters"] as Map<String, Any?>
-        @Suppress("UNCHECKED_CAST")
-        val properties = parameters["properties"] as Map<String, Map<String, Any?>>
-        assertNotNull(properties.getValue("skillIds")["items"])
+    @Test
+    fun `tool schemas retain nested constraints and supply omitted array items`() = runTest {
+        val fields = mapOf(
+            "ids" to LLMRequest.Property("array"),
+            "entries" to LLMRequest.Property("array", items = LLMRequest.Property("object",
+                properties = mapOf("id" to LLMRequest.Property("string")), additionalProperties = false)),
+        )
+        val tool = LLMRequest.Function("Lookup", "Lookup", LLMRequest.Parameters("object", fields))
+        val request = captureRequest(chatRequest().copy(functions = listOf(tool)))
+        val properties = restJsonMapper.valueToTree<JsonNode>(request).at("/tools/0/parameters/properties")
+        assertTrue(properties.at("/ids/items").isObject)
+        assertEquals("string", properties.at("/entries/items/properties/id/type").textValue())
+        assertEquals(false, properties.at("/entries/items/additionalProperties").asBoolean(true))
     }
 
     @Test
@@ -104,51 +108,31 @@ class CodexChatAPIRequestTest {
             assertEquals("<|DSML|calls>", text.message.content)
             assertTrue(choice.message.content.isEmpty())
             assertEquals("call_123", choice.message.functionsStateId)
-            assertEquals(
-                LLMResponse.FunctionCall(
-                    name = "RunSkillCommand",
-                    arguments = mapOf(
-                        "skillId" to "InternetSearch",
-                        "arguments" to mapOf("query" to "Kotlin coroutines"),
-                    ),
-                ),
-                choice.message.functionCall,
-            )
+            val args = mapOf("skillId" to "InternetSearch", "arguments" to mapOf("query" to "Kotlin coroutines"))
+            assertEquals(LLMResponse.FunctionCall("RunSkillCommand", args), choice.message.functionCall)
 
             val historyMessage = assertNotNull(choice.toMessage())
             assertEquals("call_123", historyMessage.functionsStateId)
             assertTrue(historyMessage.content.isEmpty())
             assertEquals("RunSkillCommand", historyMessage.functionCall?.name)
-            assertEquals(
-                restJsonMapper.readTree(
-                    """{"skillId":"InternetSearch","arguments":{"query":"Kotlin coroutines"}}"""
-                ),
-                restJsonMapper.readTree(historyMessage.functionCall?.arguments),
-            )
+            val expected = restJsonMapper.valueToTree<JsonNode>(args)
+            assertEquals(expected, restJsonMapper.readTree(historyMessage.functionCall?.arguments))
 
             assertIs<LLMResponse.Chat.Ok>(api.message(chatRequest().copy(messages = listOf(historyMessage))))
-            val request = restJsonMapper.readValue<Map<String, Any?>>(engine.requestHistory.last().body.toByteArray())
-            @Suppress("UNCHECKED_CAST")
-            val inputItem = (request["input"] as List<Map<String, Any?>>).single()
-            assertEquals("function_call", inputItem["type"])
-            assertEquals("call_123", inputItem["call_id"])
-            assertEquals("RunSkillCommand", inputItem["name"])
-            assertEquals(
-                restJsonMapper.readTree(
-                    """{"skillId":"InternetSearch","arguments":{"query":"Kotlin coroutines"}}"""
-                ),
-                restJsonMapper.readTree(inputItem["arguments"] as String),
-            )
+            val item = restJsonMapper.readTree(engine.requestHistory.last().body.toByteArray())["input"].single()
+            assertEquals("function_call", item["type"].asText())
+            assertEquals("call_123", item["call_id"].asText())
+            assertEquals("RunSkillCommand", item["name"].asText())
+            assertEquals(expected, restJsonMapper.readTree(item["arguments"].asText()))
         }
     }
 
     private fun createApi(client: HttpClient): CodexChatAPI {
         val settingsProvider = mockk<SettingsProvider>(relaxed = true)
         every { settingsProvider.requestTimeoutMillis } returns 1_000L
-        every { settingsProvider.codexAccountId } returns "account-id"
-        val oauthService = mockk<CodexOAuthService>()
-        coEvery { oauthService.refreshTokenIfNeeded() } returns "access-token"
-        return CodexChatAPI(settingsProvider, oauthService, client)
+        every { settingsProvider.codexCredentials } returns CodexCredentials("key", "refresh", "account", Long.MAX_VALUE)
+        every { settingsProvider.codexEndpoints } returns CodexEndpoints()
+        return CodexChatAPI(settingsProvider, CodexOAuthService(settingsProvider, client), client)
     }
 
     private fun responseEngine(streamBody: String) = MockEngine {

@@ -1,6 +1,5 @@
 package ru.souz.backend.common
 
-import ru.souz.backend.llm.hasCompleteCodexOAuthCredentials
 import ru.souz.db.SettingsProvider
 import ru.souz.llms.LLMModel
 import ru.souz.llms.LlmProvider
@@ -46,6 +45,3 @@ object BackendLlmSupport {
 
 internal fun SettingsProvider.supportsChatModel(model: LLMModel): Boolean =
     model in BackendLlmSupport.chatModels && (model != LLMModel.OpenAICompatibleCustom || !openaiModel.isNullOrBlank())
-
-internal fun SettingsProvider.hasServerChatAccess(provider: LlmProvider): Boolean =
-    if (provider == LlmProvider.CODEX) hasCompleteCodexOAuthCredentials() else hasKey(provider)
