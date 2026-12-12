@@ -4,9 +4,8 @@ const standSection = document.querySelector("#stand-connections");
 const standList = document.querySelector("#stand-connection-list");
 const standStatus = document.querySelector("#stand-connection-status");
 const standAdd = document.querySelector("#stand-connection-add");
-const standDialog = document.querySelector("#stand-connection-dialog");
 const standForm = document.querySelector("#stand-connection-form");
-const standFormStatus = document.querySelector("#stand-connection-dialog-status");
+const standFormStatus = document.querySelector("#stand-connection-form-status");
 const standCheck = document.querySelector("#stand-connection-check");
 const standSubmit = document.querySelector("#stand-connection-submit");
 const standCheckStatus = document.querySelector("#stand-connection-check-status");
@@ -62,7 +61,6 @@ function renderStandConnections() {
         button.dataset.action = action;
         button.dataset.id = item.id;
         button.textContent = t(caption);
-        button.disabled = standBusy || standState?.busy;
         actions.append(button);
       }
       row.append(label, actions);
@@ -77,6 +75,7 @@ function renderStandConnections() {
     }
     return row;
   }));
+  syncStandListControls();
 }
 
 async function loadStandConnections() {
@@ -102,7 +101,6 @@ async function loadStandConnections() {
     standState = state;
     standItems = state.items;
     standSection.hidden = !state.enabled;
-    standAdd.disabled = standBusy || state.busy;
     renderPolzaSearchSetting();
     if (changed) renderStandConnections();
     poll = state.pending || state.busy;
@@ -112,23 +110,46 @@ async function loadStandConnections() {
   }
 }
 
-function openStandConnection(opener, item) {
+function openStandConnection(item) {
   editingStandConnection = item?.id;
   standForm.reset();
   standFormStatus.textContent = "";
+  standStatus.textContent = "";
   clearStandCheck();
   if (item) {
     standForm.elements.baseUrl.value = item.baseUrl;
     standForm.elements.modelId.value = item.modelId;
     standForm.elements.disableThinking.checked = item.disableThinking;
   }
-  openPanelDialog(standDialog, opener);
+  standForm.hidden = false;
+  syncStandListControls();
+  standForm.elements.baseUrl.focus();
+}
+
+function closeStandConnection() {
+  standForm.hidden = true;
+  standForm.reset();
+  clearStandCheck();
+  editingStandConnection = undefined;
+  syncStandListControls();
+}
+
+function focusStandConnection(id) {
+  const edit = [...standList.querySelectorAll('[data-action="edit"]:enabled')]
+    .find((button) => button.dataset.id === id);
+  (edit ?? standAdd).focus();
+}
+
+function syncStandListControls() {
+  standAdd.hidden = !standForm.hidden;
+  standAdd.disabled = standBusy || standState?.busy;
+  for (const button of standList.querySelectorAll("button"))
+    button.disabled = standAdd.disabled || !standForm.hidden;
 }
 
 function setStandBusy(busy) {
   standBusy = busy;
-  standAdd.disabled = busy || standState?.busy;
-  for (const button of standList.querySelectorAll("button")) button.disabled = busy || standState?.busy;
+  syncStandListControls();
   for (const field of standForm.elements) field.disabled = busy;
   standSubmit.disabled = busy || !standCheckReceipt;
 }
@@ -168,8 +189,8 @@ standCheck.onclick = async () => {
 
 async function runStandAction(method, id, body, check = false) {
   if (standBusy) return;
-  const status = standDialog.open ? standFormStatus : standStatus;
-  let savedFromDialog = false;
+  const editing = !standForm.hidden;
+  const status = editing ? standFormStatus : standStatus;
   setStandBusy(true);
   status.textContent = t(check ? "Checking access…" : "Saving connection…");
   try {
@@ -184,29 +205,29 @@ async function runStandAction(method, id, body, check = false) {
       status.textContent = t("Model responded.");
       return;
     }
-    if (standDialog.open) {
-      savedFromDialog = true;
-      standDialog.close();
-    }
+    if (editing) closeStandConnection();
     standStatus.textContent = t(method === "DELETE" ? "Removal saved." : "Connection saved.");
     await loadStandConnections().catch(() => {});
   } catch {
     status.textContent = t("Connection request failed.");
   } finally {
     setStandBusy(false);
-    if (savedFromDialog) {
-      const edit = [...standList.querySelectorAll('[data-action="edit"]:enabled')]
-        .find((button) => button.dataset.id === id);
-      (edit ?? standAdd).focus();
-    }
+    if (editing && standForm.hidden) focusStandConnection(id);
   }
 }
 
-standAdd.onclick = () => openStandConnection(standAdd);
-standDialog.addEventListener("cancel", (event) => { if (standBusy) event.preventDefault(); });
-standDialog.addEventListener("close", () => {
-  standForm.reset();
-  clearStandCheck();
+standAdd.onclick = () => openStandConnection();
+const standCancel = document.querySelector("#stand-connection-cancel");
+standCancel.onclick = () => {
+  const id = editingStandConnection;
+  closeStandConnection();
+  focusStandConnection(id);
+};
+standForm.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    event.preventDefault();
+    standCancel.click();
+  }
 });
 standForm.addEventListener("input", () => {
   clearStandCheck();
@@ -220,11 +241,11 @@ standForm.onsubmit = (event) => {
 };
 standList.onclick = (event) => {
   const button = event.target.closest("[data-action]");
-  if (!button || standBusy) return;
+  if (!button || button.disabled) return;
   const item = standItems.find(({id}) => id === button.dataset.id);
   if (!item) return;
   if (button.dataset.action === "check") void runStandAction("POST", item.id, undefined, true);
-  if (button.dataset.action === "edit") openStandConnection(button, item);
+  if (button.dataset.action === "edit") openStandConnection(item);
   if (button.dataset.action === "delete" && confirm(t("Delete this connection?")))
     void runStandAction("DELETE", item.id);
 };

@@ -10,7 +10,8 @@ const settingsSave = document.querySelector("#settings-save");
 const settingsReset = document.querySelector("#settings-reset");
 const settingsStatus = document.querySelector("#settings-status");
 const languageThemeNote = document.querySelector("#language-theme-note");
-const polzaSearchToggle = document.querySelector("#polza-search-enabled");
+const polzaSearchCard = document.querySelector("#polza-search-card");
+const polzaSearchAction = document.querySelector("#polza-search-action");
 const polzaSearchState = document.querySelector("#polza-search-state");
 const polzaSearchWarning = document.querySelector("#polza-search-warning");
 const polzaSearchKey = settingsPrefix + "polzaWebSearch";
@@ -48,7 +49,6 @@ let changingMcp = false;
 let savedTheme = document.documentElement.dataset.theme;
 let draftInterfaceLanguage;
 let savedPolzaSearch = preference("localStorage", polzaSearchKey) === "true";
-let draftPolzaSearch = savedPolzaSearch;
 let pendingPreferences = false;
 const liveWorkspaceReady = new Promise((resolve) => {
   document.addEventListener("DOMContentLoaded", () => {
@@ -105,15 +105,19 @@ function renderLiveSettingsLabels() {
 }
 
 function renderPolzaSearchSetting() {
-  const available = liveBootstrap?.features?.polzaWebSearch === true;
-  polzaSearchToggle.disabled = !available || changingKey || savingPreferences;
-  polzaSearchToggle.checked = available && draftPolzaSearch;
-  polzaSearchState.textContent = t(available ? (polzaSearchToggle.checked ? "On" : "Off") : "Inactive");
-  polzaSearchWarning.hidden = liveBootstrap?.features?.polzaWebSearch !== false;
+  const available = liveBootstrap?.features?.polzaWebSearch;
+  const active = panelWebSearchEnabled();
+  const needsConnection = available === false;
+  polzaSearchCard.dataset.state = needsConnection ? "connection-required" : active ? "active" : "inactive";
+  polzaSearchState.textContent = t(needsConnection ? "Connection required" : active ? "Active" : "Inactive");
+  polzaSearchAction.disabled = available !== true || changingKey || savingPreferences;
+  polzaSearchAction.textContent = t(active ? "Disconnect" : "Connect");
+  polzaSearchAction.classList.toggle("primary", !active);
+  polzaSearchWarning.hidden = !needsConnection;
   if (!polzaSearchWarning.hidden) {
     polzaSearchWarning.textContent = t(standState?.enabled === false
       ? "Ask the stand administrator to configure a Polza connection to activate web search."
-      : "Add a Polza API key under Model → External models and apply the connection to activate web search.");
+      : "Activating this skill requires a Polza connection under Model → External connections.");
   }
 }
 
@@ -449,7 +453,7 @@ function refreshSettingsFooter(edited = false) {
   let dirty = savingPreferences && pendingPreferences;
   if (liveBootstrap && !savingPreferences) {
     try {
-      dirty = generalChanged || draftPolzaSearch !== savedPolzaSearch || !!Object.keys(workspaceChanges()).length;
+      dirty = generalChanged || !!Object.keys(workspaceChanges()).length;
     } catch {
       dirty = true;
     }
@@ -575,10 +579,6 @@ async function savePreferences() {
       rememberFeaturePreferences(saved, changes);
     }
     savePanelTheme();
-    if (draftPolzaSearch !== savedPolzaSearch) {
-      savedPolzaSearch = draftPolzaSearch;
-      remember("localStorage", polzaSearchKey, String(savedPolzaSearch));
-    }
     modelPicker.value = selectedLiveModel();
     settingsForms.forEach(showPreferences);
     renderLiveSettingsLabels();
@@ -598,18 +598,14 @@ settingsReset.onclick = () => {
   syncWorkspaceSelect(modelPicker);
   applySavedInterfaceLanguage(liveBootstrap.settings.interfaceLanguage);
   applyTheme(savedTheme);
-  draftPolzaSearch = savedPolzaSearch;
-  renderPolzaSearchSetting();
   settingsForms.forEach(showPreferences);
   refreshSettingsFooter(true);
 };
 window.addEventListener("storage", (event) => {
   if (event.key === polzaSearchKey) {
-    const edited = draftPolzaSearch !== savedPolzaSearch;
     savedPolzaSearch = event.newValue === "true";
-    if (!edited) draftPolzaSearch = savedPolzaSearch;
     renderPolzaSearchSetting();
-    refreshSettingsFooter();
+    return;
   }
   if (event.key !== themeKey) return;
   const keepPreview = document.documentElement.dataset.theme !== savedTheme;
@@ -617,10 +613,11 @@ window.addEventListener("storage", (event) => {
   if (!keepPreview) applyTheme(savedTheme);
   refreshSettingsFooter();
 });
-polzaSearchToggle.onchange = () => {
-  draftPolzaSearch = polzaSearchToggle.checked;
+polzaSearchAction.onclick = () => {
+  if (polzaSearchAction.disabled) return;
+  savedPolzaSearch = !savedPolzaSearch;
+  remember("localStorage", polzaSearchKey, String(savedPolzaSearch));
   renderPolzaSearchSetting();
-  refreshSettingsFooter(true);
 };
 for (const event of ["input", "change"]) {
   settingsView.addEventListener(event, (e) => {

@@ -5,9 +5,9 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Scenarios · Souz</title>
     <script src="theme.js?v=4"></script>
-    <link rel="stylesheet" href="lab.css?v=70" />
+    <link rel="stylesheet" href="lab.css?v=71" />
     <link rel="stylesheet" href="lab-themes.css?v=4" />
-    <script src="locale.js?v=70" defer></script>
+    <script src="locale.js?v=71" defer></script>
     <script src="fixtures.js?v=18" defer></script>
     <script src="metrics.js?v=27" defer></script>
     <script src="review-flows.js?v=21" defer></script>
@@ -277,7 +277,7 @@
         <section id="view-chat" class="review-view" hidden>
           <div class="library-controls">
             <div class="workspace-picker">
-              <span id="chat-model-label" class="picker-label">Model</span>
+              <span id="chat-model-label" class="picker-label">Choose model</span>
               <button id="chat-model" class="picker-trigger" type="button" role="combobox"
                 aria-labelledby="chat-model-label chat-model-value" aria-controls="chat-model-options"
                 aria-haspopup="listbox" aria-expanded="false" disabled>
@@ -373,10 +373,26 @@
                 </form>
               </section>
               <section class="provider-settings" id="stand-connections" aria-labelledby="stand-connections-heading" hidden>
-                <h2 id="stand-connections-heading">External models</h2>
+                <h2 id="stand-connections-heading">External connections</h2>
                 <ul id="stand-connection-list"></ul>
+                <form id="stand-connection-form" class="settings-fields connection-card" aria-label="Model connection" hidden>
+                  <label class="settings-row">API base URL<input type="url" name="baseUrl" placeholder="https://example.com/v1" maxlength="1024" autocomplete="off" required></label>
+                  <label class="settings-row">Model ID<input name="modelId" maxlength="200" spellcheck="false" autocomplete="off" required></label>
+                  <label class="settings-row">API key<input type="password" name="apiKey" maxlength="4096" autocomplete="off" required></label>
+                  <label class="settings-check"><input type="checkbox" name="disableThinking"><span>Disable thinking</span></label>
+                  <div class="settings-actions">
+                    <button type="button" id="stand-connection-check">Check connection</button>
+                    <p class="settings-status" id="stand-connection-check-status" role="status"></p>
+                  </div>
+                  <p class="notice">The access check may use your balance.</p>
+                  <div class="settings-actions">
+                    <button class="primary" type="submit" id="stand-connection-submit" disabled>Connect</button>
+                    <button id="stand-connection-cancel" type="button">Cancel</button>
+                  </div>
+                  <p class="settings-status" id="stand-connection-form-status" role="status"></p>
+                </form>
                 <div class="settings-actions">
-                  <button type="button" id="stand-connection-add">Add connection</button>
+                  <button type="button" id="stand-connection-add" aria-controls="stand-connection-form">Add connection</button>
                   <p class="settings-status" id="stand-connection-status" role="status"></p>
                 </div>
               </section>
@@ -427,7 +443,7 @@
           </div>
           <div id="settings-tools" class="settings-panel" data-settings-panel="tools" data-live-preferences hidden>
             <fieldset class="settings-fields">
-              <legend>Enabled tools</legend>
+              <legend>Server tools</legend>
               <div class="settings-actions" id="tool-actions">
                 <button type="button" id="tool-all">Select all</button>
                 <button type="button" id="tool-none">Clear selection</button>
@@ -438,15 +454,15 @@
             </fieldset>
           </div>
           <div id="settings-skills" class="settings-panel" data-settings-panel="skills" hidden>
-            <div class="settings-fields">
-              <strong id="polza-search-title">polza-web-search</strong>
+            <div class="settings-fields connection-card" id="polza-search-card">
+              <strong>polza-web-search</strong>
               <p class="settings-hint">Web search built into the admin panel. Uses Polza via web_search_options.</p>
-              <label class="settings-check">
-                <input type="checkbox" id="polza-search-enabled" aria-labelledby="polza-search-title polza-search-state" disabled>
-                <span id="polza-search-state">Inactive</span>
-              </label>
+              <div class="settings-row"><span>Status</span><span id="polza-search-state" data-connection-status role="status">Inactive</span></div>
+              <div class="settings-actions">
+                <button type="button" class="primary" id="polza-search-action" disabled>Connect</button>
+              </div>
+              <p class="notice" id="polza-search-warning" hidden>Activating this skill requires a Polza connection under Model → External connections.</p>
             </div>
-            <p class="notice" id="polza-search-warning" hidden>Add a Polza API key under Model → External models and apply the connection to activate web search.</p>
           </div>
           <div id="settings-mcp" class="settings-panel" data-settings-panel="mcp" hidden>
             <fieldset class="settings-fields">
@@ -480,12 +496,12 @@
             <p id="settings-status" class="settings-status" role="status"></p>
           </footer>
           <template id="mcp-server-template">
-            <fieldset class="settings-fields mcp-server">
+            <fieldset class="settings-fields connection-card mcp-server">
               <label class="settings-row"><span data-mcp-caption>Server ID</span><input data-mcp-id type="text" required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,63}" autocomplete="off"></label>
               <label class="settings-row"><span data-mcp-caption>Description</span><input data-mcp-description required maxlength="240"></label>
               <label class="settings-row"><span data-mcp-caption>URL</span><input data-mcp-url type="url" required maxlength="2048" placeholder="https://example.com/mcp" autocomplete="off"></label>
               <label class="settings-row"><span data-mcp-caption>Authorization profile</span><input data-mcp-auth-profile type="text" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,63}" autocomplete="off"></label>
-              <div class="settings-row"><span data-mcp-caption>Status</span><span data-mcp-status role="status"></span></div>
+              <div class="settings-row"><span data-mcp-caption>Status</span><span data-mcp-status data-connection-status role="status"></span></div>
               <div class="settings-actions">
                 <button type="button" class="primary" data-mcp-connect></button>
                 <button type="button" data-mcp-remove data-mcp-caption>Delete</button>
@@ -561,27 +577,6 @@
           ><button id="tour-next" class="primary">Next</button>
         </div>
       </section>
-    </dialog>
-    <dialog id="stand-connection-dialog" aria-labelledby="stand-connection-title">
-      <form id="stand-connection-form">
-        <div class="dialog-head"><h2 id="stand-connection-title">Model connection</h2><button type="button" class="ghost" data-dismiss aria-label="Close">×</button></div>
-        <label class="field">API base URL<input type="url" name="baseUrl" placeholder="https://example.com/v1" maxlength="1024" autocomplete="off" required autofocus></label>
-        <label class="field">Model ID<input name="modelId" maxlength="200" spellcheck="false" autocomplete="off" required></label>
-        <label class="field">API key<input type="password" name="apiKey" maxlength="4096" autocomplete="off" required></label>
-        <label class="settings-check"><input type="checkbox" name="disableThinking"><span>Disable thinking</span></label>
-        <div class="stand-connection-actions">
-          <div class="settings-actions">
-            <button type="button" id="stand-connection-check">Check connection</button>
-            <p class="settings-status" id="stand-connection-check-status" role="status"></p>
-          </div>
-          <p class="notice">The access check may use your balance.</p>
-          <div class="settings-actions">
-            <button class="primary" type="submit" id="stand-connection-submit" disabled>Connect</button>
-            <button id="stand-connection-cancel" type="button" data-dismiss>Cancel</button>
-          </div>
-          <p class="settings-status" id="stand-connection-dialog-status" role="status"></p>
-        </div>
-      </form>
     </dialog>
     <dialog id="copy-dialog" aria-labelledby="copy-heading">
       <form id="copy-form">

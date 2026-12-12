@@ -49,7 +49,7 @@ export async function searchWithPolza(query) {
 
   try {
     const active = await activePolzaSearchConnection();
-    if (!active) return failed("Configure an active Polza model under External models to use web search.");
+    if (!active) return failed("Configure an active Polza connection under Model → External connections to use web search.");
     const {connection, apiKey} = active;
     if (!apiKey) return failed("The active Polza connection key is unavailable.");
 

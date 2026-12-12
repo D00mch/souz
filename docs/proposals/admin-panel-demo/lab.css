@@ -404,17 +404,12 @@ button.primary:where(:enabled):hover {
 #stand-connection-list .notice {
   flex-basis: 100%;
 }
-.stand-connection-actions {
-  display: grid;
-  gap: 12px;
-  margin-top: 8px;
-}
 .settings-footer {
   border-top: 1px solid var(--line);
   margin-top: 18px;
   padding-top: 12px;
 }
-#view-settings:has(#settings-mcp:not([hidden])) .settings-footer:not(:has(#settings-save:enabled)) {
+#view-settings:has(:is(#settings-mcp, #settings-skills):not([hidden])) .settings-footer:not(:has(#settings-save:enabled)) {
   display: none;
 }
 .settings-fields {
@@ -458,19 +453,19 @@ button.primary:where(:enabled):hover {
 #tool-list:empty, #mcp-list:empty {
   display: none;
 }
-.mcp-server {
+.connection-card {
   padding: 12px;
   border: 1px solid var(--line);
   border-radius: 5px;
 }
-.mcp-server [data-mcp-status] {
+.connection-card [data-connection-status] {
   font-weight: 600;
   overflow-wrap: anywhere;
 }
-.mcp-server[data-state="active"] [data-mcp-status] {
+.connection-card[data-state="active"] [data-connection-status] {
   color: var(--success, var(--green));
 }
-.mcp-server:is([data-state="AUTHORIZATION_REQUIRED"], [data-state="ACCESS_DENIED"], [data-state="UNAVAILABLE"]) [data-mcp-status] {
+.connection-card:is([data-state="AUTHORIZATION_REQUIRED"], [data-state="ACCESS_DENIED"], [data-state="UNAVAILABLE"], [data-state="connection-required"]) [data-connection-status] {
   color: var(--warning, #805826);
 }
 #live-model-settings, #hook-settings {
