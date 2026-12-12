@@ -526,6 +526,10 @@ button.primary:where(:enabled):hover {
   flex-wrap: wrap;
   max-width: 37rem;
 }
+.library-controls > .notice {
+  flex-basis: 100%;
+  min-width: 0;
+}
 #create-copy {
   flex: 0 0 34px;
   width: 34px;

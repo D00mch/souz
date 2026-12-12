@@ -249,7 +249,6 @@ function renderConversation(run) {
 
 function setComposerMode(manual, { showReply = true, canReply = true } = {}) {
   replyForm.dataset.mode = manual ? "chat" : "scenario";
-  launchStatus.hidden = manual;
   document.querySelector("#chat-status").hidden = !manual;
   if (manual) archiveCaption.hidden = prerequisiteNotice.hidden = true;
   replyInput.hidden = replySubmit.hidden = !showReply;
@@ -302,8 +301,9 @@ function renderLaunch() {
   autoReplies.setAttribute("aria-pressed", String(busy ? latest.autoReply : preferAutoReplies));
   renderConversation(run);
   renderRunInspector(run);
-  launchStatus.dataset.state = run?.state || "idle";
-  const status = !run && liveOwner ? t(liveProblem) : "";
+  const problem = liveOwner && !busy ? liveProblem : "";
+  const status = t(problem === "Unavailable" ? "No model is available to run this scenario." : problem);
+  launchStatus.hidden = !status;
   if (launchStatus.textContent !== status) launchStatus.textContent = status;
 }
 

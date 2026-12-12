@@ -5,9 +5,9 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Scenarios · Souz</title>
     <script src="theme.js?v=4"></script>
-    <link rel="stylesheet" href="lab.css?v=71" />
+    <link rel="stylesheet" href="lab.css?v=72" />
     <link rel="stylesheet" href="lab-themes.css?v=4" />
-    <script src="locale.js?v=71" defer></script>
+    <script src="locale.js?v=73" defer></script>
     <script src="fixtures.js?v=18" defer></script>
     <script src="metrics.js?v=27" defer></script>
     <script src="review-flows.js?v=21" defer></script>
@@ -20,7 +20,7 @@
     <script src="review-delivery.js?v=24" defer></script>
     <script src="message-markdown.js?v=1" defer></script>
     <script src="review-analysis.js?v=40" defer></script>
-    <script src="review.js?v=56" defer></script>
+    <script src="review.js?v=57" defer></script>
   </head>
   <body>
     <header class="topbar">
@@ -101,6 +101,7 @@
            </div>
            <button type="button" id="create-copy" aria-label="New scenario" title="New scenario">+</button>
            <button type="button" id="edit-copy" hidden>Edit copy</button>
+           <p class="notice" id="launch-status" role="status" aria-atomic="true" hidden></p>
           </div>
           <section id="sequence-editor" aria-label="Scenario sequence" hidden>
             <ol id="sequence-parts"></ol>
@@ -172,7 +173,6 @@
                   </button>
                 </div>
               </form>
-              <p id="launch-status" class="conversation-status" role="status" aria-atomic="true"></p>
               <p id="chat-status" class="conversation-status" role="status" aria-atomic="true" hidden></p>
             </section>
             <aside id="review-inspector" aria-labelledby="run-details-heading">
