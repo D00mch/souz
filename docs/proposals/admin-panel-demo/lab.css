@@ -2100,6 +2100,7 @@ dialog .field {
   text-align: center;
 }
 .demo-entry-logo {
+  --letter-duration: 625ms;
   max-width: 90%;
   height: auto;
   color: var(--section-accent, var(--ink));
@@ -2118,7 +2119,8 @@ dialog .field {
   stroke: white;
   stroke-width: 4.2;
   stroke-dasharray: 1;
-  animation: fill-demo-letter var(--duration, 1s) linear var(--start, 0s) both;
+  animation: fill-demo-letter calc(var(--letter-duration) * var(--duration, 1)) linear
+    calc(var(--letter-duration) * var(--start, 0)) both;
 }
 @keyframes fill-demo-letter {
   from { stroke-dashoffset: 1; }
