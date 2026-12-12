@@ -82,6 +82,7 @@ button.primary:where(:enabled):hover {
   align-items: center;
   justify-content: space-between;
   border-bottom: 1px solid var(--line);
+  background: var(--header-background, transparent);
   gap: 10px;
 }
 .identity,
@@ -101,16 +102,19 @@ button.primary:where(:enabled):hover {
   font-size: 0.9rem;
   min-width: 0;
 }
-.wordmark {
-  filter: var(--wordmark-filter, none);
+.wordmark, .entry-wordmark {
   display: block;
+  background: var(--logo, #171a18);
+  mask: url("souz-wordmark.svg") center / contain no-repeat;
+}
+.wordmark {
   flex: none;
   width: 76.8px;
   height: 16px;
 }
 .entry-wordmark {
-  filter: var(--wordmark-filter, none);
-  display: block;
+  width: 96px;
+  height: 20px;
   margin: 2px 0 18px;
 }
 .review-shell {
@@ -134,7 +138,7 @@ button.primary:where(:enabled):hover {
   padding: 9px 0;
   min-height: calc(100dvh - 48px);
   border-right: 1px solid var(--line);
-  background: var(--faint);
+  background: var(--navigation-background, var(--faint));
 }
 .activity-rail a {
   display: grid;
@@ -183,7 +187,7 @@ button.primary:where(:enabled):hover {
   height: calc(100dvh - 48px);
   padding: clamp(12px, 2.5vw, 24px) 10px 12px;
   overflow: auto;
-  background: var(--faint);
+  background: var(--navigation-background, var(--faint));
   border-right: 1px solid var(--line);
 }
 .drawer-menu {
@@ -347,9 +351,10 @@ button.primary:where(:enabled):hover {
   align-items: flex-start;
   gap: 7px;
   padding: 9px 11px;
-  border: 1px solid color-mix(in srgb, var(--warning, #805826) 36%, var(--line));
+  border: 1px solid var(--warning-border, color-mix(in srgb, var(--warning, #805826) 36%, var(--line)));
   border-radius: 5px;
-  background: color-mix(in srgb, var(--warning, #805826) 9%, var(--paper, white));
+  background: var(--warning-background, color-mix(in srgb, var(--warning, #805826) 9%, var(--paper, white)));
+  color: var(--warning-ink, inherit);
   font-size: 0.8rem;
   overflow-wrap: anywhere;
 }
@@ -743,7 +748,7 @@ button.primary:where(:enabled):hover {
 .review-inspector-panel {
   border: 1px solid var(--line);
   border-radius: 7px;
-  background: color-mix(in srgb, var(--paper, white) 78%, var(--surface, white));
+  background: var(--inspector-background, color-mix(in srgb, var(--paper, white) 78%, var(--surface, white)));
 }
 .review-inspector-head {
   display: flex;
@@ -816,7 +821,7 @@ button.primary:where(:enabled):hover {
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
   border: 1px solid var(--line);
-  background: var(--faint);
+  background: var(--chat-background, var(--faint));
   border-radius: 7px;
 }
 #run-messages {
@@ -833,14 +838,14 @@ button.primary:where(:enabled):hover {
   max-width: 85%;
   min-width: 0;
   padding: 7px 11px;
-  background: var(--surface, white);
+  background: var(--agent-message-background, var(--surface, white));
   border: 1px solid var(--line);
   border-radius: 10px 10px 10px 2px;
   font-size: 0.88rem;
 }
 #run-messages .from-user {
   align-self: flex-end;
-  background: var(--selected, #e8f1e9);
+  background: var(--user-message-background, var(--selected, #e8f1e9));
   border-color: var(--selected-border, #cfdfd4);
   border-radius: 10px 10px 2px 10px;
 }
@@ -1015,7 +1020,7 @@ button.primary:where(:enabled):hover {
   min-height: calc(1lh + 14px);
   max-height: calc(3lh + 14px);
   padding: 6px 9px;
-  background: var(--surface, white);
+  background: var(--composer-background, var(--surface, white));
   border: 1px solid var(--line);
   border-radius: 5px;
   overflow-y: auto;
@@ -1409,7 +1414,7 @@ table {
 }
 th {
   color: var(--soft, #5b605c);
-  background: var(--hover, #f5f6f4);
+  background: var(--table-header-background, var(--hover, #f5f6f4));
   text-align: left;
   font-size: 0.8rem;
   font-weight: 560;
@@ -2056,7 +2061,7 @@ dialog .field {
   width: min(22rem, calc(100vw - 24px), calc(100dvh - 24px));
   max-height: none;
   aspect-ratio: 1;
-  background: var(--paper, white);
+  background: var(--entry-background, var(--paper, white));
 }
 #demo-entry[open] {
   display: grid;
@@ -2103,7 +2108,7 @@ dialog .field {
   --letter-duration: 625ms;
   max-width: 90%;
   height: auto;
-  color: var(--section-accent, var(--ink));
+  color: var(--logo, var(--section-accent, var(--ink)));
 }
 .demo-entry-logo-fill {
   fill: currentColor;

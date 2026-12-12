@@ -7,8 +7,8 @@
     <meta name="description" content="Run Souz agent scenarios and inspect execution metrics." />
     <title>Scenarios · Souz</title>
     <script src="theme.js?v=1"></script>
-    <link rel="stylesheet" href="lab.css?v=25" />
-    <link rel="stylesheet" href="lab-themes.css?v=3" />
+    <link rel="stylesheet" href="lab.css?v=74" />
+    <link rel="stylesheet" href="lab-themes.css?v=6" />
     <script src="locale.js?v=24" defer></script>
     <script src="fixtures.js?v=15" defer></script>
     <script src="metrics.js?v=15" defer></script>
@@ -19,13 +19,8 @@
   <body>
     <header class="topbar">
       <div class="identity">
-        <img
-          class="wordmark"
-          src="souz-wordmark.svg"
-          width="96"
-          height="20"
-          alt="Союз"
-        /><span class="slash">/</span><span>Scenarios</span
+        <span class="wordmark" role="img" aria-label="Союз"></span
+        ><span class="slash">/</span><span>Scenarios</span
         ><span class="slash">/</span
         ><select id="dataset" aria-label="Scenario dataset">
           <option value="film">Movie night</option>
@@ -232,13 +227,7 @@
       </form>
     </dialog>
     <dialog id="account-dialog" aria-labelledby="account-title">
-      <img
-        class="entry-wordmark"
-        src="souz-wordmark.svg"
-        width="96"
-        height="20"
-        alt="Союз"
-      />
+      <span class="entry-wordmark" role="img" aria-label="Союз"></span>
       <div class="dialog-head">
         <h2 id="account-title">Your workspace</h2>
         <button id="account-close" data-close aria-label="Close">×</button>
