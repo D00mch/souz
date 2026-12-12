@@ -261,17 +261,23 @@ button.primary:where(:enabled):hover {
 }
 #view-settings {
   --review-view-width: 52rem;
+  --settings-gap: 12px;
+  --settings-section-gap: 18px;
 }
 .settings-panel,
-#provider-key-form {
+#provider-key-form,
+.provider-settings,
+#live-model-settings,
+.settings-fields,
+#mcp-list {
   display: grid;
-  gap: 12px;
+  gap: var(--settings-gap);
 }
 .settings-row {
   display: grid;
   align-items: center;
   grid-template-columns: minmax(8rem, 27%) minmax(0, 1fr);
-  gap: 5px 16px;
+  gap: 6px 16px;
 }
 .settings-row .segmented-control {
   justify-self: start;
@@ -353,7 +359,7 @@ button.primary:where(:enabled):hover {
 }
 #stand-connection-list {
   list-style: none;
-  margin: 0 0 8px;
+  margin: 0;
   padding: 0;
 }
 #stand-connection-list:empty {
@@ -364,9 +370,12 @@ button.primary:where(:enabled):hover {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 6px 16px;
-  padding-block: 8px;
+  gap: 8px var(--settings-gap);
+  padding-bottom: var(--settings-gap);
   border-bottom: 1px solid var(--line);
+}
+#stand-connection-list li + li {
+  padding-top: var(--settings-gap);
 }
 #stand-connection-list li > span {
   display: grid;
@@ -381,17 +390,18 @@ button.primary:where(:enabled):hover {
 #stand-connection-list .notice {
   flex-basis: 100%;
 }
+#stand-connections > .settings-actions:not(:has(button:not([hidden]), .settings-status:not(:empty))) {
+  display: none;
+}
 .settings-footer {
   border-top: 1px solid var(--line);
-  margin-top: 18px;
-  padding-top: 12px;
+  margin-top: var(--settings-section-gap);
+  padding-top: var(--settings-gap);
 }
 #view-settings:has(:is(#settings-mcp, #settings-skills):not([hidden])) .settings-footer:not(:has(#settings-save:enabled)) {
   display: none;
 }
 .settings-fields {
-  display: grid;
-  gap: 12px;
   min-width: 0;
   margin: 0;
   padding: 0;
@@ -399,7 +409,7 @@ button.primary:where(:enabled):hover {
 }
 .settings-fields legend {
   padding: 0;
-  margin-bottom: 10px;
+  margin-bottom: var(--settings-gap);
   font-weight: 600;
 }
 .settings-check {
@@ -423,10 +433,6 @@ button.primary:where(:enabled):hover {
   gap: 4px 12px;
   font-size: 0.85rem;
 }
-#mcp-list {
-  display: grid;
-  gap: 8px;
-}
 #tool-list:empty, #mcp-list:empty {
   display: none;
 }
@@ -445,18 +451,13 @@ button.primary:where(:enabled):hover {
 .connection-card:is([data-state="AUTHORIZATION_REQUIRED"], [data-state="ACCESS_DENIED"], [data-state="UNAVAILABLE"], [data-state="connection-required"]) [data-connection-status] {
   color: var(--warning, #805826);
 }
-#live-model-settings {
-  display: grid;
-  gap: 12px;
-}
 .provider-settings {
   border-top: 1px solid var(--line);
-  padding-top: 12px;
-  margin-top: 5px;
+  padding-top: var(--settings-gap);
+  margin-top: calc(var(--settings-section-gap) - var(--settings-gap));
 }
 .provider-settings h2 {
   font-size: 0.92rem;
-  margin-bottom: 10px;
 }
 #provider-options {
   display: grid;
@@ -1296,11 +1297,6 @@ dialog {
 dialog::backdrop {
   background: #11181240;
 }
-@media (max-width: 1000px) {
-  .table-wrap table {
-    min-width: 690px;
-  }
-}
 @media (max-width: 720px) {
   .topbar {
     padding: 0 10px;
@@ -1375,6 +1371,12 @@ dialog::backdrop {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   padding: 8px 12px;
+}
+.stats-grid td:first-child {
+  min-width: 10rem;
+  max-width: 18rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .stats-grid th button {
   min-height: 0;
@@ -1497,10 +1499,6 @@ dialog::backdrop {
   }
   .stats-controls :is(select, .select-picker) {
     max-width: 174px;
-  }
-  .metrics-table,
-  .table-wrap .stats-grid {
-    min-width: 780px;
   }
 }
 
