@@ -2,6 +2,7 @@ package ru.souz.backend.llm
 
 import com.fasterxml.jackson.databind.JsonNode
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.HttpTimeoutCapability
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.respondOk
@@ -38,11 +39,14 @@ import ru.souz.agent.state.AgentContext
 import ru.souz.agent.state.AgentSettings
 import ru.souz.agent.state.AgentTools
 import ru.souz.backend.app.BackendLlmLimits
+import ru.souz.backend.agent.runtime.BackendConversationSettingsProvider
+import ru.souz.backend.agent.model.BackendConversationTurnRequest
 import ru.souz.backend.settings.service.BackendSettingsProvider
 import ru.souz.backend.settings.service.MapBackendServerPreferenceStore
 import ru.souz.backend.config.NamedLlmConfig
 import ru.souz.backend.config.NamedLlmModel
 import ru.souz.backend.config.loadNamedModels
+import ru.souz.db.CodexCredentials
 import ru.souz.db.SettingsProvider
 import ru.souz.backend.app.BackendProviderRetryPolicy
 import ru.souz.backend.hooks.HookAuth
@@ -52,8 +56,6 @@ import ru.souz.backend.hooks.HookLlmBudget
 import ru.souz.backend.hooks.HookStore
 import ru.souz.backend.hooks.LoadedHook
 import ru.souz.backend.http.BackendV1Exception
-import ru.souz.backend.llm.CredentialSource.SERVER_MANAGED
-import ru.souz.backend.llm.CredentialSource.USER_MANAGED
 import ru.souz.backend.llm.quota.ExecutionQuotaManager
 import ru.souz.backend.llm.quota.QuotaExceededException
 import ru.souz.backend.metrics.BackendMetrics
@@ -204,17 +206,17 @@ class BackendExecutionLlmChatApiTest {
     @Test
     fun `named text routes and streams share one visual analysis across retries and fallbacks`() = attachmentTest {
         val files = (1..2).map { storage.save("user-a", "source-$it", "$it.png", pixels.inputStream()).toContent() }
-        val input = chat("text").copy(provider = LlmProvider.OPENAI, messages = listOf(
+        val input = chat("text-chain").copy(provider = LlmProvider.OPENAI, messages = listOf(
             LLMRequest.Message(LLMMessageRole.user, "compare these screenshots", files = files),
         ))
         var visionCalls = 0
         var mainCalls = 0
         var visionFail = false
         val models = NamedLlmConfig(listOf("text", "vision", "backup").associateWith {
-            NamedLlmModel("upstream-$it", "https://$it.test/v1", "$it-key")
-        })
+            NamedLlmModel.OpenAI("upstream-$it", "https://$it.test/v1", "$it-key")
+        }, cascades = mapOf("text-chain" to listOf("text", "backup")))
         facadeFixture(llmConfig = models, attachmentStorage = storage, visionModel = "vision",
-            retryPolicy = BackendProviderRetryPolicy(max429Retries = 1), fallbackModels = listOf("backup"),
+            retryPolicy = BackendProviderRetryPolicy(max429Retries = 1),
             providerApiOverride = { StubChatApi(message = { request ->
                 if (request.model == "upstream-vision") {
                     visionCalls++
@@ -260,7 +262,6 @@ class BackendExecutionLlmChatApiTest {
             settingsProvider = LlmSettingsStub().apply { gigaModel = LLMModel.QwenMax },
             visionModel = "CodexGpt61Sol",
             llmConfig = NamedLlmConfig(reasoningEfforts = mapOf("gpt-6.1-sol" to "low")),
-            fallbackModels = listOf("QwenMax"),
             retryPolicy = BackendProviderRetryPolicy(max429Retries = 1),
             providerApiOverride = { provider ->
                 assertEquals(LlmProvider.CODEX, provider)
@@ -298,8 +299,7 @@ class BackendExecutionLlmChatApiTest {
     fun `image selection routes independently of chat through OpenAI named and Codex connections`() = runTest {
         val settings = LlmSettingsStub().apply {
             gigaModel = LLMModel.QwenMax
-            codexAccessToken = "codex-test-token"
-            codexExpiresAt = Long.MAX_VALUE
+            codexCredentials = CodexCredentials("codex-test-token", "refresh", "account", Long.MAX_VALUE)
         }
         val encoded = Base64.getEncoder().encodeToString(pixels)
         val requests = mutableListOf<CapturedRequest>()
@@ -312,7 +312,7 @@ class BackendExecutionLlmChatApiTest {
                 headers = headersOf(HttpHeaders.ContentType, "text/event-stream"))
             else respond("""{"data":[{"b64_json":"$encoded"}]}""", headers = headersOf(HttpHeaders.ContentType, "application/json"))
         }) { providerHttpClientDefaults() }
-        val models = NamedLlmConfig(mapOf("named-image" to NamedLlmModel("image-model", "https://images.test/v1", "named-key")))
+        val models = NamedLlmConfig(mapOf("named-image" to NamedLlmModel.OpenAI("image-model", "https://images.test/v1", "named-key")))
         facadeFixture(client = http, settingsProvider = settings).use { fixture ->
             val clients = ProviderHttpClients(http, http, mcp = http)
             val selections = listOf(DEFAULT_IMAGE_MODEL, "gpt-image-2", "gpt-image-2.5-flare-2026-09-08", "named-image", "CodexGpt61Sol")
@@ -381,91 +381,112 @@ class BackendExecutionLlmChatApiTest {
     }
 
     @Test
-    fun `unary chat falls back once per model on provider failures only`() = runTest {
-        val primary = LLMModel.OpenAIGpt52.alias
-        val fallback = LLMModel.QwenMax.alias
-        val switched = listOf(primary, fallback)
-        val kept = listOf(primary)
-        for ((status, attempts) in listOf(
-            -1 to switched, 500 to switched, 503 to switched, 401 to switched, 402 to switched, 403 to switched, 408 to switched,
-            429 to listOf(primary, primary, fallback), 400 to kept, 404 to kept, 413 to kept, 422 to kept,
-        )) {
-            val calls = mutableListOf<String>()
-            val failure = LLMResponse.Chat.Error(status, "down")
-            facadeFixture(
-                retryPolicy = BackendProviderRetryPolicy(max429Retries = 1),
-                fallbackModels = listOf(primary, fallback),
-                providerApiOverride = { StubChatApi(message = { calls += it.model; if (it.model == primary) failure else ok(it.model) }) },
-            ).use { fixture ->
-                assertEquals(if (attempts == kept) failure else ok(fallback), fixture.api.message(chat(primary)))
-                assertEquals(attempts, calls, "status $status")
+    fun `only explicit cascades advance on provider failures after retries`() = runTest {
+        val primary = "gpt-6.1-sol"
+        val backup = "gpt-5.4"
+        val config = NamedLlmConfig(cascades = mapOf("pair" to listOf("CodexGpt61Sol", "CodexGpt54")))
+        val calls = mutableListOf<String>()
+        var failure = LLMResponse.Chat.Error(500, "down")
+        fun answer(body: LLMRequest.Chat): LLMResponse.Chat {
+            calls += body.model
+            if (failure.status == 0) throw CancellationException("stop")
+            return if (body.model == primary) failure else ok(body.model)
+        }
+        facadeFixture(llmConfig = config, retryPolicy = BackendProviderRetryPolicy(max429Retries = 1),
+            failureMemory = ModelFailureMemory(threshold = 100),
+            providerApiOverride = { StubChatApi(message = { answer(it) }, stream = { flowOf(answer(it)) }) },
+        ).use { fixture ->
+            for (stream in listOf(false, true)) {
+                suspend fun call(name: String) = if (stream) fixture.api.messageStream(chat(name)).toList().single()
+                    else fixture.api.message(chat(name))
+                failure = LLMResponse.Chat.Error(500, "down")
+                assertEquals(failure, call(primary))
+                val rejected = listOf(400, 404, 413, 422)
+                for (status in rejected + listOf(-1, 401, 402, 403, 408, 429, 500, 503)) {
+                    failure = LLMResponse.Chat.Error(status, "down")
+                    calls.clear()
+                    val switch = status !in rejected
+                    assertEquals(if (switch) ok(backup) else failure, call("pair"))
+                    val attempts = List(if (status == 429 || status == 503) 2 else 1) { primary }
+                    assertEquals(if (switch) attempts + backup else attempts, calls)
+                }
+                failure = LLMResponse.Chat.Error(404, """{"error":{"code":"model_not_found"}}""")
+                assertEquals(ok(backup), call("pair"))
+                failure = LLMResponse.Chat.Error(0, "cancel")
+                assertFailsWith<CancellationException> { call("pair") }
             }
         }
-
-        val calls = mutableListOf<String>()
-        var cancel = false
-        facadeFixture(
-            fallbackModels = listOf(fallback),
-            providerApiOverride = {
-                StubChatApi(
-                    message = { calls += it.model; if (cancel) throw CancellationException("stop") else LLMResponse.Chat.Error(500, it.model) },
-                    stream = { calls += it.model; flowOf(LLMResponse.Chat.Error(500, it.model)) },
-                )
-            },
-        ).use { fixture ->
-            assertEquals(LLMResponse.Chat.Error(500, fallback), fixture.api.message(chat(primary)))
-            assertEquals(listOf(LLMResponse.Chat.Error(500, primary)), fixture.api.messageStream(chat(primary)).toList())
-            cancel = true
-            assertFailsWith<CancellationException> { fixture.api.message(chat(primary)) }
-            assertEquals(listOf(primary, fallback, primary, primary), calls)
-        }
-
-        // Named connections with one endpoint and upstream ID still differ by key.
-        val namedCalls = mutableListOf<String>()
-        facadeFixture(
-            llmConfig = NamedLlmConfig(models = listOf("bad", "good").associateWith { NamedLlmModel("shared", "https://same.test/v1", "$it-key") }),
-            fallbackModels = listOf("good"),
-            providerApiOverride = { StubChatApi(message = { namedCalls += it.model; if (namedCalls.size == 1) LLMResponse.Chat.Error(500, "down") else ok(it.model) }) },
-        ).use { assertEquals(ok("shared"), it.api.message(chat("bad"))) }
     }
 
     @Test
-    fun `failure memory skips a model after three failures per credential owner until one trial`() = runTest {
+    fun `Codex profiles refresh once and direct vision uses only the primary stage`() = withNamedLlmConfig(
+        """{
+          "models":{"swift":{"provider":"codex","modelId":"custom","serviceTier":"fast","timeoutMs":1200,
+                             "baseUrl":"https://swift.test/","authBaseUrl":"https://issuer.test/"}},
+          "reasoningEfforts":{"swift":"low","CodexGpt61Sol":"high"},
+          "cascades":{"pair":["swift","CodexGpt61Sol"]}
+        }""",
+        environment = mapOf("CODEX_BASE_URL" to "https://default.test/"),
+    ) { source ->
+        runTest {
+            val base = BackendSettingsProvider(MapBackendServerPreferenceStore(), source)
+            base.codexCredentials = CodexCredentials("expired", "refresh", "account", 0)
+            val settings = BackendConversationSettingsProvider(base, "test", null).apply {
+                applyRequest(BackendConversationTurnRequest("read", "pair", locale = "en", timeZone = "UTC"), 0f)
+            }
+            val engine = MockEngine { request ->
+                if (request.url.host == "issuer.test") {
+                    assertEquals("/oauth/token", request.url.encodedPath)
+                    return@MockEngine respond("""{"access_token":"active","refresh_token":"rotated"}""")
+                }
+                val primary = request.url.host == "swift.test"
+                val body = restJsonMapper.readTree(request.body.toByteArray())
+                assertEquals("/backend-api/codex/responses", request.url.encodedPath)
+                assertEquals("Bearer active", request.headers[HttpHeaders.Authorization])
+                assertEquals("account", request.headers["Chatgpt-Account-Id"])
+                assertEquals(if (primary) "custom" else "gpt-6.1-sol", body["model"].textValue())
+                assertEquals(if (primary) "low" else "high", body.at("/reasoning/effort").textValue())
+                assertEquals(if (primary) "priority" else null, body["service_tier"]?.textValue())
+                assertEquals(if (primary) "model=custom;tier=priority" else null, request.headers["x-codex-routing-hint"])
+                assertEquals(if (primary) 1200L else settings.requestTimeoutMillis, request.getCapabilityOrNull(HttpTimeoutCapability)?.requestTimeoutMillis)
+                if (primary) respond("busy", HttpStatusCode.BadGateway)
+                else respond("""data: {"type":"response.completed","response":{"output":[{"type":"message","content":"ok"}]}}""" + "\n\n")
+            }
+            val http = HttpClient(engine) { providerHttpClientDefaults() }
+            facadeFixture(llmConfig = base.namedModels, settingsProvider = settings, providerApiOverride = null, client = http).use {
+                assertEquals(LlmProvider.CODEX, it.api.currentRoute().provider)
+                assertIs<LLMResponse.Chat.Ok>(it.api.message(chat("pair")))
+                assertIs<LLMResponse.Chat.Ok>(it.api.messageStream(chat("pair")).toList().single())
+                assertFailsWith<IllegalStateException> {
+                    it.api.visionGateway.analyze(VisionInput(listOf(ImageSource.read(pixels)), "read"))
+                }
+                assertEquals(listOf("issuer.test", "swift.test", "default.test", "swift.test", "default.test", "swift.test"),
+                    engine.requestHistory.map { call -> call.url.host })
+                assertEquals("rotated", settings.codexCredentials?.refreshToken)
+                assertEquals(0, it.credentialResolver.calls.get())
+            }
+        }
+    }
+
+    @Test
+    fun `cascade cooldown is shared by stage and permits a single trial`() = runTest {
         val time = TestTimeSource()
         val memory = ModelFailureMemory(timeSource = time)
-        var primaryDown = true
-        val primary = LLMModel.OpenAIGpt52.alias
-        val fallback = "Fallback/Deployment"
-        suspend fun attempts(userId: String, source: CredentialSource): List<String> {
-            val calls = mutableListOf<String>()
-            facadeFixture(
-                userId = userId,
-                credentialResolver = CountingCredentialResolver("key", source = source),
-                fallbackModels = listOf(fallback),
-                failureMemory = memory,
-                providerApiOverride = {
-                    StubChatApi(message = { calls += it.model; if (primaryDown && it.model == primary) LLMResponse.Chat.Error(500, "down") else ok(it.model) })
-                },
-            ).use { it.api.message(chat(primary)) }
-            return calls
+        val config = NamedLlmConfig(cascades = mapOf("pair" to listOf("CodexGpt61Sol", "CodexGpt54")))
+        val calls = mutableListOf<String>()
+        facadeFixture(llmConfig = config, failureMemory = memory, providerApiOverride = {
+            StubChatApi(message = { calls += it.model; LLMResponse.Chat.Error(500, it.model) })
+        }).use { fixture ->
+            repeat(3) { assertEquals(LLMResponse.Chat.Error(500, "gpt-5.4"), fixture.api.message(chat("pair"))) }
+            calls.clear()
+            fixture.api.message(chat("pair"))
+            assertEquals(listOf("gpt-6.1-sol"), calls)
+            time += 5.minutes
+            val stage = config.selections.getValue("pair").first()
+            assertEquals(listOf(true, false), List(2) { memory.shouldTry(stage) })
+            memory.record(stage, failed = false)
+            assertTrue(memory.shouldTry(stage))
         }
-        val both = listOf(primary, fallback)
-        repeat(3) { assertEquals(both, attempts("user-a", USER_MANAGED)) }
-        assertEquals(listOf(fallback), attempts("user-a", USER_MANAGED))
-        assertEquals(both, attempts("user-b", USER_MANAGED))
-        repeat(3) { assertEquals(both, attempts("user-b", SERVER_MANAGED)) }
-        assertEquals(listOf(fallback), attempts("user-c", SERVER_MANAGED))
-        time += 5.minutes
-        assertEquals(both, attempts("user-c", SERVER_MANAGED))
-        assertEquals(listOf(fallback), attempts("user-c", SERVER_MANAGED))
-        time += 5.minutes
-        primaryDown = false
-        repeat(2) { assertEquals(listOf(primary), attempts("user-c", SERVER_MANAGED)) }
-
-        // Concurrent calls after a cooldown: only the first one gets the trial.
-        repeat(3) { memory.record("model", failed = true) }
-        time += 5.minutes
-        assertEquals(listOf(true, false), List(2) { memory.shouldTry("model") })
     }
 
     @Test
@@ -488,7 +509,7 @@ class BackendExecutionLlmChatApiTest {
     fun `named routes isolate connections and parameters in both modes and summaries`() = withNamedLlmConfig(
         NAMED_LLM_CONFIG
             .replace("\"connection\":\"experiment\"", """"connection":"experiment","parameters":{"thinking":{"type":"disabled"},"reasoning_effort":"low"}""")
-            .replace("\"connection\":\"router\"", """"connection":"router","parameters":{"thinking":{"type":"enabled"},"reasoning_effort":"low"}"""),
+            .replace("\"connection\":\"router\"", """"connection":"router","timeoutMs":1200,"parameters":{"thinking":{"type":"enabled"},"reasoning_effort":"low"}"""),
         environment = mapOf("OPENAI_SUMMARIZATION_PARAMETERS" to """{"thinking":{"type":"disabled"},"top_p":0.9}"""),
     ) { source ->
         runTest {
@@ -521,6 +542,7 @@ class BackendExecutionLlmChatApiTest {
                         assertEquals(thinking, it.body.path("thinking").path("type").textValue())
                         assertEquals(request.reasoningEffort ?: "low".takeIf { expected != "legacy" }, it.body.path("reasoning_effort").textValue())
                         assertEquals(request.maxTokens, it.body["max_completion_tokens"].asInt())
+                        assertEquals(if (expected == "router") 1200L else settings.requestTimeoutMillis, it.timeout)
                         if (request.isSummarization) assertEquals(0.9, it.body["top_p"].asDouble())
                         assertTrue(!it.body.has("provider"))
                     }
@@ -829,8 +851,7 @@ class BackendExecutionLlmChatApiTest {
             }) { providerHttpClientDefaults() }
             val settings = LlmSettingsStub().apply {
                 useStreaming = streaming
-                codexAccessToken = "test-token"
-                codexExpiresAt = Long.MAX_VALUE
+                codexCredentials = CodexCredentials("test-token", "refresh", "account", Long.MAX_VALUE)
             }
             facadeFixture(client = http, settingsProvider = settings, providerApiOverride = null,
                 retryPolicy = BackendProviderRetryPolicy(max429Retries = 1)).use { fixture ->
@@ -879,10 +900,11 @@ class BackendExecutionLlmChatApiTest {
         val busy = LLMResponse.Chat.Error(503, "busy")
         facadeFixture(
             retryPolicy = BackendProviderRetryPolicy(max429Retries = 1),
+            llmConfig = NamedLlmConfig(cascades = mapOf("pair" to listOf(model, "CodexGpt54"))),
             delayMillis = { error("Retried after output") },
             providerApiOverride = { StubChatApi(stream = { flowOf(partial, busy) }) },
         ).use { fixture ->
-            assertEquals(listOf(partial, busy), fixture.api.messageStream(chat(model)).toList())
+            assertEquals(listOf(partial, busy), fixture.api.messageStream(chat("pair")).toList())
             assertEquals(partial.usage, fixture.api.cumulativeUsage())
         }
     }
@@ -965,6 +987,7 @@ private data class CapturedRequest(
     val url: String,
     val authorization: String?,
     val body: JsonNode,
+    val timeout: Long? = null,
 )
 
 private fun recordingClient(requests: MutableList<CapturedRequest>): HttpClient =
@@ -974,6 +997,7 @@ private fun recordingClient(requests: MutableList<CapturedRequest>): HttpClient 
                 url = request.url.toString(),
                 authorization = request.headers[HttpHeaders.Authorization],
                 body = restJsonMapper.readTree(request.body.toByteArray()),
+                timeout = request.getCapabilityOrNull(HttpTimeoutCapability)?.requestTimeoutMillis,
             )
             val stream = requests.last().body["stream"]?.asBoolean() == true
             respond(
@@ -998,7 +1022,6 @@ private fun facadeFixture(
     client: HttpClient = HttpClient(MockEngine { respondOk() }) {
         providerHttpClientDefaults()
     },
-    fallbackModels: List<String> = emptyList(),
     failureMemory: ModelFailureMemory = ModelFailureMemory(),
     visionModel: String? = null,
     attachmentStorage: AttachmentStorage? = null,
@@ -1018,7 +1041,6 @@ private fun facadeFixture(
         providerApiOverride = providerApiOverride,
         hookBudget = hookBudget,
         metrics = metrics,
-        fallbackModels = fallbackModels,
         failureMemory = failureMemory,
         visionModel = visionModel,
         attachmentStorage = attachmentStorage,
@@ -1029,7 +1051,6 @@ private fun facadeFixture(
 private class CountingCredentialResolver(
     private val value: String?,
     private val delayMs: Long = 0,
-    private val source: CredentialSource = CredentialSource.USER_MANAGED,
 ) : ProviderCredentialResolver {
     val calls = AtomicInteger()
 
@@ -1037,7 +1058,7 @@ private class CountingCredentialResolver(
         calls.incrementAndGet()
         if (delayMs > 0) delay(delayMs.milliseconds)
         return value?.let {
-            ResolvedProviderCredential(provider, it, source)
+            ResolvedProviderCredential(provider, it, CredentialSource.USER_MANAGED)
         }
     }
 }

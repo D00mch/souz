@@ -1,6 +1,7 @@
 package ru.souz.backend.llm
 
 import java.util.concurrent.ConcurrentHashMap
+import ru.souz.agent.spi.RoutedModel
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.TimeMark
@@ -15,9 +16,9 @@ internal class ModelFailureMemory(
     private val cooldown: Duration = 5.minutes,
     private val timeSource: TimeSource = TimeSource.Monotonic,
 ) {
-    private val failures = ConcurrentHashMap<Any, Failures>()
+    private val failures = ConcurrentHashMap<RoutedModel, Failures>()
 
-    fun shouldTry(key: Any): Boolean {
+    fun shouldTry(key: RoutedModel): Boolean {
         var allowed = true
 
         failures.computeIfPresent(key) { _, entry ->
@@ -36,7 +37,7 @@ internal class ModelFailureMemory(
         return allowed
     }
 
-    fun record(key: Any, failed: Boolean) {
+    fun record(key: RoutedModel, failed: Boolean) {
         if (!failed) {
             failures.remove(key)
             return

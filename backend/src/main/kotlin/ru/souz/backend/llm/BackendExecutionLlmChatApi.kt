@@ -2,26 +2,34 @@ package ru.souz.backend.llm
 
 import java.io.File
 import kotlin.math.min
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.single
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import org.slf4j.Logger
-import org.slf4j.LoggerFactory
 import ru.souz.agent.spi.ChatInputPreparation
+import ru.souz.agent.spi.RoutedModel
 import ru.souz.backend.app.BackendProviderRetryPolicy
+import ru.souz.backend.attachments.AttachmentStorage
+import ru.souz.backend.attachments.VoiceAttachmentInput
 import ru.souz.backend.common.BackendLlmSupport
+import ru.souz.backend.config.NamedLlmConfig
+import ru.souz.backend.config.NamedLlmModel
 import ru.souz.backend.hooks.HookLlmBudget
 import ru.souz.backend.hooks.HookLlmBudget.Companion.withProviderCall
 import ru.souz.backend.metrics.BackendMetrics
 import ru.souz.backend.metrics.metricOutcome
 import ru.souz.backend.metrics.responseMetricOutcome
-import ru.souz.backend.config.NamedLlmConfig
-import ru.souz.backend.config.NamedLlmModel
 import ru.souz.db.SettingsProvider
 import ru.souz.llms.EmbeddingsModelSelection
 import ru.souz.llms.LLMChatAPI
+import ru.souz.llms.LLMMessageRole
 import ru.souz.llms.LLMModel
 import ru.souz.llms.LLMRequest
 import ru.souz.llms.LLMResponse
@@ -30,15 +38,13 @@ import ru.souz.llms.ModelResolution
 import ru.souz.llms.anthropic.AnthropicChatAPI
 import ru.souz.llms.codex.CodexChatAPI
 import ru.souz.llms.codex.CodexOAuthService
+import ru.souz.llms.exceedsContextBudget
 import ru.souz.llms.findLLMModel
-import ru.souz.llms.resolveChatModel
-import ru.souz.llms.resolveEmbeddingsModel
 import ru.souz.llms.http.ProviderHttpClients
 import ru.souz.llms.openai.OpenAICompatibleChatAPI
-import ru.souz.backend.attachments.AttachmentStorage
-import ru.souz.backend.attachments.VoiceAttachmentInput
-import ru.souz.llms.exceedsContextBudget
-import ru.souz.llms.LLMMessageRole
+import ru.souz.llms.resolveChatModel
+import ru.souz.llms.resolveEmbeddingsModel
+import ru.souz.llms.restJsonMapper
 import ru.souz.llms.runtime.VisionGateway
 import ru.souz.llms.runtime.supportsImageInput
 
@@ -56,7 +62,6 @@ internal class BackendExecutionLlmChatApi(
     private val hookBudget: HookLlmBudget? = null,
     private val metrics: BackendMetrics? = null,
     private val llmConfig: NamedLlmConfig = NamedLlmConfig(),
-    private val fallbackModels: List<String> = emptyList(),
     private val failureMemory: ModelFailureMemory = ModelFailureMemory(),
     private val attachmentStorage: AttachmentStorage? = null,
     private val visionModel: String? = null,
@@ -72,99 +77,81 @@ internal class BackendExecutionLlmChatApi(
     // Vision has its own model and retries, but shares this execution's credentials, usage and hook budget.
     // Never send its pixels to the main conversation's text-model fallbacks.
     val visionGateway = VisionGateway { input ->
-        val model = if (visionModel == null) settingsProvider.gigaModel else findLLMModel(visionModel)
-        val provider = model?.provider ?: LlmProvider.OPENAI
-        check(provider.supportsImageInput()) { "Image understanding is unavailable for $provider" }
-        val request = LLMRequest.Chat(
-            model = if (visionModel == null) settingsProvider.executionModelId(requireNotNull(model)) else model?.alias ?: visionModel,
-            provider = provider,
+        val route = when {
+            visionModel == null -> currentRoute()
+            visionModel in llmConfig.selections -> llmConfig.selections.getValue(visionModel).first()
+            else -> requireNotNull(findLLMModel(visionModel)).let { RoutedModel(it.alias, it.provider) }
+        }
+        check(route.provider.supportsImageInput()) { "Image understanding is unavailable for ${route.provider}" }
+        val response = message(LLMRequest.Chat(
+            model = route.model,
+            provider = route.provider,
             contextSize = settingsProvider.contextSize,
             messages = listOf(LLMRequest.Message(
                 LLMMessageRole.user, input.question, attachments = input.images.map { it.forVision() },
             )),
-        )
-        val response = when (val route = chatRoute(request)) {
-            is ChatRoute.Ready -> {
-                val api = apiFor(route.provider, route.namedModel)
-                callProvider(route.provider, route.request, api)
-            }
-            is ChatRoute.Rejected -> route.error
-        }
+        ))
         check(response is LLMResponse.Chat.Ok) { "Image understanding failed" }
         checkNotNull(response.choices.firstOrNull()?.message?.content?.trim()?.takeIf(String::isNotEmpty)) {
             "Image understanding returned no text"
         }
     }
 
-    private suspend fun prepareVision(route: ChatRoute.Ready): ChatRoute.Ready =
-        if (visionModel == null) route else route.copy(
-            request = route.request.withAttachmentImages(userId, attachmentStorage, visionGateway, settingsProvider.contextSize),
-        )
-
     override suspend fun prepareInput(request: LLMRequest.Chat): LLMRequest.Chat = voiceInput?.prepare(request) ?: request
 
-    override suspend fun message(body: LLMRequest.Chat): LLMResponse.Chat {
-        val summarizationModel = settingsProvider.openaiSummarizationModel
-        if (body.isSummarization && summarizationModel != null) {
-            val api = providerApiOverride?.invoke(LlmProvider.OPENAI) ?: OpenAICompatibleChatAPI(
-                provider = LlmProvider.OPENAI,
-                settingsProvider = settingsProvider,
-                client = httpClients.openAi,
-                apiKey = settingsProvider.openaiSummarizationApiKey ?: credentialFor(LlmProvider.OPENAI),
-                baseUrl = settingsProvider.openaiSummarizationBaseUrl,
-                requestParameters = settingsProvider.openaiSummarizationParameters,
-            )
-            val request = prepareImages(body.copy(model = summarizationModel, provider = LlmProvider.OPENAI))
-            return callProvider(LlmProvider.OPENAI, request, api)
+    override suspend fun message(body: LLMRequest.Chat): LLMResponse.Chat = chat(body, streaming = false).single()
+
+    override suspend fun messageStream(body: LLMRequest.Chat): Flow<LLMResponse.Chat> = chat(body, streaming = true)
+
+    private fun chat(body: LLMRequest.Chat, streaming: Boolean): Flow<LLMResponse.Chat> = flow {
+        val summary = settingsProvider.openaiSummarizationModel
+        if (body.isSummarization && summary != null) {
+            val request = body.copy(model = summary, provider = LlmProvider.OPENAI)
+                .withAttachmentImages(userId, attachmentStorage, contextLimit = settingsProvider.contextSize)
+            callProvider(LlmProvider.OPENAI, request, summaryApi(), streaming)?.let { emit(it) }
+            return@flow
         }
-        val primary = when (val route = chatRoute(body)) {
-            is ChatRoute.Ready -> prepareVision(route)
-            is ChatRoute.Rejected -> return route.error
+        val stages = chatRoutes(body) { reason ->
+            emit(LLMResponse.Chat.Error(-1, "Unsupported backend chat model: $reason."))
+            return@flow
         }
-        val prepared = body.copy(messages = primary.request.messages)
-        val fallbacks = fallbackModels.map { chatRoute(prepared.copy(model = it, provider = findLLMModel(it)?.provider ?: LlmProvider.OPENAI)) }
-            .filterIsInstance<ChatRoute.Ready>()
-        val routes = (listOf(primary) + fallbacks).distinctBy { it.target }
-        if (routes.size == 1) return chat(primary)
+        val primary = stages.first()
+        val prepared = body.copy(provider = primary.provider).withAttachmentImages(
+            userId, attachmentStorage, visionGateway.takeIf { visionModel != null }, settingsProvider.contextSize,
+        )
+        // Only text (including dedicated vision observations) may move between providers.
+        val cascade = stages.size > 1 && prepared.messages.none { !it.attachments.isNullOrEmpty() }
+        val candidates = if (cascade) {
+            stages.asSequence().filter(failureMemory::shouldTry).ifEmpty { sequenceOf(primary) }
+        } else sequenceOf(primary)
+
         var lastFailure: LLMResponse.Chat.Error? = null
-        for (route in routes) {
-            val failureKey = route.target to userId.takeIf { usesUserKey(route) }
-            if (!failureMemory.shouldTry(failureKey)) continue
-            val response = chat(route)
-            val failed = response is LLMResponse.Chat.Error && response.isProviderFailure()
-            failureMemory.record(failureKey, failed)
-            if (!failed) return response
-            log.warn("Model {} failed with status {}; trying the next fallback model", route.request.model, response.status)
-            lastFailure = response
+        for (stage in candidates) {
+            val named = llmConfig.models[stage.model]
+            val request = prepared.copy(
+                model = named?.modelId ?: stage.model,
+                provider = stage.provider,
+                reasoningEffort = body.reasoningEffort ?: llmConfig.reasoningEfforts[stage.model],
+            )
+            val error = callProvider(stage.provider, request, apiFor(stage.provider, named), streaming)
+            val failed = error?.isProviderFailure() == true
+            if (cascade) failureMemory.record(stage, failed)
+            if (error == null) return@flow
+            lastFailure = error
+            if (!failed) break
         }
-        // Every model is cooling down: the requested one is still the best attempt.
-        return lastFailure ?: chat(primary)
+        emit(checkNotNull(lastFailure))
     }
 
-    private suspend fun chat(route: ChatRoute.Ready): LLMResponse.Chat {
-        val request = prepareImages(route.request)
-        val api = apiFor(route.provider, route.namedModel)
-        return callProvider(route.provider, request, api)
-    }
-
-    private suspend fun prepareImages(body: LLMRequest.Chat): LLMRequest.Chat =
-        if (visionModel == null || body.isSummarization) body.withAttachmentImages(
-            userId, attachmentStorage, contextLimit = settingsProvider.contextSize,
-        ) else body
-
-    // A user's own key fails for that user only; every other credential is shared by the whole server.
-    private suspend fun usesUserKey(route: ChatRoute.Ready): Boolean =
-        route.namedModel == null && route.provider in BackendLlmSupport.userManagedKeyProviders &&
-            providerStateMutex.withLock { resolveCredentialLocked(route.provider) }.source == CredentialSource.USER_MANAGED
-
-    override suspend fun messageStream(body: LLMRequest.Chat): Flow<LLMResponse.Chat> {
-        val (provider, request, namedModel) = when (val route = chatRoute(body)) {
-            is ChatRoute.Ready -> prepareVision(route)
-            is ChatRoute.Rejected -> return flow { emit(route.error) }
-        }
-        val api = apiFor(provider, namedModel)
-        return retryingStream(provider, api, request)
-    }
+    private suspend fun summaryApi() = providerApiOverride?.invoke(LlmProvider.OPENAI) ?: OpenAICompatibleChatAPI(
+        provider = LlmProvider.OPENAI,
+        settingsProvider = settingsProvider,
+        client = httpClients.openAi,
+        apiKey = settingsProvider.openaiSummarizationApiKey ?: credentialFor(LlmProvider.OPENAI),
+        baseUrl = settingsProvider.openaiSummarizationBaseUrl,
+        requestParameters = settingsProvider.openaiSummarizationParameters,
+        timeoutMillis = llmConfig.summarization?.timeoutMillis,
+    )
 
     override suspend fun embeddings(body: LLMRequest.Embeddings): LLMResponse.Embeddings {
         val configuredModel = settingsProvider.embeddingsModel
@@ -193,16 +180,16 @@ internal class BackendExecutionLlmChatApi(
     }
 
     override suspend fun uploadFile(file: File): LLMResponse.UploadFile {
-        val provider = currentProvider()
-        val api = apiFor(provider, currentNamedModel())
-        return withProviderCall(hookBudget, provider) { api.uploadFile(file) }
+        val route = currentRoute()
+        val api = apiFor(route)
+        return withProviderCall(hookBudget, route.provider) { api.uploadFile(file) }
     }
 
     override suspend fun downloadFile(fileId: String): String? =
-        apiFor(currentProvider(), currentNamedModel()).downloadFile(fileId)
+        apiFor(currentRoute()).downloadFile(fileId)
 
     override suspend fun balance(): LLMResponse.Balance =
-        apiFor(currentProvider(), currentNamedModel()).balance()
+        apiFor(currentRoute()).balance()
 
     suspend fun cumulativeUsage(): LLMResponse.Usage = usageMutex.withLock { usage }
 
@@ -213,38 +200,32 @@ internal class BackendExecutionLlmChatApi(
         return providerStateMutex.withLock { resolveCredentialLocked(provider) }.apiKey
     }
 
-    private fun currentProvider(): LlmProvider = settingsProvider.gigaModel.provider
-
-    private fun currentNamedModel(): NamedLlmModel? = llmConfig.models[
-        settingsProvider.executionModelId(settingsProvider.gigaModel)
-    ]
-
-    private fun chatRoute(request: LLMRequest.Chat): ChatRoute {
-        val body = if (request.provider == LlmProvider.OPENAI && request.model == LLMModel.OpenAICompatibleCustom.alias) {
-            request.copy(model = settingsProvider.executionModelId(LLMModel.OpenAICompatibleCustom))
-        } else request
-        if (body.provider == null || body.provider == LlmProvider.OPENAI) {
-            llmConfig.models[body.model]?.let { model ->
-                return ChatRoute.Ready(LlmProvider.OPENAI, body.copy(model = model.modelId, provider = LlmProvider.OPENAI), model)
-            }
-        }
-        body.provider?.let { provider ->
-            val effort = body.reasoningEffort ?: findLLMModel(body.model)?.takeIf { it.provider == provider }
-                ?.let { llmConfig.reasoningEfforts[it.alias] }
-            return if (provider in BackendLlmSupport.chatProviders) ChatRoute.Ready(provider, body.copy(reasoningEffort = effort))
-            else rejectChatRoute(ModelResolution.UnsupportedProvider(body, provider))
-        }
-        return when (val resolution = resolveChatModel(
-            rawModel = body.model,
-            supportedProviders = BackendLlmSupport.chatProviders,
-            preferredModel = settingsProvider.gigaModel,
-        )) {
-            is ModelResolution.Resolved -> chatRoute(
-                body.copy(model = settingsProvider.executionModelId(resolution.value), provider = resolution.value.provider),
-            )
-            else -> rejectChatRoute(resolution)
-        }
+    internal fun currentRoute(): RoutedModel {
+        val model = settingsProvider.gigaModel
+        val id = settingsProvider.executionModelId(model)
+        return llmConfig.selections[id]?.first() ?: RoutedModel(id, model.provider)
     }
+
+    private inline fun chatRoutes(body: LLMRequest.Chat, reject: (String) -> Nothing): List<RoutedModel> {
+        val provider = body.provider
+        if (provider != null && provider !in BackendLlmSupport.chatProviders) reject("provider $provider is unsupported")
+        val selection = if (provider == LlmProvider.OPENAI && body.model == LLMModel.OpenAICompatibleCustom.alias) {
+            settingsProvider.executionModelId(LLMModel.OpenAICompatibleCustom)
+        } else body.model
+        llmConfig.selections[selection]?.let { stages ->
+            if (provider != null && provider != LlmProvider.OPENAI && provider != stages.first().provider) {
+                reject("provider $provider does not match $selection")
+            }
+            return stages
+        }
+        if (provider != null) return listOf(RoutedModel(selection, provider))
+        val resolved = resolveChatModel(selection, BackendLlmSupport.chatProviders, settingsProvider.gigaModel)
+        if (resolved !is ModelResolution.Resolved) reject(resolved.description())
+        val id = settingsProvider.executionModelId(resolved.value)
+        return llmConfig.selections[id] ?: listOf(RoutedModel(id, resolved.value.provider))
+    }
+
+    private suspend fun apiFor(route: RoutedModel) = apiFor(route.provider, llmConfig.models[route.model])
 
     private suspend fun apiFor(provider: LlmProvider, namedModel: NamedLlmModel? = null): LLMChatAPI {
         if (provider == LlmProvider.GIGA) error(BackendLlmSupport.GIGA_UNSUPPORTED_MESSAGE)
@@ -254,6 +235,8 @@ internal class BackendExecutionLlmChatApi(
         return providerStateMutex.withLock {
             val cacheKey = provider to namedModel
             providerApis[cacheKey]?.let { return@withLock it }
+            val openAi = namedModel as? NamedLlmModel.OpenAI
+            val codex = namedModel as? NamedLlmModel.Codex
             val api = providerApiOverride?.invoke(provider) ?: when (provider) {
                 LlmProvider.OPENAI,
                 LlmProvider.AI_TUNNEL,
@@ -265,9 +248,10 @@ internal class BackendExecutionLlmChatApi(
                         LlmProvider.OPENAI -> httpClients.openAi
                         else -> httpClients.standard
                     },
-                    apiKey = namedModel?.apiKey ?: resolveCredentialLocked(provider).apiKey,
-                    baseUrl = namedModel?.baseUrl,
-                    requestParameters = namedModel?.parameters,
+                    apiKey = openAi?.apiKey ?: resolveCredentialLocked(provider).apiKey,
+                    baseUrl = openAi?.baseUrl,
+                    requestParameters = openAi?.parameters,
+                    timeoutMillis = openAi?.timeoutMillis,
                 )
                 LlmProvider.ANTHROPIC -> AnthropicChatAPI(
                     settingsProvider,
@@ -278,6 +262,9 @@ internal class BackendExecutionLlmChatApi(
                     settingsProvider,
                     codexOAuthService,
                     httpClients.standard,
+                    endpoints = codex?.endpoints ?: codexOAuthService.endpoints,
+                    serviceTier = codex?.serviceTier,
+                    timeoutMillis = codex?.timeoutMillis,
                 )
                 LlmProvider.GIGA -> error(BackendLlmSupport.GIGA_UNSUPPORTED_MESSAGE)
             }
@@ -291,61 +278,47 @@ internal class BackendExecutionLlmChatApi(
         return credentials.getValue(provider) ?: error("Missing configured credential for provider $provider.")
     }
 
-    private suspend fun callProvider(provider: LlmProvider, body: LLMRequest.Chat, api: LLMChatAPI): LLMResponse.Chat {
+    /** Return an unpublished failure to the cascade. After the first emission the stream belongs to this stage. */
+    private suspend fun FlowCollector<LLMResponse.Chat>.callProvider(
+        provider: LlmProvider,
+        body: LLMRequest.Chat,
+        api: LLMChatAPI,
+        streaming: Boolean,
+    ): LLMResponse.Chat.Error? {
         val request = hookBudget?.limitRequest(body) ?: body
-        if (request.exceedsContextBudget(settingsProvider.contextSize, includeImageReferences = false)) return contextBudgetError()
-        var attempt = 0
-        while (true) {
-            val response = withProviderCall(hookBudget, provider) {
-                measureAttempt(provider, request.model) { outcome ->
-                    api.message(request).also { response ->
-                        outcome(responseMetricOutcome((response as? LLMResponse.Chat.Error)?.status))
-                        if (response is LLMResponse.Chat.Ok) recordUsage(provider, request.model, response.usage)
-                    }
-                }
-            }
-            if (response !is LLMResponse.Chat.Error || !shouldRetry(provider, response, attempt)) return response
-            delayMillis(backoffForAttempt(attempt, response.message))
-            attempt += 1
-        }
-    }
-
-    private fun contextBudgetError() = LLMResponse.Chat.Error(-1, "Prepared input exceeds the configured context budget.")
-
-    private fun retryingStream(provider: LlmProvider, api: LLMChatAPI, body: LLMRequest.Chat): Flow<LLMResponse.Chat> = flow {
-        val prepared = prepareImages(body)
-        val request = hookBudget?.limitRequest(prepared) ?: prepared
         if (request.exceedsContextBudget(settingsProvider.contextSize, includeImageReferences = false)) {
-            emit(contextBudgetError())
-            return@flow
+            return LLMResponse.Chat.Error(413, "Prepared input exceeds the configured context budget.")
         }
         var attempt = 0
         while (true) {
-            try {
-                var emitted = false
-                var previousUsage = ZERO_USAGE
-                withProviderCall(hookBudget, provider) {
-                    measureAttempt(provider, request.model) { outcome ->
-                        api.messageStream(request).collect { response ->
-                            if (response is LLMResponse.Chat.Error) outcome(responseMetricOutcome(response.status))
-                            if (!emitted && response is LLMResponse.Chat.Error && shouldRetry(provider, response, attempt)) {
-                                throw RetryStream(response)
-                            }
-                            if (response is LLMResponse.Chat.Ok) {
-                                val delta = response.usage.deltaFrom(previousUsage)
-                                recordUsage(provider, request.model, delta)
-                                previousUsage = previousUsage.plus(delta)
-                            }
-                            emit(response)
-                            emitted = true
+            currentCoroutineContext().ensureActive()
+            var published = false
+            var failure: LLMResponse.Chat.Error? = null
+            var previousUsage = ZERO_USAGE
+            withProviderCall(hookBudget, provider) {
+                measureAttempt(provider, request.model) { outcome ->
+                    val responses = if (streaming) api.messageStream(request) else flowOf(api.message(request))
+                    responses.takeWhile { response ->
+                        if (response is LLMResponse.Chat.Error) {
+                            outcome(responseMetricOutcome(response.status))
+                            if (!published) failure = response
                         }
+                        failure == null
+                    }.collect { response ->
+                        if (response is LLMResponse.Chat.Ok) {
+                            val delta = response.usage.deltaFrom(previousUsage)
+                            recordUsage(provider, request.model, delta)
+                            previousUsage = previousUsage.plus(delta)
+                        }
+                        emit(response)
+                        published = true
                     }
                 }
-                return@flow
-            } catch (retry: RetryStream) {
-                delayMillis(backoffForAttempt(attempt, retry.error.message))
-                attempt += 1
             }
+            if (published) return null
+            val error = failure ?: return LLMResponse.Chat.Error(502, "Provider returned an empty stream.")
+            if (!shouldRetry(provider, error, attempt)) return error
+            delayMillis(backoffForAttempt(attempt++, error.message))
         }
     }
 
@@ -384,9 +357,6 @@ internal class BackendExecutionLlmChatApi(
         return min(retryPolicy.backoffBaseMs * (attempt + 1), retryPolicy.backoffMaxMs)
     }
 
-    private fun rejectChatRoute(resolution: ModelResolution<*>): ChatRoute.Rejected =
-        ChatRoute.Rejected(LLMResponse.Chat.Error(-1, "Unsupported backend chat model: ${resolution.description()}."))
-
     private fun unsupportedEmbeddingModel(resolution: ModelResolution<*>): LLMResponse.Embeddings.Error =
         LLMResponse.Embeddings.Error(-1, "Unsupported backend embeddings model: ${resolution.description()}.")
 
@@ -394,26 +364,14 @@ internal class BackendExecutionLlmChatApi(
         const val TOO_MANY_REQUESTS = 429
         val RETRY_AFTER = Regex("""retry-after=(\d+)""", RegexOption.IGNORE_CASE)
         val ZERO_USAGE = LLMResponse.Usage(0, 0, 0, 0)
-        val log: Logger = LoggerFactory.getLogger(BackendExecutionLlmChatApi::class.java)
     }
 }
 
-private sealed interface ChatRoute {
-    data class Ready(val provider: LlmProvider, val request: LLMRequest.Chat, val namedModel: NamedLlmModel? = null) : ChatRoute {
-        /** The upstream model and connection this route reaches; named connections are shared, process-wide instances. */
-        val target = Triple(provider, namedModel, request.model)
-    }
-    data class Rejected(val error: LLMResponse.Chat.Error) : ChatRoute
+private fun LLMResponse.Chat.Error.isProviderFailure(): Boolean = when (status) {
+    400, 404 -> runCatching { restJsonMapper.readTree(message)?.path("error")?.path("code")?.textValue() }.getOrNull() == "model_not_found"
+    in 401..403, 408, 429, in 500..599 -> true
+    else -> status < 0
 }
-
-/** The provider failed rather than the request: no HTTP status, 5xx, rejected credentials, timeout or rate limit. */
-private fun LLMResponse.Chat.Error.isProviderFailure(): Boolean =
-    status !in 400..499 ||
-        status in 401..403 ||
-        status == 408 ||
-        status == 429
-
-private class RetryStream(val error: LLMResponse.Chat.Error) : Exception("retry", null, false, false)
 
 private fun ModelResolution<*>.description(): String = when (this) {
     is ModelResolution.Resolved -> value.toString()
