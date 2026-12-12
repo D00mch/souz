@@ -25,6 +25,7 @@ services:
 
   panel:
     image: node:24-alpine
+    init: true
     command: ["node", "/panel/server/index.mjs"]
     depends_on:
       backend:

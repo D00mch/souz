@@ -44,7 +44,7 @@ export async function polzaSearchAvailable() {
   catch { return false; }
 }
 
-export async function searchWithPolza(query) {
+export async function searchWithPolza(query, signal) {
   if (typeof query !== "string" || !query.trim() || query.length > 2000)
     return failed("Web search requires a query of 1 to 2000 characters.");
 
@@ -67,7 +67,7 @@ export async function searchWithPolza(query) {
     if (connection.disableThinking) body.thinking = {type:"disabled"};
     const response = await fetch(polzaBaseUrl + "/chat/completions", {
       method:"POST", headers:{Authorization:"Bearer " + apiKey, "Content-Type":"application/json"},
-      body:JSON.stringify(body), redirect:"error", signal:AbortSignal.timeout(35_000),
+      body:JSON.stringify(body), redirect:"error", signal:AbortSignal.any([signal, AbortSignal.timeout(35_000)]),
     });
     if (!response.ok) {
       await response.body?.cancel();

@@ -218,7 +218,7 @@ async function api(request, url, signal) {
         threadId, url.searchParams.get("webSearch") === "true")
         .catch(() => {});
     }
-    return {...page, threadStatus, clientEvents:chatSockets.events(tester, chat[1])};
+    return {...page, threadStatus, clientEvents:chatSockets.events(tester, chat[1], url.searchParams.get("afterClientEvent"))};
   }
   if (method === "POST" && chat[2] === "cancel-active") {
     const {threadId, requestId} = await requestJson(request);
@@ -281,5 +281,14 @@ const server = createServer(async (request, response) => {
     else respond(response, 502, {error:"backend_unavailable"});
   }
 });
-
+function shutdown() {
+  if (!server.listening) return;
+  server.close();
+  chatSockets.close();
+  // Give current writes time to finish within Compose's default ten-second stop window.
+  setTimeout(() => server.closeAllConnections(), 6_000).unref();
+  setTimeout(() => process.exit(1), 8_000).unref();
+}
+process.once("SIGTERM", shutdown);
+process.once("SIGINT", shutdown);
 server.listen(port, process.env.PANEL_HOST || "127.0.0.1", () => console.log("Local Souz panel ready on port " + port));
