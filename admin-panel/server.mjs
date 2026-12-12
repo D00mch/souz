@@ -63,7 +63,8 @@ async function souz(tester, path, method = "GET", body, timeout = 90000) {
   if (response.status === 204) return null;
   const data = await response.json();
   if (!response.ok) {
-    const detail = path === "/v1/me/settings" && response.status === 400 ? data.error?.message : undefined;
+    const detail = ["/v1/me/settings", "/v1/me/settings/mcp/check"].includes(path) && response.status === 400
+      ? data.error?.message : undefined;
     throw new RequestError(response.status, data.error?.code || "backend_rejected_request", detail);
   }
   return data;
@@ -155,6 +156,9 @@ async function api(request, url) {
     const {temperature, systemPrompt, enabledTools, mcp} = settings;
     return {temperature, systemPrompt, enabledTools,
       mcp: Object.entries(mcp ?? {}).map(([name, {enabled}]) => ({name, enabled}))};
+  }
+  if (method === "POST" && pathname === "/api/mcp/check") {
+    return souz(tester, "/v1/me/settings/mcp/check", "POST", await requestJson(request), 15000);
   }
   const provider = pathname.match(/^\/api\/provider-keys\/([a-z_]+)$/)?.[1];
   if (keyProviders.includes(provider)) {

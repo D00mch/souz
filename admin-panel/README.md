@@ -29,7 +29,7 @@ For provider configuration, see the [backend model and key setup](../README.md#l
 | MCP | Souz user settings | Remote MCP server configuration |
 | Messages | Souz user settings | Tool events, streaming, narration and intermediate messages |
 
-For an MCP server that requires Bearer authentication, enter the ID of an operator-managed authorization profile. The profile binds the Souz user, server ID and HTTPS endpoint. The token stays in the backend deployment secret. Leave the field blank for an open endpoint. [Bearer profile configuration](https://github.com/D00mch/souz/blob/139d05178d80cd19b1dff4864db30c481ed8c96e/backend/docs/mcp.md#static-bearer-profiles)
+**Settings → MCP** checks a candidate server with Souz before enabling it. **Connect** saves the server after a successful MCP initialization. **Disconnect** keeps the saved configuration and disables the server. These row actions apply immediately. For a Bearer-protected server, enter the operator-managed authorization profile ID. The profile binds the Souz user, server ID and HTTPS endpoint. The token stays in the backend deployment secret. [MCP configuration](../backend/docs/mcp.md)
 
 The shared settings footer saves edits across tabs in one user settings request and persists the chosen theme in the browser. Discard changes restores the last saved settings and theme. Provider key management has dedicated actions.
 

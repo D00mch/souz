@@ -21,6 +21,11 @@ const mcpForm = document.querySelector("#settings-mcp");
 const mcpList = document.querySelector("#mcp-list");
 const mcpTemplate = document.querySelector("#mcp-server-template");
 const mcpAdd = document.querySelector("#mcp-add");
+const mcpIssues = {
+  AUTHORIZATION_REQUIRED:["Authorization required", "This MCP server requires a token and a matching authorization profile. Ask the stand administrator for the profile name."],
+  ACCESS_DENIED:["Access denied", "The MCP server denied access. Ask the stand administrator to check the token permissions."],
+  UNAVAILABLE:["Could not connect", "Could not establish an MCP session. Check the URL and confirm that the server is reachable from Souz."],
+};
 const timeZonePicker = document.querySelector("#tester-zone");
 const messagesForm = document.querySelector("#settings-messages");
 const featureFields = messagesForm.querySelectorAll("[data-server-feature]");
@@ -39,6 +44,7 @@ let selectedProvider;
 let providerKeys = [];
 let savingPreferences = false;
 let changingKey = false;
+let changingMcp = false;
 let savedTheme = document.documentElement.dataset.theme;
 let draftInterfaceLanguage;
 let savedPolzaSearch = preference("localStorage", polzaSearchKey) === "true";
@@ -93,6 +99,7 @@ function renderLiveSettingsLabels() {
   editingProvider.textContent = selectedProvider ? " · " + (providerNames[selectedProvider] ?? selectedProvider) : "";
   for (const caption of mcpList.querySelectorAll("[data-mcp-caption]"))
     caption.textContent = t(caption.dataset.mcpCaption);
+  for (const row of mcpList.children) renderMcpConnection(row);
   if (typeof renderStandConnections === "function") renderStandConnections();
   renderPolzaSearchSetting();
 }
@@ -115,7 +122,7 @@ function panelWebSearchEnabled() {
 }
 
 function refreshSettingsControls() {
-  const settingsDisabled = !liveBootstrap || changingKey || savingPreferences;
+  const settingsDisabled = !liveBootstrap || changingKey || savingPreferences || changingMcp;
   modelPicker.disabled = settingsDisabled;
   for (const button of interfaceLanguageButtons) button.disabled = settingsDisabled;
   for (const form of settingsForms) {
@@ -123,10 +130,11 @@ function refreshSettingsControls() {
   }
   document.querySelector("#settings-general [data-theme-picker]").disabled = settingsDisabled;
   for (const button of providerOptions.children) button.disabled = changingKey || savingPreferences;
-  providerKey.disabled = !selectedProvider || changingKey || savingPreferences;
+  providerKey.disabled = !selectedProvider || settingsDisabled;
   providerSave.disabled = providerKey.disabled;
   providerRemove.disabled = providerKey.disabled || !providerKeys.includes(selectedProvider);
   renderPolzaSearchSetting();
+  updateMcpEditor();
   syncWorkspaceSelects(settingsView);
   refreshSettingsFooter();
 }
@@ -249,11 +257,6 @@ function showPreferences(form) {
     }
   }
   if (form === toolForm) showTools();
-  if (form === mcpForm) {
-    mcpList.replaceChildren();
-    for (const [id, server] of Object.entries(settings.mcp ?? {})) addMcpServer(id, server);
-    updateMcpEditor();
-  }
   if (form === messagesForm) updateFeatureWarning();
   syncWorkspaceSelects(form);
 }
@@ -277,7 +280,25 @@ function showTools() {
 
 function updateMcpEditor() {
   document.querySelector("#mcp-empty").hidden = !!mcpList.children.length;
+  mcpForm.querySelector("fieldset").disabled = !liveBootstrap || changingMcp || changingKey || savingPreferences;
   mcpAdd.disabled = mcpList.children.length >= 64;
+}
+
+function renderMcpConnection(row) {
+  const state = row.dataset.state;
+  const active = state === "active";
+  const pending = state === "checking";
+  const issue = mcpIssues[state];
+  row.querySelector("[data-mcp-status]").textContent = t(issue?.[0] ??
+    (active ? "Active" : pending ? "Checking MCP connection…" : "Inactive"));
+  const action = row.querySelector("[data-mcp-connect]");
+  action.textContent = t(active ? "Disconnect" : "Connect");
+  action.classList.toggle("primary", !active);
+  for (const field of row.querySelectorAll("input")) field.readOnly = active;
+  const warning = row.querySelector("[data-mcp-warning]");
+  const detail = row.dataset.warning || issue?.[1];
+  warning.hidden = !detail;
+  warning.textContent = detail ? t(detail) : "";
 }
 
 function addMcpServer(id = "", server = {}) {
@@ -286,29 +307,89 @@ function addMcpServer(id = "", server = {}) {
   row.querySelector("[data-mcp-description]").value = server.description ?? "";
   row.querySelector("[data-mcp-url]").value = server.url ?? "";
   row.querySelector("[data-mcp-auth-profile]").value = server.authProfile ?? "";
-  row.querySelector("[data-mcp-enabled]").checked = server.enabled ?? true;
+  row.dataset.savedId = id;
+  row.dataset.state = server.enabled && server.url ? "active" : "inactive";
   for (const caption of row.querySelectorAll("[data-mcp-caption]")) {
     caption.dataset.mcpCaption = caption.textContent;
     caption.textContent = t(caption.dataset.mcpCaption);
   }
+  renderMcpConnection(row);
   mcpList.append(row);
   return row;
 }
 
-function readMcpServers() {
-  const entries = new Map();
-  for (const row of mcpList.children) {
-    const id = row.querySelector("[data-mcp-id]").value.trim();
-    if (entries.has(id)) throw new Error("Server IDs must be unique.");
-    const authProfile = row.querySelector("[data-mcp-auth-profile]").value.trim();
-    entries.set(id, {
-      enabled: row.querySelector("[data-mcp-enabled]").checked,
-      description: row.querySelector("[data-mcp-description]").value.trim(),
-      url: row.querySelector("[data-mcp-url]").value.trim(),
-      ...(authProfile && {authProfile}),
-    });
+function mcpServerDraft(row) {
+  for (const field of row.querySelectorAll("input")) validateSettingsField(field);
+  const serverId = row.querySelector("[data-mcp-id]").value.trim();
+  if ([...mcpList.children].some((other) => other !== row && other.querySelector("[data-mcp-id]").value.trim() === serverId))
+    throw new Error("Server IDs must be unique.");
+  const authProfile = row.querySelector("[data-mcp-auth-profile]").value.trim();
+  return {serverId, server:{
+    enabled:true,
+    description:row.querySelector("[data-mcp-description]").value.trim(),
+    url:row.querySelector("[data-mcp-url]").value.trim(),
+    ...(authProfile && {authProfile}),
+  }};
+}
+
+async function saveMcpServer(originalId, serverId, server) {
+  const {settings} = await liveApi("bootstrap");
+  const current = new Map(Object.entries(settings.mcp ?? {}));
+  if (originalId && JSON.stringify(current.get(originalId)) !== JSON.stringify(liveBootstrap.settings.mcp?.[originalId]))
+    throw new Error("MCP settings changed. Refresh the page and try again.");
+  if (server && serverId !== originalId && current.has(serverId))
+    throw new Error("Server IDs must be unique.");
+  if (originalId) current.delete(originalId);
+  if (server) current.set(serverId, server);
+  const {settings:saved} = await liveApi("settings", "PATCH", {mcp:Object.fromEntries(current)});
+  liveBootstrap.settings.mcp = saved.mcp;
+}
+
+async function changeMcpConnection(row, remove) {
+  const originalId = row.dataset.savedId;
+  const previous = row.dataset.state;
+  const disconnect = previous === "active" && !remove;
+  let draft;
+  if (!remove && !disconnect) {
+    try { draft = mcpServerDraft(row); }
+    catch (error) {
+      row.dataset.warning = error.message;
+      renderMcpConnection(row);
+      return;
+    }
   }
-  return Object.fromEntries(entries);
+  changingMcp = true;
+  delete row.dataset.warning;
+  if (draft) row.dataset.state = "checking";
+  renderMcpConnection(row);
+  refreshSettingsControls();
+  try {
+    if (draft) {
+      const {status} = await liveApi("mcp/check", "POST", draft);
+      if (status !== "AVAILABLE") {
+        row.dataset.state = Object.hasOwn(mcpIssues, status) ? status : "UNAVAILABLE";
+        return;
+      }
+      await saveMcpServer(originalId, draft.serverId, draft.server);
+      row.dataset.savedId = draft.serverId;
+      row.dataset.state = "active";
+    } else if (disconnect) {
+      await saveMcpServer(originalId, originalId, {...liveBootstrap.settings.mcp[originalId], enabled:false});
+      row.dataset.state = "inactive";
+    } else {
+      if (originalId) await saveMcpServer(originalId);
+      row.remove();
+    }
+  } catch (error) {
+    row.dataset.state = draft ? "UNAVAILABLE" : previous;
+    row.dataset.warning = error.code === "not_found" && draft
+      ? "This version of Souz cannot check MCP connections." : error.message;
+  } finally {
+    changingMcp = false;
+    renderMcpConnection(row);
+    refreshSettingsControls();
+    (row.isConnected ? row.querySelector("[data-mcp-connect]") : mcpAdd).focus({preventScroll:true});
+  }
 }
 
 function validateSettingsField(field) {
@@ -346,18 +427,6 @@ function collectPreferences(form, validate = false) {
     if (JSON.stringify(enabledTools) !== JSON.stringify([...(settings.enabledTools ?? [])].sort()))
       changes.enabledTools = enabledTools;
   }
-  if (form === mcpForm) {
-    try {
-      const mcp = readMcpServers();
-      if (JSON.stringify(mcp) !== JSON.stringify(settings.mcp ?? {})) {
-        if (validate) for (const field of mcpList.querySelectorAll("input")) validateSettingsField(field);
-        changes.mcp = mcp;
-      }
-    } catch (error) {
-      if (validate) settingsCategoryButtons.find((button) => button.dataset.settingsSection === "mcp")?.click();
-      throw error;
-    }
-  }
   return changes;
 }
 
@@ -385,7 +454,7 @@ function refreshSettingsFooter(edited = false) {
       dirty = true;
     }
   }
-  settingsSave.disabled = !dirty || changingKey || savingPreferences;
+  settingsSave.disabled = !dirty || changingKey || savingPreferences || changingMcp;
   settingsReset.disabled = settingsSave.disabled;
   if (dirty !== pendingPreferences) {
     pendingPreferences = dirty;
@@ -428,6 +497,9 @@ async function loadLiveOwner() {
     })]);
     updateLiveBootstrap(bootstrap);
     settingsForms.forEach(showPreferences);
+    mcpList.replaceChildren();
+    for (const [id, server] of Object.entries(bootstrap.settings.mcp ?? {})) addMcpServer(id, server);
+    updateMcpEditor();
     refreshSettingsFooter(true);
   } catch (error) {
     liveProblem = "Could not connect to Souz.";
@@ -445,7 +517,7 @@ async function loadLiveOwner() {
 }
 
 function canSwitchTester() {
-  if (pendingPreferences || savingPreferences || changingKey) {
+  if (pendingPreferences || savingPreferences || changingKey || changingMcp) {
     testerSelect.value = liveOwner;
     testerStatus.textContent = t("Save or discard settings before switching users.");
     return false;
@@ -569,18 +641,19 @@ document.querySelector("#tool-none").onclick = () => {
 mcpAdd.onclick = () => {
   const row = addMcpServer();
   updateMcpEditor();
-  refreshSettingsFooter(true);
   row.querySelector("[data-mcp-id]").focus();
 };
 mcpList.onclick = (event) => {
-  const remove = event.target.closest("[data-mcp-remove]");
-  if (!remove) return;
-  const row = remove.closest(".mcp-server");
-  const next = row.nextElementSibling ?? row.previousElementSibling;
-  row.remove();
-  updateMcpEditor();
-  refreshSettingsFooter(true);
-  (next?.querySelector("[data-mcp-remove]") ?? mcpAdd).focus();
+  const action = event.target.closest("[data-mcp-connect], [data-mcp-remove]");
+  if (action && !action.matches(":disabled"))
+    void changeMcpConnection(action.closest(".mcp-server"), action.hasAttribute("data-mcp-remove"));
+};
+mcpList.oninput = (event) => {
+  const row = event.target.closest(".mcp-server");
+  if (!row || row.dataset.state === "active") return;
+  row.dataset.state = "inactive";
+  delete row.dataset.warning;
+  renderMcpConnection(row);
 };
 
 providerOptions.onclick = (event) => {

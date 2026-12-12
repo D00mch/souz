@@ -414,6 +414,9 @@ button.primary:where(:enabled):hover {
   margin-top: 18px;
   padding-top: 12px;
 }
+#view-settings:has(#settings-mcp:not([hidden])) .settings-footer:not(:has(#settings-save:enabled)) {
+  display: none;
+}
 .settings-fields {
   display: grid;
   gap: 12px;
@@ -459,6 +462,16 @@ button.primary:where(:enabled):hover {
   padding: 12px;
   border: 1px solid var(--line);
   border-radius: 5px;
+}
+.mcp-server [data-mcp-status] {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.mcp-server[data-state="active"] [data-mcp-status] {
+  color: var(--success, var(--green));
+}
+.mcp-server:is([data-state="AUTHORIZATION_REQUIRED"], [data-state="ACCESS_DENIED"], [data-state="UNAVAILABLE"]) [data-mcp-status] {
+  color: var(--warning, #805826);
 }
 #live-model-settings, #hook-settings {
   display: grid;

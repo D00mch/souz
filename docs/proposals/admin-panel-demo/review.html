@@ -5,9 +5,9 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Scenarios · Souz</title>
     <script src="theme.js?v=4"></script>
-    <link rel="stylesheet" href="lab.css?v=68" />
+    <link rel="stylesheet" href="lab.css?v=70" />
     <link rel="stylesheet" href="lab-themes.css?v=4" />
-    <script src="locale.js?v=69" defer></script>
+    <script src="locale.js?v=70" defer></script>
     <script src="fixtures.js?v=18" defer></script>
     <script src="metrics.js?v=27" defer></script>
     <script src="review-flows.js?v=21" defer></script>
@@ -448,7 +448,7 @@
             </div>
             <p class="notice" id="polza-search-warning" hidden>Add a Polza API key under Model → External models and apply the connection to activate web search.</p>
           </div>
-          <div id="settings-mcp" class="settings-panel" data-settings-panel="mcp" data-live-preferences hidden>
+          <div id="settings-mcp" class="settings-panel" data-settings-panel="mcp" hidden>
             <fieldset class="settings-fields">
               <legend>MCP servers</legend>
               <p class="settings-hint" id="mcp-empty">No MCP servers.</p>
@@ -484,11 +484,13 @@
               <label class="settings-row"><span data-mcp-caption>Server ID</span><input data-mcp-id type="text" required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,63}" autocomplete="off"></label>
               <label class="settings-row"><span data-mcp-caption>Description</span><input data-mcp-description required maxlength="240"></label>
               <label class="settings-row"><span data-mcp-caption>URL</span><input data-mcp-url type="url" required maxlength="2048" placeholder="https://example.com/mcp" autocomplete="off"></label>
-              <label class="settings-row"><span data-mcp-caption>Authorization profile (optional)</span><input data-mcp-auth-profile type="text" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,63}" autocomplete="off"></label>
+              <label class="settings-row"><span data-mcp-caption>Authorization profile</span><input data-mcp-auth-profile type="text" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,63}" autocomplete="off"></label>
+              <div class="settings-row"><span data-mcp-caption>Status</span><span data-mcp-status role="status"></span></div>
               <div class="settings-actions">
-                <label class="settings-check"><input data-mcp-enabled type="checkbox"><span data-mcp-caption>Enabled</span></label>
+                <button type="button" class="primary" data-mcp-connect></button>
                 <button type="button" data-mcp-remove data-mcp-caption>Delete</button>
               </div>
+              <p class="notice" data-mcp-warning hidden></p>
             </fieldset>
           </template>
         </section>
