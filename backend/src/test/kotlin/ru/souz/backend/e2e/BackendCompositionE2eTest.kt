@@ -531,6 +531,7 @@ class BackendCompositionE2eTest {
             "/v1/onboarding/state" to setOf("get"),
             "/v1/onboarding/complete" to setOf("post"),
             "/v1/me/settings" to setOf("get", "patch"),
+            "/v1/me/settings/mcp/check" to setOf("post"),
             "/v1/me/provider-keys" to setOf("get"),
             "/v1/me/provider-keys/{provider}" to setOf("put", "delete"),
             "/v1/chats" to setOf("get", "post"),

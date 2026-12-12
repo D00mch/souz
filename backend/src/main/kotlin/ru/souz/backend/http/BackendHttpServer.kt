@@ -274,6 +274,7 @@ private val rootEndpoints = listOf(
     "POST ${BackendHttpRoutes.ONBOARDING_COMPLETE}",
     "GET ${BackendHttpRoutes.SETTINGS}",
     "PATCH ${BackendHttpRoutes.SETTINGS}",
+    "POST ${BackendHttpRoutes.MCP_CHECK}",
     "GET ${BackendHttpRoutes.PROVIDER_KEYS}",
     "PUT ${BackendHttpRoutes.PROVIDER_KEY_PATTERN}",
     "DELETE ${BackendHttpRoutes.PROVIDER_KEY_PATTERN}",
