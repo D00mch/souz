@@ -36,6 +36,8 @@ Souz is a backend-only Kotlin/JVM AI assistant with a Ktor HTTP host, graph-base
 - [`:backend`](backend/AGENTS.md) — trusted-proxy HTTP host and PostgreSQL-backed conversation runtime.
 - [`build-logic`](build-logic/AGENTS.md) — included build for repository quality checks, outside the production module graph.
 
+The [admin panel](admin-panel/AGENTS.md) is a Node.js client outside the Gradle module graph.
+
 ## Production dependency boundaries
 
 Only these direct production project dependencies are allowed. Standard test-source-set dependencies are outside this policy. An unclassified configuration with a direct project dependency is rejected until its production or test role is explicit, and unlisted production source sets have no project dependencies.

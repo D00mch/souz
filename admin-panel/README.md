@@ -1,4 +1,12 @@
-# Run scenarios on local Souz
+# Souz admin panel
+
+The panel server runs on Node.js 24 and serves the browser UI from the same origin.
+
+- [`server/`](server/) contains the HTTP proxy, Souz WebSocket client and panel-supplied tools.
+- [`public/`](public/) contains the browser entry point, JavaScript, styles and images.
+- [`compose.yaml`](compose.yaml) and [`backend-connections.sh`](backend-connections.sh) start the panel alongside local Souz and apply saved model connections at backend startup.
+
+## Local setup
 
 Add the panel Compose override to the repository's existing `souz` project. From the repository root, supply the shared backend proxy token and the UUID of a dedicated test user through the environment or a private Compose environment file. On a fresh stand, generate a token, assign a test UUID, and reuse both on subsequent launches.
 

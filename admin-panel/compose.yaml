@@ -25,7 +25,7 @@ services:
 
   panel:
     image: node:24-alpine
-    command: ["node", "/panel/server.mjs"]
+    command: ["node", "/panel/server/index.mjs"]
     depends_on:
       backend:
         condition: service_healthy
@@ -39,12 +39,10 @@ services:
       PANEL_DEFAULT_TESTER_NAME: ${SOUZ_PANEL_DEFAULT_TESTER_NAME:-}
       PANEL_CONNECTIONS_DIR: /panel-connections
       PANEL_CONNECTIONS_SECRET_DIR: /panel-connection-secrets
-      DEMO_DIR: /demo
     ports:
       - "127.0.0.1:18116:18116"
     volumes:
       - ${SOUZ_PANEL_SOURCE:-.}/admin-panel:/panel:ro
-      - ${SOUZ_PANEL_SOURCE:-.}/docs/proposals/admin-panel-demo:/demo:ro
       - panel-state:/state:ro
       - connections:/panel-connections
       - connection-secrets:/panel-connection-secrets

@@ -1,15 +1,12 @@
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { activeStandModelLabels, checkStandConnection, checkStandConnectionDraft, saveStandConnection, standConnectionState } from "./stand-connections.mjs";
 import { souzChats } from "./souz-chat.mjs";
 import { polzaSearchAvailable, webSearchTool } from "./web-search.mjs";
 import { demoTrainTool } from "./demo-trains.mjs";
 
-const panelDir = fileURLToPath(new URL(".", import.meta.url));
-const demoDir = process.env.DEMO_DIR || join(panelDir, "../docs/proposals/admin-panel-demo");
-const testersFile = process.env.PANEL_STATE || join(panelDir, ".testers.json");
+const publicDir = new URL("../public/", import.meta.url);
+const testersFile = process.env.PANEL_STATE || new URL("../.testers.json", import.meta.url);
 const port = Number(process.env.PANEL_PORT || 18116);
 const backend = process.env.SOUZ_BACKEND_URL || "http://127.0.0.1:8080";
 const proxyToken = process.env.SOUZ_BACKEND_PROXY_TOKEN;
@@ -23,6 +20,7 @@ const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const hosts = new Set(["localhost:" + port, "127.0.0.1:" + port]);
 const mime = {html:"text/html; charset=utf-8", css:"text/css; charset=utf-8",
   js:"text/javascript; charset=utf-8", svg:"image/svg+xml"};
+const assetPath = /^\/(?:css\/[a-z][a-z0-9-]*\.css|js\/[a-z][a-z0-9-]*\.js|images\/[a-z][a-z0-9-]*\.svg)$/;
 
 if (!proxyToken) throw new Error("SOUZ_BACKEND_PROXY_TOKEN is required.");
 
@@ -254,15 +252,14 @@ const server = createServer(async (request, response) => {
       return;
     }
     if (request.method !== "GET") throw new RequestError(405, "method_not_allowed");
-    const name = url.pathname === "/" || url.pathname === "/review.html" ? "review.html" : url.pathname.slice(1);
-    if (!/^[a-z][a-z0-9.-]*\.(html|css|js|svg)$/.test(name)) throw new RequestError(404, "not_found");
-    const panelScript = ["live-scenarios.js", "manual-chat.js", "stand-connections.js"].includes(name);
-    let file = await readFile(join(panelScript ? panelDir : demoDir, name));
-    if (name === "review.html") {
+    const isEntry = ["/", "/index.html", "/review.html"].includes(url.pathname);
+    if (!isEntry && !assetPath.test(url.pathname)) throw new RequestError(404, "not_found");
+    const name = isEntry ? "index.html" : url.pathname.slice(1);
+    let file = await readFile(new URL(name, publicDir));
+    if (isEntry) {
       const owner = testers.get(url.searchParams.get("owner")) ?? defaultTester;
       const ownerAttribute = owner.id.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
-      file = file.toString().replace('data-local-owner=""', () => 'data-local-owner="' + ownerAttribute + '"')
-        .replace('<script src="review.js', '<script src="/live-scenarios.js" defer></script>\n    <script src="/stand-connections.js" defer></script>\n    <script src="/manual-chat.js" defer></script>\n    <script src="review.js');
+      file = file.toString().replace('data-local-owner=""', () => 'data-local-owner="' + ownerAttribute + '"');
     }
     response.writeHead(200, {"Content-Type":mime[name.split(".").at(-1)]});
     response.end(file);
