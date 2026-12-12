@@ -5,7 +5,14 @@ const chatArchivePrefix = reviewStoragePrefix + "chat.";
 const chatInspectionPrefix = "souz.panel." + liveOwner + ".chat.inspection.";
 const historyClearedKey = reviewStoragePrefix + "historyCleared";
 const activeKey = reviewStoragePrefix + "active";
-const archiveEntries = new Map();
+const unsavedRuns = new Map();
+const fallbackLimit = 12;
+
+function keepInMemory(entries, id, entry) {
+  entries.set(id, entry);
+  if (entries.size > fallbackLimit) entries.delete(entries.keys().next().value);
+  document.querySelector("#storage-note").hidden = false;
+}
 const unstoredChats = new Map();
 const historyView = document.querySelector("#view-history");
 const historyItems = document.querySelector("#history-items");
@@ -34,42 +41,45 @@ function validSnapshot(run) {
 }
 
 function saveArchive(run) {
-  archiveEntries.set(run.id, run);
   try {
     localStorage.setItem(archivePrefix + run.id, JSON.stringify(run));
+    unsavedRuns.delete(run.id);
   } catch {
-    document.querySelector("#storage-note").hidden = false;
+    keepInMemory(unsavedRuns, run.id, run);
   }
 }
 
-function storedHistoryEntries(matches) {
-  const entries = [];
+function* storedHistoryEntries(matches) {
   try {
     for (const key of Object.keys(localStorage)) {
       if (!matches(key)) continue;
       const value = localStorage.getItem(key);
-      if (value !== null) entries.push([key, value]);
+      if (value !== null) yield [key, value];
     }
   } catch {
     document.querySelector("#storage-note").hidden = false;
   }
-  return entries;
 }
 
 function readArchive(entries) {
+  const summaries = [...unsavedRuns.values()];
   for (const [key, value] of entries ?? storedHistoryEntries((key) => key.startsWith(archivePrefix))) {
     if (!key.startsWith(archivePrefix)) continue;
-    let run;
-    try { run = JSON.parse(value); }
-    catch { continue; }
-    if (validSnapshot(run) && isTerminal(run) && key === archivePrefix + run.id)
-      archiveEntries.set(run.id, run);
+    const run = findArchivedRun(key.slice(archivePrefix.length), value);
+    if (run) {
+      const {id, started, key:scenario, state, elapsed, effectiveModel, graded, verdict, liveTokenTotal} = run;
+      summaries.push({id, started, key:scenario, state, elapsed, effectiveModel, graded, verdict, liveTokenTotal});
+    }
   }
-  return [...archiveEntries.values()].sort((a, b) => b.started - a.started);
+  return summaries.sort((a, b) => b.started - a.started);
 }
 
-function findArchivedRun(id) {
-  return archiveEntries.get(id);
+function findArchivedRun(id, value = preference("localStorage", archivePrefix + id)) {
+  try {
+    const run = JSON.parse(value);
+    if (validSnapshot(run) && isTerminal(run) && run.id === id) return run;
+  } catch { /* Ignore incomplete history entries. */ }
+  return unsavedRuns.get(id);
 }
 
 function saveChatReference(run) {
@@ -83,8 +93,7 @@ function saveChatReference(run) {
     unstoredChats.delete(entry.id);
   } catch {
     if (unstoredChats.has(entry.id)) return false;
-    unstoredChats.set(entry.id, entry);
-    document.querySelector("#storage-note").hidden = false;
+    keepInMemory(unstoredChats, entry.id, entry);
   }
   return true;
 }
@@ -116,7 +125,7 @@ function storedHistoryKey(key) {
 }
 
 function resetHistory() {
-  archiveEntries.clear();
+  unsavedRuns.clear();
   unstoredChats.clear();
   historyPage = 1;
   document.querySelector("#storage-note").hidden = true;
@@ -130,7 +139,9 @@ function rememberActive(runs, selectedKey) {
       sessionStorage.setItem(activeKey, JSON.stringify({ selectedKey, activeRuns }));
     else sessionStorage.removeItem(activeKey);
   } catch {
-    // The current page can still finish and archive its runs.
+    // Prevent resubmission of an older turn if the updated snapshot exceeds quota.
+    try { sessionStorage.removeItem(activeKey); } catch { /* Storage is disabled. */ }
+    document.querySelector("#storage-note").hidden = false;
   }
 }
 
@@ -166,18 +177,22 @@ function formatHistorySize(bytes) {
 }
 
 function renderHistory() {
-  const stored = storedHistoryEntries(storedHistoryKey);
+  const stored = [];
+  let bytes = 0;
+  for (const [key, value] of storedHistoryEntries(storedHistoryKey)) {
+    // Count UTF-16 code units without retaining raw inspection payloads.
+    bytes += 2 * (key.length + value.length);
+    if (!key.startsWith(chatInspectionPrefix)) stored.push([key, value]);
+  }
   const archive = readArchive(stored);
   const runs = [...archive, ...readChatArchive(stored)].sort((a, b) => b.started - a.started);
   const pageCount = Math.max(1, Math.ceil(runs.length / historyPageSize));
   historyPage = Math.min(historyPage, pageCount);
   const empty = document.querySelector("#history-empty");
   empty.hidden = runs.length > 0;
-  const hasHistory = runs.length > 0 || stored.length > 0;
+  const hasHistory = runs.length > 0 || bytes > 0;
   clearHistoryButton.parentElement.hidden = !hasHistory;
   clearHistoryButton.disabled = !hasHistory;
-  // Count two bytes per UTF-16 code unit, as Chromium does for its storage quota.
-  const bytes = stored.reduce((total, [key, value]) => total + 2 * (key.length + value.length), 0);
   historySize.hidden = bytes === 0;
   historySize.textContent = "≈ " + formatHistorySize(bytes);
   const start = (historyPage - 1) * historyPageSize;

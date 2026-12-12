@@ -130,3 +130,20 @@ test("replayed transient events are deduplicated and idle polling backs off", as
   assert.equal(run.events.length, 1);
   assert.equal(run.pendingTurn.pollDelay, 2000);
 });
+
+test("storage quota failures keep bounded fallback history and remove stale pending submissions", () => {
+  const ui = panel();
+  const removed = [];
+  ui.sessionStorage = ui.localStorage = {
+    getItem:() => null, setItem() { throw new Error("full"); }, removeItem(key) { removed.push(key); },
+  };
+  for (let i = 0; i < 200; i++) {
+    ui.saveArchive({id:String(i)});
+    ui.saveChatReference({chatId:String(i)});
+  }
+  assert.equal(ui.readArchive().length, 12);
+  assert.equal(ui.readChatArchive([]).length, 12);
+  ui.saveManualChat();
+  ui.rememberActive(new Map([["run", running()]]), "run");
+  assert.deepEqual(removed, ["souz.panel.tester.chat", "test.active"]);
+});

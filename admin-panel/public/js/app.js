@@ -466,7 +466,7 @@ replyInput.oninput = () => {
   if (reviewSection === "chat") {
     manualDraft = replyInput.value;
     updateNewChatButton();
-    saveManualChat();
+    scheduleDraftSave();
     return;
   }
   const run = reviewRuns.get(selectedScenario);

@@ -10,6 +10,8 @@ let manualChat;
 let manualDraft = "";
 let requestedChatModel = "";
 let openingArchivedChat;
+let draftTimer;
+const manualDraftKey = manualChatStorage + ".draft";
 
 const chatModelPicker = setupWorkspacePicker(chatModel, {
   choose(option) {
@@ -26,20 +28,37 @@ if (performance.getEntriesByType("navigation")[0]?.type === "reload") {
     const run = saved?.manual ? saved : saved?.run;
     if (run?.manual === true && run.owner === liveOwner && Array.isArray(run.messages) &&
         Array.isArray(run.events) && Array.isArray(run.liveTurns)) manualChat = run;
-    if (typeof saved?.draft === "string") manualDraft = saved.draft;
+    manualDraft = preference("sessionStorage", manualDraftKey) ?? saved?.draft ?? "";
     if (typeof saved?.requestedModel === "string") requestedChatModel = saved.requestedModel;
   } catch { /* Start a fresh chat after an invalid session. */ }
 } else {
   remember("sessionStorage", manualChatStorage, "");
+  remember("sessionStorage", manualDraftKey, "");
 }
 if (manualChat?.started > (Number(preference("localStorage", historyClearedKey)) || 0))
   saveChatReference(manualChat);
 saveChatInspection(manualChat);
 
+function saveDraft() {
+  clearTimeout(draftTimer);
+  remember("sessionStorage", manualDraftKey, manualDraft);
+}
+
+function scheduleDraftSave() {
+  clearTimeout(draftTimer);
+  draftTimer = setTimeout(saveDraft, 200);
+}
+window.addEventListener("pagehide", saveDraft);
+
 function saveManualChat() {
-  remember("sessionStorage", manualChatStorage, JSON.stringify({
-    run:manualChat, draft:manualDraft, requestedModel:requestedChatModel,
-  }));
+  saveDraft();
+  try {
+    sessionStorage.setItem(manualChatStorage, JSON.stringify({run:manualChat, requestedModel:requestedChatModel}));
+  } catch {
+    // A stale pending turn must never be resubmitted after a quota failure.
+    try { sessionStorage.removeItem(manualChatStorage); } catch { /* Storage is disabled. */ }
+    document.querySelector("#storage-note").hidden = false;
+  }
 }
 
 function saveChatInspection(run) {
