@@ -1932,10 +1932,17 @@ dialog .field {
 }
 #tour-focus {
   position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
   pointer-events: none;
-  border: 1px solid var(--selected-border, #7b9586);
-  border-radius: 6px;
-  box-shadow: 0 0 0 200vmax #1b251f68;
+}
+.tour-shade {
+  fill: #101219a8;
+}
+.tour-outline {
+  fill: none;
+  stroke: var(--focus);
 }
 #tour-card {
   position: fixed;
@@ -1969,6 +1976,14 @@ dialog .field {
 }
 .tour-actions button:first-child {
   margin-right: auto;
+}
+@media (max-width: 380px) {
+  #tour-card {
+    padding: 10px 12px;
+  }
+  #tour-card p {
+    margin-bottom: 10px;
+  }
 }
 @media (max-width: 720px) {
   .topbar {

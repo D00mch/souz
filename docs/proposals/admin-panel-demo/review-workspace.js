@@ -30,15 +30,15 @@ function readSetting(field) {
 for (const field of Object.keys(settings)) settings[field] = readSetting(field);
 for (const model of modelNames) modelPicker.add(new Option(model, model));
 
-for (const button of settingsCategoryButtons) {
-  button.addEventListener("click", () => {
-    remember("sessionStorage", settingsCategoryPreference, button.dataset.settingsSection);
-    for (const item of settingsCategoryButtons)
-      item.setAttribute("aria-pressed", String(item === button));
-    for (const panel of settingsPanels)
-      panel.hidden = panel.dataset.settingsPanel !== button.dataset.settingsSection;
-  });
+function showSettingsCategory(section, rememberChoice = false) {
+  if (rememberChoice) remember("sessionStorage", settingsCategoryPreference, section);
+  for (const button of settingsCategoryButtons)
+    button.setAttribute("aria-pressed", String(button.dataset.settingsSection === section));
+  for (const panel of settingsPanels) panel.hidden = panel.dataset.settingsPanel !== section;
 }
+
+for (const button of settingsCategoryButtons)
+  button.addEventListener("click", () => showSettingsCategory(button.dataset.settingsSection, true));
 document.addEventListener("DOMContentLoaded", () => {
   const saved = preference("sessionStorage", settingsCategoryPreference);
   settingsCategoryButtons.find((button) => !button.hidden && button.dataset.settingsSection === saved)?.click();

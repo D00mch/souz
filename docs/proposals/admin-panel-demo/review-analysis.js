@@ -205,25 +205,3 @@ window.addEventListener("storage", (e) => {
     renderLaunch();
   }
 });
-
-const guideKey = "souz.review.v1." + demoActor + ".tour";
-const reviewGuide = setupTour([
-  ["#scenario-trigger", "Choose a scenario", "Open the list and choose a scenario to see the conversation before the first model call."],
-  ["#run-reply", "Run a conversation", liveOwner
-    ? "Run a scenario on the selected model. Reply yourself or turn on scripted replies."
-    : "Start the demo and reply in Russian, or enable scripted replies. The run records the conversation and each model call."],
-  ...(!liveOwner ? [["#create-copy", "Make a personal copy", "Choose a template, name your scenario and edit the first message and scripted reply."]] : []),
-  ...(liveOwner ? [["#open-chat", "Chat", "Use Chat to choose a model, send your own message and inspect the response and usage."]] : []),
-  ["#open-history", "Reopen a run", "History keeps completed and stopped runs. Open one to inspect its messages, measurements and settings."],
-  ["#open-models", "Compare models", liveOwner
-    ? "Statistics compares recorded scenario runs by model. Filter by scenario to compare the same task."
-    : "Compare the same scenarios across three demo models. Check the results when you want a success rate."],
-], () => {
-  navigateReview("scenarios");
-  if (compactDrawer.matches) setSectionDrawer(false);
-  if (selectedScenario === "sequence") selectScenario(lastSimple);
-  closeList();
-}, () => remember("localStorage", guideKey, "seen"));
-document.addEventListener("DOMContentLoaded", () => {
-  if (!liveOwner && reviewSection === "scenarios" && !preference("localStorage", guideKey)) reviewGuide.startTour();
-});

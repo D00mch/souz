@@ -5,22 +5,23 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Scenarios · Souz</title>
     <script src="theme.js?v=4"></script>
-    <link rel="stylesheet" href="lab.css?v=74" />
+    <link rel="stylesheet" href="lab.css?v=76" />
     <link rel="stylesheet" href="lab-themes.css?v=7" />
-    <script src="locale.js?v=73" defer></script>
+    <script src="locale.js?v=76" defer></script>
     <script src="fixtures.js?v=18" defer></script>
     <script src="metrics.js?v=27" defer></script>
     <script src="review-flows.js?v=21" defer></script>
     <script src="review-preview.js?v=3" defer></script>
     <script src="review-history.js?v=32" defer></script>
-    <script src="review-workspace.js?v=35" defer></script>
-    <script src="tour.js?v=17" defer></script>
+    <script src="review-workspace.js?v=36" defer></script>
+    <script src="tour.js?v=19" defer></script>
     <script src="review-library.js?v=28" defer></script>
     <script src="workspace-picker.js?v=2" defer></script>
     <script src="review-delivery.js?v=24" defer></script>
     <script src="message-markdown.js?v=1" defer></script>
-    <script src="review-analysis.js?v=40" defer></script>
+    <script src="review-analysis.js?v=41" defer></script>
     <script src="review.js?v=57" defer></script>
+    <script src="review-tour.js?v=3" defer></script>
   </head>
   <body>
     <header class="topbar">
@@ -560,11 +561,13 @@
       <p class="settings-status" id="demo-entry-status" role="status"></p>
     </dialog>
     <dialog id="tour" aria-labelledby="tour-title" aria-describedby="tour-copy">
-      <div id="tour-focus"></div>
+      <svg id="tour-focus" aria-hidden="true"></svg>
       <section id="tour-card">
-        <small id="tour-count"></small>
-        <h2 id="tour-title"></h2>
-        <p id="tour-copy"></p>
+        <div aria-live="polite" aria-atomic="true">
+          <small id="tour-count"></small>
+          <h2 id="tour-title"></h2>
+          <p id="tour-copy"></p>
+        </div>
         <div class="tour-actions">
           <button id="tour-skip">Skip tour</button
           ><button id="tour-prev">Back</button
