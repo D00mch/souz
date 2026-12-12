@@ -4,22 +4,22 @@
 
 [data-theme="dark"] {
   color-scheme: dark;
-  --paper: #161b19;
-  --surface: #202724;
-  --ink: #e8eeea;
-  --soft: #a6b2aa;
-  --line: #39453e;
-  --faint: #1c231f;
-  --hover: #2c3830;
-  --selected: #294236;
-  --selected-border: #446653;
-  --green: #a8d4b8;
-  --focus: #8eba9f;
+  --paper: #101211;
+  --surface: #191c1b;
+  --ink: #e8ebe9;
+  --soft: #aab1ad;
+  --line: #363d39;
+  --faint: #141715;
+  --hover: #272d2a;
+  --selected: #2a322e;
+  --selected-border: #47564e;
+  --green: #acc4b7;
+  --focus: #869c90;
   --red: #ed9992;
-  --primary: #a8d4b8;
-  --primary-hover: #c2e5ce;
-  --on-primary: #17271d;
-  --selected-ink: #c7e8d3;
+  --primary: #afbfb6;
+  --primary-hover: #c8d4cd;
+  --on-primary: #19231e;
+  --selected-ink: #d7e4dc;
   --other-avatar: #393344;
   --other-avatar-ink: #ded1f0;
   --warning: #e5c080;
