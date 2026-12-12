@@ -63,6 +63,7 @@ const russian = {
   "Removal pending": "Ожидает удаления",
   "Model responded.": "Модель ответила на проверочный запрос.",
   "Connection request failed.": "Запрос к панели не удался.",
+  "Use HTTPS or ask the operator to allow this local model URL.": "Используй HTTPS или попроси администратора разрешить этот адрес локальной модели.",
   "Enter the API base URL without /chat/completions, query parameters or credentials.": "Укажи базовый URL API без /chat/completions, параметров и учётных данных.",
   "Enter a model ID without spaces.": "Укажи ID модели без пробелов.",
   "Enter the provider API key.": "Укажи API-ключ провайдера.",

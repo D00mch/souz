@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { panelOrigins } from "./http.mjs";
 import { activeStandModelLabels, checkStandConnection, checkStandConnectionDraft, saveStandConnection, standConnectionState } from "./stand-connections.mjs";
 import { souzChats } from "./souz-chat.mjs";
 import { polzaSearchAvailable, webSearchTool } from "./web-search.mjs";
@@ -17,7 +18,7 @@ const userSettingFields = [
   "useFewShotExamples", "mcp",
 ];
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
-const hosts = new Set(["localhost:" + port, "127.0.0.1:" + port]);
+const origins = panelOrigins(port, process.env.PANEL_PUBLIC_ORIGIN);
 const mime = {html:"text/html; charset=utf-8", css:"text/css; charset=utf-8",
   js:"text/javascript; charset=utf-8", svg:"image/svg+xml"};
 const assetPath = /^\/(?:css\/[a-z][a-z0-9-]*\.css|js\/[a-z][a-z0-9-]*\.js|images\/[a-z][a-z0-9-]*\.svg)$/;
@@ -246,8 +247,8 @@ const server = createServer(async (request, response) => {
   response.setHeader("Cache-Control", "no-store");
   response.setHeader("X-Content-Type-Options", "nosniff");
   try {
-    if (!hosts.has(request.headers.host)) throw new RequestError(403, "local_host_required");
-    const origin = "http://" + request.headers.host;
+    const origin = origins.get(request.headers.host);
+    if (!origin) throw new RequestError(403, "local_host_required");
     const url = new URL(request.url, origin);
     if (url.origin !== origin) throw new RequestError(403, "local_host_required");
     if (request.method !== "GET" && request.headers.origin !== origin)

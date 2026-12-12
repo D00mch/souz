@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, createHmac, pbkdf2Sync, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { modelUrlAllowed } from "./http.mjs";
 
 const directory = process.env.PANEL_CONNECTIONS_DIR;
 const secretDirectory = process.env.PANEL_CONNECTIONS_SECRET_DIR;
@@ -82,6 +83,7 @@ function inputs(body) {
       url.username || url.password || url.search || url.hash ||
       /\/chat\/completions\/?$/.test(url.pathname))
     return { issue: "invalid_url" };
+  if (!modelUrlAllowed(url)) return {issue:"https_required"};
   if (!modelId || modelId.length > 200 || /[\x00-\x20\x7f]/.test(modelId)) return { issue: "invalid_model" };
   if (!apiKey || apiKey.length > 4096 || /[^!-~]/.test(apiKey))
     return { issue: "invalid_key" };
@@ -89,6 +91,7 @@ function inputs(body) {
 }
 
 async function probe(connection, apiKey) {
+  if (!modelUrlAllowed(new URL(connection.baseUrl))) return "https_required";
   const tokenLimit = new URL(connection.baseUrl).hostname === "api.openai.com" ? "max_completion_tokens" : "max_tokens";
   const body = { model: connection.modelId, messages: [{role:"user", content:"Reply with OK."}], [tokenLimit]:32, stream:false };
   if (connection.disableThinking) body.thinking = {type:"disabled"};

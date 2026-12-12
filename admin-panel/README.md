@@ -18,6 +18,10 @@ The environment file contains `SOUZ_BACKEND_PROXY_TOKEN` and `SOUZ_PANEL_DEFAULT
 
 Open [the local admin panel](http://127.0.0.1:18116/). It uses the existing Souz database and backend state volumes. The panel, backend and PostgreSQL publish ports on loopback. The panel assumes a trusted local operator with access to the configured tester identities.
 
+Local HTTP works without certificates at `http://localhost:18116` and `http://127.0.0.1:18116`. For an internal HTTPS reverse proxy, set `PANEL_PUBLIC_ORIGIN=https://panel.example.test` to the exact browser origin, preserve the original Host and Origin headers, and restrict access at the proxy. The panel has no user login. Anyone with access can use the configured tester identities and manage shared model connections.
+
+**External model URLs** use HTTPS by default. The panel accepts HTTP for `localhost`, `127.0.0.1` and `[::1]`. In Compose these refer to the container itself. To use a trusted development service, set `PANEL_HTTP_MODEL_URLS=http://model:8000/v1,http://host.docker.internal:9000/v1` to the exact base URLs you need. Both the panel and backend must be able to reach them. HTTP sends the key and request content in cleartext. This rule covers checks and new or edited entries in the panel. Review previously saved connections and external backend configuration separately.
+
 To reuse a user on the stand, set `SOUZ_PANEL_DEFAULT_TESTER_ID` to their Souz user ID and `SOUZ_PANEL_DEFAULT_TESTER_NAME` to the display name. Keep the ID across restarts. The browser uses it to scope run history.
 
 For provider configuration, see the [backend model and key setup](../README.md#local-backend-model-and-key-setup). To use an already built image from a separate checkout, set `SOUZ_ADMIN_BACKEND_IMAGE` and `SOUZ_PANEL_SOURCE` and start with `--no-build`.

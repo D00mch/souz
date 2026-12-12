@@ -11,12 +11,13 @@
 
 ## Verification
 
-From the repository root, syntax-check the server and browser scripts with Node.js 24.
+From the repository root, syntax-check the scripts and run the panel tests with Node.js 24.
 
 ```bash
 for file in admin-panel/server/*.mjs admin-panel/public/js/*.js; do
   node --check "$file" || exit
 done
+node --test admin-panel/test/*.test.mjs
 ```
 
 For changes to the execution path, send a chat message, cancel a turn and run both train scenarios. Reopen a saved chat and a run from History and inspect the resulting statistics. For changes to startup or asset paths, render the merged Compose configuration and open the panel through its Node.js server.

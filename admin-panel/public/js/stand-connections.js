@@ -12,6 +12,7 @@ const standCheckStatus = document.querySelector("#stand-connection-check-status"
 const standPath = "stand-connections";
 const standIssues = {
   invalid_url: "Enter the API base URL without /chat/completions, query parameters or credentials.",
+  https_required: "Use HTTPS or ask the operator to allow this local model URL.",
   invalid_model: "Enter a model ID without spaces.",
   invalid_key: "Enter the provider API key.",
   provider_key_rejected: "The provider rejected the API key (401).",
