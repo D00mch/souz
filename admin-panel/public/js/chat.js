@@ -187,7 +187,7 @@ function renderManualChat() {
     ? requestedChatModel : liveBootstrap ? selectedLiveModel() : "");
   const choices = available.map((entry) => [entry.model, modelLabel(entry.model)]);
   if (!available.some((entry) => entry.model === model))
-    choices.unshift([model, model ? modelLabel(model) : t(liveProblem || "Loading models…")]);
+    choices.unshift([model, model ? modelLabel(model) : modelAvailabilityLabel()]);
   const signature = JSON.stringify(choices);
   if (chatModelMenu.dataset.options !== signature) {
     chatModelPicker.close();

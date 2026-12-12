@@ -129,6 +129,7 @@ const russian = {
   "Intermediate message": "Промежуточное сообщение",
   "Primary model": "Основная модель",
   "Unavailable models": "Недоступные модели",
+  "Saved model “{model}” is unavailable.": "Сохранённая модель «{model}» недоступна.",
   Unavailable: "Недоступно",
   "No model is available to run this scenario.": "Нет доступной модели для запуска сценария.",
   None: "Не выбрано",

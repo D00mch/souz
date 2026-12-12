@@ -2,7 +2,9 @@
 
 let liveBootstrap;
 let liveProblem = "";
+let unavailableSavedModel;
 const advancingRuns = new Set();
+const savedModelNotice = document.querySelector("#saved-model-notice");
 const testerSelect = document.querySelector("#tester-select");
 const testerStatus = document.querySelector("#tester-status");
 const settingsFooter = document.querySelector("#settings-footer");
@@ -77,9 +79,17 @@ async function liveApi(path, method = "GET", body, signal) {
   return data;
 }
 
+function modelAvailabilityLabel() {
+  return t(unavailableSavedModel ? "Unavailable" : liveProblem || "Loading models…");
+}
+
 function renderLiveSettingsLabels() {
+  savedModelNotice.hidden = !unavailableSavedModel;
+  savedModelNotice.textContent = unavailableSavedModel
+    ? t("Saved model “{model}” is unavailable.").replace("{model}", () => unavailableSavedModel)
+    : "";
   const placeholder = modelPicker.querySelector('option[value=""]');
-  if (placeholder) placeholder.textContent = t(liveBootstrap ? "None" : liveProblem || "Loading models…");
+  if (placeholder) placeholder.textContent = liveBootstrap ? t("None") : modelAvailabilityLabel();
   const unavailable = modelPicker.querySelector("optgroup");
   if (unavailable) unavailable.label = t("Unavailable models");
   for (const button of providerOptions.children) {
@@ -95,6 +105,19 @@ function renderLiveSettingsLabels() {
   for (const row of mcpList.children) renderMcpConnection(row);
   if (typeof renderStandConnections === "function") renderStandConnections();
   renderPolzaSearchSetting();
+}
+
+function showUnavailableSavedModel(error) {
+  if (error.code !== "saved_model_unavailable") return false;
+  unavailableSavedModel = error.message;
+  liveBootstrap = undefined;
+  liveProblem = "";
+  modelPicker.replaceChildren(new Option("", ""));
+  renderLiveSettingsLabels();
+  refreshSettingsControls();
+  updateFeatureWarning();
+  renderLaunch();
+  return true;
 }
 
 function renderPolzaSearchSetting() {
@@ -150,6 +173,7 @@ function updateLiveBootstrap(bootstrap) {
   const draftModel = prior && modelPicker.value !== selectedLiveModel() ? modelPicker.value : null;
   const preserveLanguage = prior && draftInterfaceLanguage !== prior.interfaceLanguage;
   liveBootstrap = bootstrap;
+  unavailableSavedModel = undefined;
   applySavedInterfaceLanguage(bootstrap.settings.interfaceLanguage, preserveLanguage);
   rememberFeaturePreferences(bootstrap.settings);
   liveProblem = bootstrap.models.length ? "" : "Unavailable";
@@ -166,6 +190,11 @@ function updateLiveBootstrap(bootstrap) {
     modelPicker.append(group);
   }
   modelPicker.value = bootstrap.models.some(({model}) => model === draftModel) ? draftModel : selectedLiveModel();
+  if (!prior) {
+    settingsForms.forEach(showPreferences);
+    mcpList.replaceChildren();
+    for (const [id, server] of Object.entries(bootstrap.settings.mcp ?? {})) addMcpServer(id, server);
+  }
   renderLiveSettingsLabels();
   refreshSettingsControls();
   updateFeatureWarning();
@@ -493,18 +522,15 @@ async function loadLiveOwner() {
       syncWorkspaceSelect(testerSelect);
     })]);
     updateLiveBootstrap(bootstrap);
-    settingsForms.forEach(showPreferences);
-    mcpList.replaceChildren();
-    for (const [id, server] of Object.entries(bootstrap.settings.mcp ?? {})) addMcpServer(id, server);
-    updateMcpEditor();
-    refreshSettingsFooter(true);
   } catch (error) {
-    liveProblem = "Could not connect to Souz.";
-    testerStatus.textContent = t(liveProblem) + " · " + error.message;
-    settingsStatus.textContent = testerStatus.textContent;
-    renderLiveSettingsLabels();
-    refreshSettingsControls();
-    renderLaunch();
+    if (!showUnavailableSavedModel(error)) {
+      liveProblem = "Could not connect to Souz.";
+      testerStatus.textContent = t(liveProblem) + " · " + error.message;
+      settingsStatus.textContent = testerStatus.textContent;
+      renderLiveSettingsLabels();
+      refreshSettingsControls();
+      renderLaunch();
+    }
   }
   try {
     await loadProviderKeys();
@@ -577,7 +603,8 @@ async function savePreferences() {
     renderLiveSettingsLabels();
     settingsStatus.textContent = t("Settings saved.");
   } catch (error) {
-    settingsStatus.textContent = t("Could not save settings.") + " · " + t(error.message);
+    if (!showUnavailableSavedModel(error))
+      settingsStatus.textContent = t("Could not save settings.") + " · " + t(error.message);
   } finally {
     savingPreferences = false;
     refreshSettingsControls();
@@ -673,8 +700,9 @@ async function changeProviderKey(method) {
     providerStatus.textContent = t(configured ? "Key saved." : "Key removed.");
     try {
       updateLiveBootstrap(await liveApi("bootstrap"));
-    } catch {
-      providerStatus.textContent += " " + t("Could not connect to Souz.");
+    } catch (error) {
+      if (!showUnavailableSavedModel(error))
+        providerStatus.textContent += " " + t("Could not connect to Souz.");
     }
   } catch (error) {
     providerStatus.textContent = t("Could not change the key.") + " · " + error.message;

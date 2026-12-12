@@ -739,11 +739,14 @@ function showDemoEntry() {
     try {
       const {settings: saved} = await liveApi("settings", "PATCH", {interfaceLanguage:chosenLanguage});
       saveInterfaceLanguage(saved.interfaceLanguage);
-    } catch {
-      status.textContent = t("Could not save the language. Try again.");
-      for (const button of controls) button.disabled = false;
-      entry.focus();
-      return;
+    } catch (error) {
+      if (error.code !== "saved_model_unavailable") {
+        status.textContent = t("Could not save the language. Try again.");
+        for (const button of controls) button.disabled = false;
+        entry.focus();
+        return;
+      }
+      saveInterfaceLanguage(chosenLanguage);
     }
     savePanelTheme();
     remember("localStorage", entryKey, "true");

@@ -207,6 +207,7 @@ button.primary:where(:enabled):hover {
 }
 .review-main {
   --review-gutter: clamp(12px, 2.6vw, 28px);
+  --conversation-width: 58rem;
   grid-column: 3;
   grid-row: 1;
   min-width: 0;
@@ -347,6 +348,10 @@ button.primary:where(:enabled):hover {
 }
 .notice p:not([hidden]) + p:not([hidden]) {
   margin-top: 5px;
+}
+#saved-model-notice {
+  max-width: var(--conversation-width);
+  margin-bottom: 12px;
 }
 .settings-actions {
   display: flex;
@@ -671,7 +676,7 @@ button.primary:where(:enabled):hover {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: clamp(18px, 3vw, 32px);
-  max-width: 58rem;
+  max-width: var(--conversation-width);
   margin-top: 20px;
 }
 .review-layout:first-child {

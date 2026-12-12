@@ -61,6 +61,11 @@ async function souz(tester, path, method = "GET", body, timeout = 90000) {
   if (response.status === 204) return null;
   const data = await response.json();
   if (!response.ok) {
+    if (response.status === 400 && data.error?.code === "invalid_request" &&
+        ["/v1/bootstrap", "/v1/me/settings"].includes(path)) {
+      const missing = /^Unknown configured model: ([^\r\n]{1,128})\.$/.exec(data.error.message)?.[1];
+      if (missing) throw new RequestError(400, "saved_model_unavailable", missing);
+    }
     const detail = ["/v1/me/settings", "/v1/me/settings/mcp/check"].includes(path) && response.status === 400
       ? data.error?.message : undefined;
     throw new RequestError(response.status, data.error?.code || "backend_rejected_request", detail);

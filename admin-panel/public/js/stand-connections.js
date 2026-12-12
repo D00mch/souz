@@ -88,9 +88,14 @@ async function loadStandConnections() {
     if (loadNumber !== standLoadNumber) return;
     if (state.enabled && !state.pending) {
       if (standRevision !== undefined && standRevision !== state.loadedRevision) {
-        const bootstrap = await liveApi("bootstrap");
-        if (loadNumber !== standLoadNumber || owner !== liveOwner) return;
-        updateLiveBootstrap(bootstrap);
+        try {
+          const bootstrap = await liveApi("bootstrap");
+          if (loadNumber !== standLoadNumber || owner !== liveOwner) return;
+          updateLiveBootstrap(bootstrap);
+        } catch (error) {
+          if (loadNumber !== standLoadNumber || owner !== liveOwner) return;
+          if (!showUnavailableSavedModel(error)) throw error;
+        }
       }
       standRevision = state.loadedRevision;
     } else if (state.pending && standRevision === undefined) {
