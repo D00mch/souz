@@ -2,7 +2,7 @@
 
 // Shared review links provide the initial language for a new profile.
 const reviewLanguage = new URLSearchParams(location.search).get("lang");
-language = settings.language || (["en", "ru"].includes(reviewLanguage) ? reviewLanguage : language);
+language = savedInterfaceLanguage || (["en", "ru"].includes(reviewLanguage) ? reviewLanguage : language);
 applyLanguage();
 
 const trigger = document.querySelector("#scenario-trigger");
@@ -64,10 +64,6 @@ function preview(option) {
   anchor?.removeAttribute("aria-describedby");
   anchor = option;
   peek.querySelector("strong").textContent = option.textContent;
-  const personal = scenarios[option.dataset.scenario].base;
-  const customBrief = document.querySelector("#personal-brief");
-  customBrief.hidden = !personal;
-  if (personal) customBrief.textContent = scenarios[option.dataset.scenario].prompt;
   for (const brief of peek.querySelectorAll("[data-brief]")) {
     brief.hidden = brief.dataset.brief !== option.dataset.scenario;
   }
@@ -78,7 +74,7 @@ function preview(option) {
 function renderScenarioPicker() {
   closeList();
   scenarioValue.textContent = openedRecord ? runName(openedRecord) : reviewName(selectedScenario);
-  list.replaceChildren(...availableScenarioKeys().filter((key) => key !== "sequence").map((key) => {
+  list.replaceChildren(...availableScenarioKeys().map((key) => {
     const option = document.createElement("div");
     option.id = "option-" + key;
     option.dataset.scenario = key;
@@ -92,12 +88,6 @@ function renderScenarioPicker() {
 function selectScenario(key, record = null) {
   openedRecord = record;
   selectedScenario = key;
-  const compound = !liveOwner && key === "sequence";
-  document.querySelector("#simple-controls").hidden = compound;
-  document.querySelector("#sequence-editor").hidden = !compound;
-  document.querySelector("#simple-mode").setAttribute("aria-pressed", String(!compound));
-  document.querySelector("#compound-mode").setAttribute("aria-pressed", String(compound));
-  if (!compound && availableScenarioKeys().includes(key)) lastSimple = key;
   renderScenarioPicker();
   renderLaunch();
   if (reviewRuns.size) rememberActive(reviewRuns, selectedScenario);
@@ -117,8 +107,7 @@ peek.onpointerleave = leavePeek;
 
 const launchButton = document.querySelector("#launch-run");
 const archiveCaption = document.querySelector("#archive-caption");
-const prerequisiteNotice = document.querySelector("#scenario-prerequisites");
-let previewParts = null;
+let previewTurns;
 const launchStatus = document.querySelector("#launch-status");
 const reviewRuns = new Map();
 const timers = new Map();
@@ -138,9 +127,8 @@ const replyForm = document.querySelector("#run-reply");
 const replyInput = document.querySelector("#reply-text");
 const replySubmit = replyForm.querySelector('[type="submit"]');
 const suggestReply = document.querySelector("#suggest-reply");
-const deliveryChoice = document.querySelector("#delivery-choice");
 const metrics = document.querySelector("#review-metrics");
-let preferAutoReplies = !!liveOwner;
+let preferAutoReplies = true;
 autoReplies.onclick = () => {
   preferAutoReplies = !preferAutoReplies;
   autoReplies.setAttribute("aria-pressed", String(preferAutoReplies));
@@ -182,13 +170,7 @@ function renderMessages(run) {
       body.className = "message-markdown";
       body.append(renderAssistantMarkdown(m.text.trim()));
     }
-    body.lang = run.dialogueLocale;
-    if (m.partNumber && run.parts?.length > 1) {
-      const step = document.createElement("small");
-      step.className = "chat-part";
-      step.textContent = t("Step") + " " + m.partNumber + " · " + partName(run.parts[m.partNumber - 1]);
-      row.append(step);
-    }
+    if (run.dialogueLocale) body.lang = run.dialogueLocale;
     row.append(who, body);
     messages.insertBefore(row, indicator);
     renderedMessageCount++;
@@ -217,43 +199,32 @@ function renderConversationOutcome(outcome) {
 
 function renderConversation(run) {
   document.querySelector("#conversation-heading").textContent = t(run ? "Conversation" : "Conversation before launch");
-  previewParts = run ? null : buildParts(selectedScenario, Date.now());
+  previewTurns = run ? null : scenarioTurns(selectedScenario);
   renderMessages(run || {
-    messages: partOpening(previewParts[0], 1),
-    parts: previewParts,
+    messages: [{who:"You", text:previewTurns[0]}],
     dialogueLocale: "ru",
   });
   const active = !!run && !isTerminal(run);
   const canReply = run?.state === "waiting" && !hasScriptedReply(run);
   setComposerMode(false, { showReply:active, canReply });
-  deliveryChoice.hidden = run?.state !== "delivery" || hasScriptedReply(run);
-  if (!run) {
-    document.querySelector("#part-status").hidden = true;
-    return;
-  }
   if (active) {
     if (replyInput.dataset.run !== run.id) {
       replyInput.setCustomValidity("");
       replyInput.dataset.run = run.id;
     }
-    replyInput.inputMode = (currentPart(run)?.base ?? fixtureBase(run.key)) === "doctor" ? "numeric" : "text";
     suggestReply.disabled = !canReply || !proposedTurn(run);
     if (replyInput.value !== (run.draft || ""))
       replyInput.value = run.draft || "";
     fitReply();
   }
-  const progress = document.querySelector("#part-status");
-  progress.hidden = !(run.parts?.length > 1);
-  if (!progress.hidden) progress.textContent = (run.partIndex + 1) + " / " + run.parts.length + " · " + partName(currentPart(run));
 }
 
 function setComposerMode(manual, { showReply = true, canReply = true } = {}) {
   replyForm.dataset.mode = manual ? "chat" : "scenario";
   document.querySelector("#chat-status").hidden = !manual;
-  if (manual) archiveCaption.hidden = prerequisiteNotice.hidden = true;
+  if (manual) archiveCaption.hidden = true;
   replyInput.hidden = replySubmit.hidden = !showReply;
   replyInput.disabled = replySubmit.disabled = !canReply;
-  replyInput.maxLength = liveOwner ? 3000 : 120;
   replyInput.placeholder = t(manual ? "Message…" : "Reply…");
   replyInput.setAttribute("aria-label", t(manual ? "Message" : "Reply"));
   const caption = t(manual ? "Send message" : "Send reply");
@@ -272,36 +243,28 @@ function renderLaunch() {
   const key = selectedScenario;
   const latest = reviewRuns.get(key);
   const busy = !!latest && !isTerminal(latest);
-  const unavailable = liveOwner && !canLaunchLive();
+  const unavailable = !canLaunchLive();
   const run = openedRecord || latest;
-  const bases = run?.parts?.map((part) => part.base) ?? (key === "sequence" ? sequenceKeys : [key]).map(fixtureBase);
-  const enabledTools = liveOwner ? liveBootstrap?.settings.enabledTools : null;
-  const missingBudgetTools = bases.includes("budget-report") && enabledTools &&
-    ["Calculator", "NewFile", "SearchFileContent"].some((tool) => !enabledTools.includes(tool));
-  prerequisiteNotice.hidden = !missingBudgetTools || !!openedRecord;
-  if (missingBudgetTools) prerequisiteNotice.textContent = t("The budget report requires Calculator, NewFile and SearchFileContent.");
-  document.querySelector("#edit-copy").hidden = !!liveOwner || !scenarios[key].base || !!openedRecord;
-  if (!liveOwner && key === "sequence") renderSequence(run, busy);
   const focused = document.activeElement;
   launchButton.disabled = busy || !!openedRecord || unavailable;
   launchButton.hidden = busy || !!openedRecord;
-  launchButton.title = t(isTerminal(run) ? "Run again" : liveOwner ? "Run scenario" : "Run demo");
+  launchButton.title = t(isTerminal(run) ? "Run again" : "Run scenario");
   launchButton.setAttribute("aria-label", launchButton.title);
   stopButton.hidden = !busy || !!openedRecord;
   stopButton.disabled = !!latest?.stopRequested;
   if (focused === launchButton && !stopButton.hidden) stopButton.focus();
   if (focused === stopButton && stopButton.hidden && !launchButton.disabled) launchButton.focus();
-  repeatButton.hidden = !openedRecord || !!openedRecord.preview || (!!liveOwner && !availableScenarioKeys().includes(key));
+  repeatButton.hidden = !openedRecord;
   repeatButton.disabled = busy || unavailable;
   returnButton.hidden = !openedRecord;
   archiveCaption.hidden = !openedRecord;
-  if (openedRecord) archiveCaption.textContent = t(run.preview ? "Preview run" : "Saved run") + " · " + runName(run) + " · " + runStamp(run);
+  if (openedRecord) archiveCaption.textContent = t("Saved run") + " · " + runName(run) + " · " + runStamp(run);
   autoReplies.hidden = !!openedRecord;
   autoReplies.disabled = busy;
   autoReplies.setAttribute("aria-pressed", String(busy ? latest.autoReply : preferAutoReplies));
   renderConversation(run);
   renderRunInspector(run);
-  const problem = liveOwner && !busy ? liveProblem : "";
+  const problem = !busy ? liveProblem : "";
   const status = t(problem === "Unavailable" ? "No model is available to run this scenario." : problem);
   launchStatus.hidden = !status;
   if (launchStatus.textContent !== status) launchStatus.textContent = status;
@@ -317,9 +280,6 @@ function executionDuration(execution) {
 }
 
 function renderTrace(run) {
-  document.querySelector("#run-event-source").textContent = t(run.live
-    ? "This trace shows client tool calls."
-    : "Run timeline. Events in this demo are simulated.");
   const container = document.querySelector("#review-events");
   if (container.dataset.run !== run.id || container.dataset.lang !== language) {
     container.replaceChildren();
@@ -328,9 +288,7 @@ function renderTrace(run) {
   }
   const executionTimes = new Map((run.executions ?? []).map((execution) => [execution.id, executionDuration(execution)]));
   for (const [index, entry] of run.events.entries()) {
-    const elapsed = run.live
-      ? (executionEndEvents.has(entry.backendType) ? executionTimes.get(entry.executionId) : entry.data.durationMs)
-      : entry.at;
+    const elapsed = executionEndEvents.has(entry.backendType) ? executionTimes.get(entry.executionId) : entry.data.durationMs;
     const elapsedText = Number.isFinite(elapsed) ? duration(elapsed) : "";
     const rendered = container.children[index];
     if (rendered) {
@@ -359,7 +317,7 @@ function renderTrace(run) {
 }
 
 const inspectorTabs = [...document.querySelectorAll("#review-inspector .tabs button")];
-const inspectorTabKey = "souz.review.v1." + demoActor + ".inspectorTab";
+const inspectorTabKey = reviewStoragePrefix + "inspectorTab";
 const savedInspectorTab = preference("sessionStorage", inspectorTabKey);
 let activeInspectorTab = inspectorTabs.find((tab) => tab.getAttribute("aria-controls") === savedInspectorTab) ?? inspectorTabs[0];
 let inspectedRun;
@@ -387,22 +345,13 @@ function renderRunInspector(run) {
     tab.setAttribute("aria-pressed", String(active));
     document.getElementById(tab.getAttribute("aria-controls")).hidden = !run || !active;
   }
-  if (!run) {
-    renderOutgoing(null);
-    return;
-  }
+  if (!run) return;
   // Keep all tabs current, including the one the user opens after a turn.
   renderRunResult(run);
-  renderOutgoing(run);
   renderRunMetrics(run);
   renderTrace(run);
   displayRunSettings(run);
 }
-
-setInterval(() => {
-  if (reviewSection === "scenarios" && inspectedRun && !inspectedRun.live && !isTerminal(inspectedRun) && !metrics.hidden)
-    renderRunMetrics(inspectedRun);
-}, 1000);
 
 function setReviewLanguage(next) {
   language = next;
@@ -415,20 +364,17 @@ function setReviewLanguage(next) {
   if (!historyView.hidden) renderHistory();
   if (!statisticsView.hidden) renderAnalysis();
   if (document.querySelector("#tour").open) reviewGuide.placeTour();
-  showSettings();
+  renderLiveSettingsLabels();
   syncWorkspaceSelects();
 }
 
 function renderRunMetrics(run) {
-  document.querySelector("#review-elapsed-row").hidden = run.live === true;
-  if (!run.live)
-    document.querySelector("#review-elapsed").textContent = duration(isTerminal(run) ? run.elapsed : Date.now() - run.started);
   const executionTimes = (run.executions ?? []).map(executionDuration);
   const hasExecutionTime = executionTimes.length > 0 && executionTimes.every(Number.isFinite);
   document.querySelector("#review-execution-time-row").hidden = !hasExecutionTime;
   if (hasExecutionTime)
     document.querySelector("#review-execution-time").textContent = duration(executionTimes.reduce((sum, time) => sum + time, 0));
-  const usageVersion = [run.id, run.state, run.calls.length, run.liveTurns?.length, run.executions?.length, language].join("/");
+  const usageVersion = [run.id, run.state, run.liveTurns?.length, run.executions?.length, language].join("/");
   if (metrics.dataset.version === usageVersion) return;
   metrics.dataset.version = usageVersion;
   const callList = document.querySelector("#review-call-list");
@@ -436,36 +382,19 @@ function renderRunMetrics(run) {
   const scrollLeft = metrics.dataset.run === run.id ? previous?.scrollLeft ?? 0 : 0;
   const keepFocus = !!previous && document.activeElement === previous;
   metrics.dataset.run = run.id;
-  if (run.live) {
-    renderLiveUsage(run);
-  } else {
-    document.querySelector("#review-tokens").textContent = numberText(
-      run.calls.length ? sumKnown(run.calls.flatMap((c) => [c.inputTokens, c.outputTokens])) : 0,
-    );
-    document.querySelector("#review-cost").textContent = money(
-      run.calls.length ? sumKnown(run.calls.map((c) => estimatedCost(c, run.rateCard))) : 0,
-    );
-    document.querySelector("#review-call-count").textContent = "(" + run.calls.length + ")";
-    if (run.calls.length) callList.innerHTML = renderCallTable(run);
-    else callList.textContent = t(isTerminal(run)
-      ? "Stopped before the first LLM call."
-      : "Waiting for the first simulated LLM call.");
-  }
+  renderLiveUsage(run);
   const tableViewport = callList.querySelector(".table-wrap");
   if (tableViewport) {
     tableViewport.tabIndex = 0;
     tableViewport.setAttribute("role", "region");
-    tableViewport.setAttribute("aria-label", t(run.live ? "Usage by turn" : "LLM calls"));
+    tableViewport.setAttribute("aria-label", t("Usage by turn"));
     tableViewport.scrollLeft = scrollLeft;
     if (keepFocus) tableViewport.focus({preventScroll:true});
   }
 }
 
 function hasScriptedReply(run) {
-  if (run.live) return (run.autoReply || !!nextRecordedInput(run)) && !!proposedTurn(run);
-  if (run.parts) return (run.autoReply && !run.needsCorrection) || !!nextRecordedInput(run);
-  return run.autoReply || (run.state === "waiting" && !!run.replayAnswer) ||
-    (run.state === "delivery" && typeof run.replayDelivery === "boolean");
+  return !run.manual && (run.autoReply || !!nextRecordedInput(run)) && !!proposedTurn(run);
 }
 
 function recordStep(run) {
@@ -489,24 +418,11 @@ function recordStep(run) {
 
 function scheduleStep(run) {
   if (isTerminal(run) || (run.state !== "running" && !hasScriptedReply(run))) return;
-  if (run.live) {
-    if (advancingRuns.has(run.id) || timers.has(run.id)) return;
-    timers.set(run.id, setTimeout(() => {
-      timers.delete(run.id);
-      advanceLive(run);
-    }, 400));
-    return;
-  }
-  // Leave each state visible long enough to follow the scripted exchange.
-  const delay = Math.max(850, run.next - Date.now());
-  const timer = window.setTimeout(() => {
+  if (advancingRuns.has(run.id) || timers.has(run.id)) return;
+  timers.set(run.id, setTimeout(() => {
     timers.delete(run.id);
-    if (isTerminal(run) || reviewRuns.get(run.key) !== run) return;
-    run.elapsed = Date.now() - run.started;
-    stepPanel(run);
-    recordStep(run);
-  }, delay);
-  timers.set(run.id, timer);
+    advanceLive(run);
+  }, 400));
 }
 
 const nativeReplySizing = CSS.supports("field-sizing", "content");
@@ -583,63 +499,36 @@ replyForm.onsubmit = (e) => {
     replyInput.reportValidity();
     return;
   }
-  if (replyInput.inputMode === "numeric" &&
-      (!Number.isInteger(Number(value)) || Number(value) < 1 || Number(value) > 1000000)) {
-    replyInput.setCustomValidity(t("Enter a budget from 1 to 1,000,000 RUB."));
-    replyInput.reportValidity();
-    return;
-  }
   run.elapsed = Date.now() - run.started;
-  if (run.live) replyLive(run, value);
-  else if (run.parts) flowReply(run, value);
-  else answer(run, value);
-  delete run.draft;
-  recordStep(run);
-};
-
-deliveryChoice.onclick = (e) => {
-  const button = e.target.closest("button");
-  const run = reviewRuns.get(selectedScenario);
-  if (!button || openedRecord || !run || run.state !== "delivery" || hasScriptedReply(run)) return;
-  run.elapsed = Date.now() - run.started;
-  if (run.parts) flowReply(run, "", button.id !== "allow-delivery");
-  else if (button.id === "allow-delivery") answer(run, "");
-  else declineDelivery(run);
+  replyLive(run, value);
   recordStep(run);
 };
 
 function launchRun(source = null) {
   const key = selectedScenario;
-  if (source?.preview || (liveOwner && (!canLaunchLive() || !availableScenarioKeys().includes(key)))) return;
+  if (!canLaunchLive()) return;
   const prior = reviewRuns.get(key);
   if (prior && !isTerminal(prior)) return;
-  const run = createFixtureRun(key, {
+  const started = Date.now();
+  const turns = source?.parts[0].turns ?? previewTurns ?? scenarioTurns(key, started);
+  const {locale, timeZone} = source?.liveOptions ?? liveBootstrap.settings;
+  const run = {
+    key,
     id: crypto.randomUUID(),
-    scenarioCopy: source ? source.scenarioCopy : snapshotCopy(key),
-    model: source?.model ?? settings.model,
-    environment: source
-      ? { ...(source.environment ?? defaultEnvironment) }
-      : { bundle: settings.bundle, mcp: settings.mcp, destination: deliveryDestination() },
-    outcome: source?.outcome ?? "pass",
-    inputText: source?.inputText ?? previewParts?.[0].turns[0] ?? scenarios[key].prompt,
+    model: source?.model ?? selectedLiveModel(),
+    liveOptions: {locale, timeZone},
+    owner: liveOwner,
+    ownerLabel: liveBootstrap.user.label,
+    started, elapsed:0, dialogueLocale:"ru",
+    messages:[], events:[], results:[], liveTurns:[],
+    parts:[{turns}], turnIndex:0, inputs:[[]],
+    playback: source?.inputs ? structuredClone(source.inputs) : [],
     autoReply: source?.autoReply ?? preferAutoReplies,
-    scriptedReply: source?.scriptedReply ?? scenarios[key].initial,
-  });
-  if (source) {
-    run.repeatOf = source.id;
-    run.replayAnswer = source.answer || source.replayAnswer;
-    const choice = source.events.find((e) => ["Delivery requested", "Delivery declined"].includes(e.title));
-    run.replayDelivery = choice?.data.confirmed ?? source.replayDelivery;
-  }
+  };
   openedRecord = null;
-  if (liveOwner) prepareLiveRun(run, source, previewParts);
-  else {
-    prepareFlow(run, source, previewParts);
-    initializeCalls(run);
-  }
+  queueLiveMessage(run, turns[0]);
   reviewRuns.set(key, run);
-  if (!liveOwner) startPanelRun(run);
-  if (!source && previewParts) messages.dataset.run = run.id;
+  if (!source && previewTurns) messages.dataset.run = run.id;
   recordStep(run);
 }
 
@@ -649,7 +538,7 @@ stopButton.onclick = () => {
   const manual = reviewSection === "chat";
   const run = manual ? manualChat : reviewRuns.get(selectedScenario);
   if (!run || isTerminal(run) || run.stopRequested || (manual ? !run.pendingTurn : openedRecord)) return;
-  if (run.live && run.pendingTurn) {
+  if (run.pendingTurn) {
     run.stopRequested = true;
     recordStep(run);
     return;
@@ -659,7 +548,7 @@ stopButton.onclick = () => {
   run.elapsed = Date.now() - run.started;
   run.state = "cancelled";
   delete run.draft;
-  event(run, "Run stopped", { status: "cancelled" });
+  run.events.push({title:"Run stopped", data:{status:"cancelled"}, at:run.elapsed});
   recordStep(run);
 };
 function openArchivedRun(run) {
@@ -668,15 +557,12 @@ function openArchivedRun(run) {
   (repeatButton.hidden || repeatButton.disabled ? returnButton : repeatButton).focus();
 }
 function resetReviewHistory() {
-  if (liveOwner) cancelArchivedChatLoad();
-  else historyStatus.hidden = true;
-  comparisonBatchId = undefined;
+  cancelArchivedChatLoad();
   for (const [key, run] of reviewRuns) {
     if (isTerminal(run)) reviewRuns.delete(key);
   }
   if (openedRecord) {
-    const available = availableScenarioKeys();
-    selectScenario(available.includes(selectedScenario) ? selectedScenario : available[0]);
+    selectScenario(selectedScenario);
   } else if (reviewSection === "scenarios") renderLaunch();
   if (!historyView.hidden) renderHistory();
   if (!statisticsView.hidden) renderAnalysis();
@@ -684,7 +570,7 @@ function resetReviewHistory() {
 document.querySelector("#history-items").onclick = (e) => {
   const button = e.target.closest("button");
   if (!button) return;
-  if (liveOwner && button.hasAttribute("data-chat")) {
+  if (button.hasAttribute("data-chat")) {
     const chat = findArchivedChat(button.dataset.id);
     if (chat) void openArchivedChat(chat);
     return;
@@ -694,8 +580,7 @@ document.querySelector("#history-items").onclick = (e) => {
   openArchivedRun(run);
 };
 returnButton.onclick = () => {
-  const available = availableScenarioKeys();
-  selectScenario(available.includes(selectedScenario) ? selectedScenario : available[0]);
+  selectScenario(selectedScenario);
   (stopButton.hidden ? launchButton : stopButton).focus();
 };
 
@@ -705,15 +590,15 @@ const sectionDrawer = document.querySelector("#section-drawer");
 const drawerBackdrop = document.querySelector("#drawer-backdrop");
 const reviewMain = document.querySelector(".review-main");
 const compactDrawer = matchMedia("(max-width: 720px)");
-const drawerStateKey = (section) => "souz.review.v1." + demoActor + ".drawer." + section;
+const drawerStateKey = (section) => reviewStoragePrefix + "drawer." + section;
 const sections = {
+  chat: {title:"Chat", view:document.querySelector("#view-chat"), render:renderManualChat},
   scenarios: {title: "Scenarios", view: document.querySelector("#view-scenarios"), render: renderLaunch},
   statistics: {title: "Statistics", view: statisticsView, render: renderAnalysis},
   history: {title: "History", view: historyView, render: renderHistory},
-  settings: {title: "Settings", view: settingsView, render: showSettings},
+  settings: {title: "Settings", view: settingsView, render: renderLiveSettingsLabels},
 };
 const conversationLayout = document.querySelector("#conversation-layout");
-if (liveOwner) sections.chat = {title:"Chat", view:document.querySelector("#view-chat"), render:renderManualChat};
 let reviewSection;
 
 function renderSectionTitle() {
@@ -750,7 +635,7 @@ function dismissSectionDrawer() {
 drawerBackdrop.onclick = dismissSectionDrawer;
 compactDrawer.addEventListener("change", () => setSectionDrawer(!sectionDrawer.hidden));
 sectionDrawer.addEventListener("click", (event) => {
-  if (compactDrawer.matches && !sectionDrawer.hidden && event.target.closest("#scenario-menu button, #settings-menu button"))
+  if (compactDrawer.matches && !sectionDrawer.hidden && event.target.closest("#settings-menu button"))
     dismissSectionDrawer();
 });
 document.addEventListener("keydown", (event) => {
@@ -763,8 +648,7 @@ document.addEventListener("keydown", (event) => {
 
 function showReviewSection(section, openDrawer) {
   if (reviewSection === section) return;
-  if (reviewSection === "settings") bundleError.hidden = true;
-  if (liveOwner && reviewSection === "history") cancelArchivedChatLoad();
+  if (reviewSection === "history") cancelArchivedChatLoad();
   reviewSection = section;
   if (section === "chat") sections.chat.view.append(conversationLayout);
   else if (conversationLayout.parentElement !== sections.scenarios.view) peek.before(conversationLayout);
@@ -777,7 +661,7 @@ function showReviewSection(section, openDrawer) {
   const defaultOpen = savedDrawer === null ? !compactDrawer.matches : savedDrawer === "true";
   setSectionDrawer(openDrawer ?? defaultOpen, openDrawer !== undefined);
   closeList();
-  if (liveOwner) chatModelPicker.close();
+  chatModelPicker.close();
   syncWorkspaceSelects();
   renderSectionTitle();
   sections[section].render();
@@ -792,7 +676,7 @@ function navigateReview(section, openDrawer) {
 
 function restoreReviewSection() {
   const key = location.hash.slice(1);
-  showReviewSection(Object.hasOwn(sections, key) ? key : liveOwner ? "chat" : "scenarios");
+  showReviewSection(Object.hasOwn(sections, key) ? key : "chat");
 }
 
 for (const link of sectionLinks) {
@@ -812,7 +696,6 @@ for (const link of sectionLinks) {
 }
 window.addEventListener("hashchange", restoreReviewSection);
 
-let lastSimple = selectedScenario;
 suggestReply.onclick = () => {
   const run = reviewRuns.get(selectedScenario);
   if (openedRecord || run?.state !== "waiting") return;
@@ -820,13 +703,9 @@ suggestReply.onclick = () => {
   replyInput.dispatchEvent(new Event("input"));
   replyInput.focus();
 };
-function openPanelDialog(dialog, opener) {
-  opener.focus();
-  dialog.showModal();
-}
 function showDemoEntry() {
   const entryKey = "souz.panel.demoEntered";
-  if (!liveOwner || preference("localStorage", entryKey)) return;
+  if (preference("localStorage", entryKey)) return;
   const dialog = document.querySelector("#demo-entry");
   const entry = document.querySelector("#enter-demo");
   const status = document.querySelector("#demo-entry-status");
@@ -859,7 +738,7 @@ function showDemoEntry() {
     status.textContent = t("Saving language…");
     try {
       const {settings: saved} = await liveApi("settings", "PATCH", {interfaceLanguage:chosenLanguage});
-      saveSetting("language", saved.interfaceLanguage);
+      saveInterfaceLanguage(saved.interfaceLanguage);
     } catch {
       status.textContent = t("Could not save the language. Try again.");
       for (const button of controls) button.disabled = false;
@@ -873,16 +752,7 @@ function showDemoEntry() {
   };
   dialog.showModal();
 }
-readCopies();
-if (liveOwner) {
-  const scenarioLink = document.querySelector("#open-scenarios");
-  scenarioLink.removeAttribute("aria-controls");
-  scenarioLink.removeAttribute("aria-expanded");
-  document.querySelector("#create-copy").disabled = true;
-  if (manualChat) scheduleStep(manualChat);
-}
-sequenceKeys = sequenceKeys.filter((key) => Object.hasOwn(scenarios, key) && key !== "sequence");
-if (sequenceKeys.length < 2) sequenceKeys = ["clinic", "train", "theatre"];
+if (manualChat) scheduleStep(manualChat);
 const restored = restoreActive();
 for (const run of restored?.activeRuns || []) {
   reviewRuns.set(run.key, run);

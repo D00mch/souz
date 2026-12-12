@@ -1,10 +1,10 @@
 "use strict";
 
-const archivePrefix = "souz.review.v1." + demoActor + ".run.";
-const chatArchivePrefix = "souz.review.v1." + demoActor + ".chat.";
+const archivePrefix = reviewStoragePrefix + "run.";
+const chatArchivePrefix = reviewStoragePrefix + "chat.";
 const chatInspectionPrefix = "souz.panel." + liveOwner + ".chat.inspection.";
-const historyClearedKey = "souz.review.v1." + demoActor + ".historyCleared";
-const activeKey = "souz.review.v1." + demoActor + ".active";
+const historyClearedKey = reviewStoragePrefix + "historyCleared";
+const activeKey = reviewStoragePrefix + "active";
 const archiveEntries = new Map();
 const unstoredChats = new Map();
 const historyView = document.querySelector("#view-history");
@@ -27,11 +27,10 @@ function isTerminal(run) {
 }
 
 function validSnapshot(run) {
-  if (run && !Object.hasOwn(scenarios, run.key) && validCopy(run.key, run.scenarioCopy))
-    installCopy(run.key, run.scenarioCopy);
-  return run && Object.hasOwn(scenarios, run.key) && typeof run.id === "string" &&
+  return run && Object.hasOwn(liveDemoScenarios, run.key) && typeof run.id === "string" &&
     Number.isFinite(run.started) && Number.isFinite(run.elapsed) &&
-    Array.isArray(run.messages) && Array.isArray(run.calls) && Array.isArray(run.events);
+    Array.isArray(run.messages) && Array.isArray(run.events) && Array.isArray(run.results) &&
+    Array.isArray(run.liveTurns) && Array.isArray(run.parts?.[0]?.turns) && Array.isArray(run.inputs?.[0]);
 }
 
 function saveArchive(run) {
@@ -58,7 +57,6 @@ function storedHistoryEntries(matches) {
 }
 
 function readArchive(entries) {
-  if (reviewPreview) return previewRuns();
   for (const [key, value] of entries ?? storedHistoryEntries((key) => key.startsWith(archivePrefix))) {
     if (!key.startsWith(archivePrefix)) continue;
     let run;
@@ -71,7 +69,7 @@ function readArchive(entries) {
 }
 
 function findArchivedRun(id) {
-  return reviewPreview ? previewRuns().find((run) => run.id === id) : archiveEntries.get(id);
+  return archiveEntries.get(id);
 }
 
 function saveChatReference(run) {
@@ -114,7 +112,7 @@ function readChatArchive(entries) {
 
 function storedHistoryKey(key) {
   return key.startsWith(archivePrefix) || key.startsWith(chatArchivePrefix) ||
-    (!!liveOwner && key.startsWith(chatInspectionPrefix));
+    key.startsWith(chatInspectionPrefix);
 }
 
 function resetHistory() {
@@ -147,7 +145,7 @@ function restoreActive() {
     const saved = JSON.parse(sessionStorage.getItem(activeKey));
     if (Array.isArray(saved?.activeRuns)) {
       saved.activeRuns = saved.activeRuns.filter((run) => validSnapshot(run) &&
-        ["running", "waiting", "delivery"].includes(run.state) &&
+        ["running", "waiting"].includes(run.state) &&
         !preference("localStorage", archivePrefix + run.id));
       return saved;
     }
@@ -168,18 +166,15 @@ function formatHistorySize(bytes) {
 }
 
 function renderHistory() {
-  const stored = reviewPreview ? [] : storedHistoryEntries(storedHistoryKey);
+  const stored = storedHistoryEntries(storedHistoryKey);
   const archive = readArchive(stored);
-  const runs = liveOwner && !reviewPreview
-    ? [...archive, ...readChatArchive(stored)].sort((a, b) => b.started - a.started)
-    : archive;
+  const runs = [...archive, ...readChatArchive(stored)].sort((a, b) => b.started - a.started);
   const pageCount = Math.max(1, Math.ceil(runs.length / historyPageSize));
   historyPage = Math.min(historyPage, pageCount);
   const empty = document.querySelector("#history-empty");
   empty.hidden = runs.length > 0;
-  empty.textContent = t(liveOwner ? "Chats and scenario runs will appear here." : "Completed and stopped runs will appear here.");
   const hasHistory = runs.length > 0 || stored.length > 0;
-  clearHistoryButton.parentElement.hidden = reviewPreview || !hasHistory;
+  clearHistoryButton.parentElement.hidden = !hasHistory;
   clearHistoryButton.disabled = !hasHistory;
   // Count two bytes per UTF-16 code unit, as Chromium does for its storage quota.
   const bytes = stored.reduce((total, [key, value]) => total + 2 * (key.length + value.length), 0);
@@ -209,23 +204,11 @@ function renderHistory() {
     button.type = "button";
     button.dataset.id = run.id;
     if (run.manual) button.dataset.chat = "";
-    const name = document.createElement("strong");
-    name.className = "history-name";
-    const title = document.createElement("span");
+    const title = document.createElement("strong");
     title.className = "history-title";
-    const shortened = run.key === "sequence" && run.parts?.length > 3;
-    title.textContent = run.manual ? t("Chat") + " - " + run.id :
-      shortened ? run.parts.slice(0, 2).map(partName).join(" → ") : runName(run);
+    title.textContent = run.manual ? t("Chat") + " - " + run.id : runName(run);
     if (run.manual) title.title = title.textContent;
-    name.append(title);
-    if (shortened) {
-      const more = document.createElement("span");
-      more.className = "history-more";
-      more.textContent = "… +" + (run.parts.length - 2);
-      name.append(more);
-    }
-
-    button.append(name);
+    button.append(title);
     if (!run.manual) {
       const status = document.createElement("small");
       const verdict = run.graded && ["pass", "fail"].includes(run.verdict) ? run.verdict : "ungraded";
@@ -271,7 +254,7 @@ historyPagination.onclick = (event) => {
 };
 
 clearHistoryButton.onclick = () => {
-  if (clearHistoryButton.disabled || reviewPreview ||
+  if (clearHistoryButton.disabled ||
       !confirm(t("Clear chat and run history for this user in this browser?"))) return;
   try {
     for (const key of Object.keys(localStorage).filter(storedHistoryKey)) localStorage.removeItem(key);
@@ -286,7 +269,7 @@ clearHistoryButton.onclick = () => {
 };
 
 window.addEventListener("storage", (e) => {
-  if (e.storageArea !== localStorage || reviewPreview) return;
+  if (e.storageArea !== localStorage) return;
   if (e.key === null || (e.key === historyClearedKey && e.newValue !== null)) {
     resetHistory();
     return;

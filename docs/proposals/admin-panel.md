@@ -1,27 +1,18 @@
 # Souz Admin Panel
 
-Implementation plan for [#1016](https://github.com/D00mch/souz/issues/1016). The browser prototype uses fixtures, and the local pilot connects to Souz. Shared-stand access and expanded production telemetry are proposed.
+Implementation plan for [#1016](https://github.com/D00mch/souz/issues/1016). The local pilot connects to Souz. Shared-stand access and expanded production telemetry are proposed.
 
 ## Component review
 
-The [scenario workspace](admin-panel-demo/review.html) is the primary demo. It covers all ten interactions below. The [dataset concept](admin-panel-demo/dataset.html) remains a separate reference for bulk editing. Its sample history is independent of the scenario workspace.
+See the [local pilot instructions](../../admin-panel/README.md) to start the panel.
 
-To review the complete workflow, open the guide, copy Movie night, change the first message and scripted title, and launch with scripted replies. Inspect the player receipt, events, per-call measurements and saved configuration. Open Models, select that scenario, compare three models and check the batch. Select a model and open an attempt to inspect the evidence behind its result.
-
-| Step | Interaction to review | What the reviewer can try |
-| --- | --- | --- |
-| 1 | Identify the Scenarios section. | Inspect the header at laptop and phone widths in RU and EN. |
-| 2 | Choose a starter scenario. | Open the simple scenario picker, then preview an option by hover or keyboard. Move onto the description to read it, then choose an option or dismiss with Escape. At phone widths the description fits below the list. |
-| 3 | Launch a scenario. | Inspect all conversation turns up to the first model call, then launch and follow the reply in the same chat. |
-| 4 | Follow the conversation. | Read the transcript, answer a waiting question and inspect the resulting device action or receipt. |
-| 5 | Inspect measurements. | Review total duration and individual LLM calls with their model, latency, token usage and estimated cost. |
-| 6 | Manage runs. | Stop a run, reopen its partial evidence from personal history and repeat it. |
-| 7 | Configure a workspace. | Switch interface language and select the model, Skill bundle and MCP profile for the active tester. |
-| 8 | Create a personal scenario. | Copy a starter, change the input and run the new version. |
-| 9 | Try the first-visit guide. | Use the tour to choose and run a case, then dismiss or replay it. |
-| 10 | Compare models and optionally grade a trajectory. | Compare measurements across models first. Opt into checks and inspect the graded denominator and underlying evidence. |
-
-The engineering milestones cover shared-stand identity and telemetry beyond the local pilot.
+| Interaction to review | What the reviewer can try |
+| --- | --- |
+| Chat | Select an available model, send a message and inspect the reply, events and reported token usage. |
+| Scenarios | Preview either train test, then launch it with scripted or manual replies. Inspect the result of the panel-provided train tool. |
+| History and statistics | Reopen a saved chat or scenario run, then filter and sort scenario measurements by model. |
+| Settings | Switch language or theme, inspect saved agent settings and check an MCP connection. |
+| Guided tour | Complete the first-visit tour or reopen it from the header. |
 
 ## Product and deployment
 
@@ -37,17 +28,7 @@ This is a design choice for Souz. LangSmith Studio illustrates a web client oper
 
 ## Technology choice
 
-The prototype and local pilot share HTML, CSS and JavaScript. The pilot uses Node.js to serve the UI and connect to Souz over HTTP and WebSocket. For a shared stand, consider React and TypeScript with Vite, a Fastify server with authentication, server-sent events for browser updates, and panel-owned PostgreSQL storage for run evidence. [Vite](https://vite.dev/guide/) · [Fastify with TypeScript](https://fastify.dev/docs/latest/Reference/TypeScript/)
-
-The [interactive prototype](admin-panel-demo/review.html) runs entirely in the browser. The Settings page opens a second demo profile in another tab. Each profile keeps its copies, history, preferences and simulated environment in this browser. A personal scenario stores its starter, name, first message, scripted reply and revision. Each attempt captures that revision and the run environment. Skill selection records the ZIP filename. MCP presets, model responses, usage and prices are simulated. Interactive elapsed time includes actual waits. The matched-batch runner fast-forwards its simulated clock. The optional check compares the observed device or inbox action with the requested result. Results and raw event payloads are available on the corresponding attempt.
-
-### Skill-switch conversations and delivery
-
-Simple scenarios run independently. Compound mode starts with physician, train and theatre, in the order used by the Kotlin harness. The tester can add, remove or reorder steps, including personal copies and repeated steps. A launch freezes the ordered inputs and Moscow dates, appends all turns to one transcript and records one history entry. The physician segment includes the two seeded history messages. The scripted tester turns and manual reply suggestions use the same fixture text. Agent responses and example links are simulated. [Merged scenario fixture](https://github.com/D00mch/souz/blob/8745c7c5362cd3efe0254452da54ae2272fe7b99/backend/src/test/kotlin/ru/souz/agent/scenarios/ScenarioFixture.kt)
-
-Without a configured delivery destination, the requested links appear in the chat. For an external destination, a tester can select Telegram or VK in Settings and supply an existing stand delivery hook URL and its bearer token. The token stays in memory in that tab. Bind the hook on the stand to the intended owner's linked recipient and configure its prompt to forward the payload's `text` unchanged. Telegram and VK bots connect separately via the public WebSocket API. The registered `public_client` provider resolves an owned chat ID. Bot credentials belong to the external bot service. [Backend registry](https://github.com/D00mch/souz/blob/8745c7c5362cd3efe0254452da54ae2272fe7b99/backend/src/main/kotlin/ru/souz/backend/app/BackendDiModule.kt) · [Channel provider](../../backend/src/main/kotlin/ru/souz/backend/channels/PublicClientChannelProvider.kt)
-
-The tester can inspect the prepared payload and send it to the selected hook. An optional recipient-chat link opens Telegram or VK for a direct delivery check. The browser posts JSON to `/hooks/{hookId}` with a stable idempotency key per run and step. The stand must accept the panel origin and the Content-Type, Authorization and Idempotency-Key headers for cross-origin requests. A 200 or 202 with a receipt ID means the stand accepted the job. Check the destination conversation or the successful delivery tool event for delivery evidence. Comparisons generate chat results locally. [Stand hook configuration and receipt semantics](../../docs/hooks.md)
+The local pilot uses HTML, CSS and JavaScript. It uses Node.js to serve the UI and connect to Souz over HTTP and WebSocket. For a shared stand, consider React and TypeScript with Vite, a Fastify server with authentication, server-sent events for browser updates, and panel-owned PostgreSQL storage for run evidence. [Vite](https://vite.dev/guide/) · [Fastify with TypeScript](https://fastify.dev/docs/latest/Reference/TypeScript/)
 
 ## Stand sign-in and personal workspaces
 
@@ -57,9 +38,7 @@ The proposed stand opens on **Sign in with your work account**. The panel redire
 
 For the shared pilot, give invited testers an HTTPS panel URL reachable from a home browser, with an identity provider that accepts their account and personal device. The provider can be configured per deployment. Only the panel needs external ingress; the Souz API, databases and provider credentials stay on the internal network. Use the same authenticated identity at home and in the office so the tester sees the same runs. If the stand is VPN-only, its existing VPN is needed from home. A provider policy requiring a managed device still applies even over VPN. Verify the actual network and device policy with a home-browser sign-in before declaring remote access ready.
 
-The local pilot listens on loopback and uses configured tester identities and a local Souz instance. The standalone prototype uses fixture responses. To exercise a real model, configure a provider connection on the local backend. Shared-stand access requires its own authenticated access path.
-
-Run the browser demo from the repository root with `python -m http.server 8080 --bind 127.0.0.1 --directory docs/proposals/admin-panel-demo`. Open `http://127.0.0.1:8080/` and use Settings to open the other demo profile. History belongs to that browser and origin.
+The local pilot listens on loopback and uses configured tester identities and a local Souz instance. Configure a provider connection on the backend to run a real model. Shared-stand access requires its own authenticated access path.
 
 ### Workspace isolation
 

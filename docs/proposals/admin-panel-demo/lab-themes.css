@@ -20,8 +20,6 @@
   --primary-hover: #c8d4cd;
   --on-primary: #19231e;
   --selected-ink: #d7e4dc;
-  --other-avatar: #393344;
-  --other-avatar-ink: #ded1f0;
   --warning: #e5c080;
   --logo: #e8e5e7;
 }
@@ -59,6 +57,4 @@
   --warning-ink: #ededed;
   --success: #c1cc9f;
   --red: #ffaaa0;
-  --other-avatar: #69413e;
-  --other-avatar-ink: #fce1d1;
 }

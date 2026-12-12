@@ -65,13 +65,6 @@ for (const field of featureFields) {
   if (saved === "true" || saved === "false") serverFeaturePreferences.set(field.name, saved === "true");
 }
 
-document.querySelector("#live-model-settings").hidden = false;
-document.querySelector("#primary-model-label").hidden = false;
-document.querySelector("#live-language-note").hidden = false;
-for (const button of settingsCategoryButtons) button.hidden = false;
-for (const id of ["demo-profile","demo-language-note","demo-model-label","demo-model-settings","demo-settings-note","compare-models","statistics-source","comparison-source"])
-  document.getElementById(id).hidden = true;
-
 async function liveApi(path, method = "GET", body, signal) {
   const url = new URL("/api/" + path, location.origin);
   url.searchParams.set("owner", liveOwner);
@@ -192,7 +185,7 @@ function rememberFeaturePreferences(settings, changes = {}) {
 
 function applySavedInterfaceLanguage(next, preserveDraft = false) {
   if (next !== "en" && next !== "ru") return;
-  if (settings.language !== next) saveSetting("language", next);
+  if (savedInterfaceLanguage !== next) saveInterfaceLanguage(next);
   if (!preserveDraft) {
     draftInterfaceLanguage = next;
     if (language !== next) setReviewLanguage(next);
@@ -706,38 +699,8 @@ renderLiveSettingsLabels();
 refreshSettingsControls();
 void liveWorkspaceReady.then(loadLiveOwner);
 
-function prepareLiveRun(run, source, preview) {
-  run.live = true;
-  run.transport = "websocket";
-  run.parts = source?.parts ? structuredClone(source.parts) : preview ?? buildParts(run.key, run.started);
-  run.model = source?.model ?? selectedLiveModel();
-  const original = source?.liveOptions ?? liveBootstrap.settings;
-  run.liveOptions = {locale:original.locale, timeZone:original.timeZone};
-  run.owner = liveOwner;
-  run.ownerLabel = liveBootstrap.user.label;
-  run.partIndex = 0;
-  run.turnIndex = 0;
-  run.results = [];
-  run.calls = [];
-  run.liveTurns = [];
-  run.inputs = run.parts.map(() => []);
-  run.playback = source?.inputs ? structuredClone(source.inputs) : [];
-  prepareLivePart(run);
-}
-
-function prepareLivePart(run) {
-  const opening = partOpening(currentPart(run), run.partIndex + 1, run.elapsed);
-  const first = opening.at(-1);
-  run.messages.push(...opening);
-  const history = opening.slice(0, -1).map((m) => ({
-    role:m.who === "You" ? "user" : "assistant", text:m.text, requestId:crypto.randomUUID(),
-  }));
-  run.pendingTurn = {content:first.text, history, clientMessageId:crypto.randomUUID()};
-  run.state = "running";
-}
-
 function replyLive(run, content) {
-  run.inputs[run.partIndex].push({text:content});
+  run.inputs[0].push({text:content});
   run.turnIndex += 1;
   queueLiveMessage(run, content);
   delete run.draft;
@@ -745,7 +708,7 @@ function replyLive(run, content) {
 
 function queueLiveMessage(run, content) {
   message(run, "You", content);
-  run.pendingTurn = {content, history:[], clientMessageId:crypto.randomUUID()};
+  run.pendingTurn = {content, clientMessageId:crypto.randomUUID()};
   run.state = "running";
 }
 
@@ -778,7 +741,7 @@ function isLiveConnectionError(error) {
 
 async function readLiveEvents(run) {
   const turn = run.pendingTurn;
-  const checkStatus = run.transport === "websocket" && turn?.executionId && Date.now() >= (turn.nextStatusCheck ?? 0);
+  const checkStatus = turn?.executionId && Date.now() >= (turn.nextStatusCheck ?? 0);
   const query = new URLSearchParams({afterSeq:run.cursor ?? 0});
   if (checkStatus) {
     query.set("threadId", turn.executionId);
@@ -842,8 +805,7 @@ async function advanceLive(run) {
     }
     const turn = run.pendingTurn;
     if (!turn) return;
-    const transport = run.transport ?? "http";
-    const demoTrains = Object.hasOwn(liveDemoScenarios, run.key);
+    const demoTrains = !run.manual;
     run.webSearch ??= !demoTrains && (!!run.chatId || panelWebSearchEnabled());
     turn.webSearch ??= run.webSearch && panelWebSearchEnabled();
     if (!run.chatId) {
@@ -855,7 +817,6 @@ async function advanceLive(run) {
     }
     const path = "chats/" + run.chatId + "/";
     if (!run.stopRequested && !turn.executionId) {
-      if (turn.history.length) await liveApi(path + "history", "POST", {history:turn.history});
       if (run.manual && turn.userSettings === undefined) {
         turn.userSettings = await liveApi("settings").catch(() => null);
         saveManualChat();
@@ -863,7 +824,7 @@ async function advanceLive(run) {
       if (!run.stopRequested) {
         const result = await liveApi(path + "messages", "POST", {
           content:turn.content, clientMessageId:turn.clientMessageId, model:run.model,
-          options:run.liveOptions, transport, webSearch:turn.webSearch,
+          options:run.liveOptions, webSearch:turn.webSearch,
         });
         turn.executionId = result.execution.id;
         if (run.manual) {
@@ -874,8 +835,7 @@ async function advanceLive(run) {
       }
     }
     if (run.stopRequested && turn.executionId && !turn.cancelSent) {
-      const cancellation = transport === "websocket"
-        ? {threadId:turn.executionId, requestId:turn.cancelRequestId ??= crypto.randomUUID()} : undefined;
+      const cancellation = {threadId:turn.executionId, requestId:turn.cancelRequestId ??= crypto.randomUUID()};
       try {
         await liveApi(path + "cancel-active", "POST", cancellation);
         turn.cancelSent = true;
@@ -934,16 +894,11 @@ async function advanceLive(run) {
     } else if (run.manual) {
       run.results = [{observed:response ?? ""}];
       run.state = "completed";
-    } else if (run.turnIndex + 1 < currentPart(run).turns.length) {
+    } else if (proposedTurn(run)) {
       run.state = "waiting";
     } else {
-      run.results.push({step:run.partIndex + 1, scenario:currentPart(run).key, observed:response ?? ""});
-      if (demoTrains) finishDemoTrainRun(run, response);
-      else if (run.partIndex + 1 < run.parts.length) {
-        run.partIndex += 1;
-        run.turnIndex = 0;
-        prepareLivePart(run);
-      } else run.state = "completed";
+      run.results = [{observed:response ?? ""}];
+      finishDemoTrainRun(run, response);
     }
   } catch (error) {
     const turn = run.pendingTurn;
@@ -977,9 +932,6 @@ function finishDemoTrainRun(run, response) {
 
 function renderLiveUsage(run) {
   document.querySelector("#review-tokens").textContent = numberText(run.liveTokenTotal);
-  document.querySelector("#review-cost").textContent = "—";
-  document.querySelector("#review-call-label").textContent = t("Usage by turn");
-  document.querySelector("#review-call-count").textContent = "";
   const rows = new Map((run.executions ?? []).map((execution, index) => [index + 1, {
     time:executionDuration(execution),
   }]));

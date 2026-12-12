@@ -8,86 +8,10 @@ const escapeHtml = (value) =>
         ch
       ],
   );
-function estimatedCost(call, card) {
-  const values = [
-    call.inputTokens,
-    call.outputTokens,
-    call.cachedInputTokens,
-    card?.input,
-    card?.cached,
-    card?.output,
-  ];
-  if (
-    !values.every((n) => Number.isFinite(n) && n >= 0) ||
-    call.cachedInputTokens > call.inputTokens
-  )
-    return null;
-  return (
-    ((call.inputTokens - call.cachedInputTokens) * card.input +
-      call.cachedInputTokens * card.cached +
-      call.outputTokens * card.output) /
-    1e6
-  );
-}
-const money = (n) =>
-  Number.isFinite(n)
-    ? n.toLocaleString(locale(), {
-        style: "currency",
-        currency: "USD",
-        currencyDisplay: "narrowSymbol",
-        minimumFractionDigits: 5,
-        maximumFractionDigits: 5,
-      })
-    : "—";
 const numberText = (n) =>
   Number.isFinite(n)
     ? n.toLocaleString(locale(), { maximumFractionDigits: 0 })
     : "—";
-function sumKnown(values) {
-  return values.length && values.every(Number.isFinite)
-    ? values.reduce((a, b) => a + b, 0)
-    : null;
-}
-function renderCallTable(run) {
-  const lines = run.calls.map((c) => [
-    c.number,
-    c.turn,
-    t(c.kind),
-    c.model,
-    Number.isFinite(c.durationMs)
-      ? numberText(c.durationMs) + " " + t("ms")
-      : "—",
-    numberText(c.inputTokens),
-    numberText(c.cachedInputTokens),
-    numberText(c.outputTokens),
-    money(estimatedCost(c, run.rateCard)),
-    t(c.status),
-  ]);
-  return (
-    miniTable(
-      [
-        "Call",
-        "Turn",
-        "Purpose",
-        "Model",
-        "Latency",
-        "Input",
-        "Cached input",
-        "Output",
-        "Est. USD",
-        "Status",
-      ],
-      lines,
-    ) +
-    '<p class="stats-note">' +
-    t(
-      "Simulated calls · Cached tokens are part of input. Estimates use the saved illustrative rate card",
-    ) +
-    " " +
-    escapeHtml(run.rateCard?.version || t("unknown")) +
-    ".</p>"
-  );
-}
 function miniTable(headers, rows) {
   const cells = (values, tag) =>
     values
@@ -120,11 +44,8 @@ const statsColumns = [
   ["runs", "Runs"],
   ["scenarios", "Scenarios"],
   ["rate", "Success"],
-  ["calls", "LLM calls"],
-  ["latency", "Avg call"],
   ["elapsed", "Median run"],
   ["tokens", "Avg tokens / run"],
-  ["cost", "Avg USD / run"],
 ];
 let statsSort = "rate", descending = true;
 function aggregateRuns(runs) {
@@ -137,37 +58,18 @@ function aggregateRuns(runs) {
   return [...groups].map(([model, items]) => {
     const judged = items.filter((r) => r.graded),
       wins = judged.filter((r) => r.verdict === "pass").length;
-    const observed = items.filter((r) => !r.live && Array.isArray(r.calls)),
-      calls = observed.flatMap((r) => r.calls);
-    const finished = items.filter((r) => r.state === "completed"),
-      costs = [],
-      tokens = [];
-    for (const r of finished) {
-      const charges = sumKnown(
-        (r.calls || []).map((c) => estimatedCost(c, r.rateCard)),
-      );
-      const usage = r.live ? r.liveTokenTotal ?? null : sumKnown(
-        (r.calls || []).flatMap((c) => [c.inputTokens, c.outputTokens]),
-      );
-      if (charges !== null) costs.push(charges);
-      if (usage !== null) tokens.push(usage);
-    }
+    const finished = items.filter((run) => run.state === "completed");
+    const tokens = finished.map((run) => run.liveTokenTotal).filter(Number.isFinite);
     return {
       model,
-      items,
       runs: items.length,
       scenarios: new Set(items.map((r) => r.key)).size,
       wins,
       graded: judged.length,
       rate: judged.length ? wins / judged.length : null,
-      calls: observed.length ? calls.length : null,
-      measured: observed.length,
-      latency: mean(calls.map((c) => c.durationMs).filter(Number.isFinite)),
       elapsed: median(finished.map((r) => r.elapsed).filter(Number.isFinite)),
       tokens: mean(tokens),
       tokenCoverage: tokens.length,
-      cost: mean(costs),
-      costCoverage: costs.length,
       completed: finished.length,
     };
   });
@@ -188,7 +90,7 @@ function sortModels(a, b) {
   const diff = typeof av === "string" ? av.localeCompare(bv) : av - bv;
   return diff * (descending ? -1 : 1) || a.model.localeCompare(b.model);
 }
-function renderStatsTable(groups, head, body, { interactiveModels = true } = {}) {
+function renderStatsTable(groups, head, body) {
   head.innerHTML =
     "<tr>" +
     statsColumns
@@ -222,25 +124,12 @@ function renderStatsTable(groups, head, body, { interactiveModels = true } = {})
               });
         const label = escapeHtml(modelLabel(g.model));
         const cells = [
-          interactiveModels
-            ? '<button class="model-detail" data-model="' + escapeHtml(g.model) + '">' + label + "</button>"
-            : label,
+          label,
           g.runs,
           g.scenarios,
           "<strong>" + pct + "</strong>" +
             (g.graded ? '<small title="' + escapeHtml(t("Passed / graded runs")) + '">' +
               g.wins + " / " + g.graded + "</small>" : ""),
-          numberText(g.calls) +
-            (g.measured > 0 && g.measured < g.runs
-              ? "<small>" +
-                g.measured +
-                " / " +
-                g.runs +
-                " " +
-                t("logged") +
-                "</small>"
-              : ""),
-          g.latency == null ? "—" : numberText(g.latency) + " " + t("ms"),
           g.elapsed == null ? "—" : duration(g.elapsed),
           numberText(g.tokens) +
             (g.tokenCoverage > 0 && g.tokenCoverage < g.completed
@@ -252,15 +141,11 @@ function renderStatsTable(groups, head, body, { interactiveModels = true } = {})
                 t("logged") +
                 "</small>"
               : ""),
-          g.costCoverage > 0 && g.costCoverage < g.completed
-            ? '<span title="' + escapeHtml(t("Completed runs with a known cost")) + " · " +
-              g.costCoverage + " / " + g.completed + '">' + money(g.cost) + "</span>"
-            : money(g.cost),
         ];
         return (
           "<tr>" + cells.map((c) => "<td>" + c + "</td>").join("") + "</tr>"
         );
       })
       .join("") ||
-    '<tr><td colspan="9">' + t("No runs match these filters.") + "</td></tr>";
+    '<tr><td colspan="' + statsColumns.length + '">' + t("No runs match these filters.") + "</td></tr>";
 }

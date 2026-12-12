@@ -10,7 +10,7 @@ The environment file contains `SOUZ_BACKEND_PROXY_TOKEN` and `SOUZ_PANEL_DEFAULT
 
 Open [the local admin panel](http://127.0.0.1:18116/). It uses the existing Souz database and backend state volumes. The panel, backend and PostgreSQL publish ports on loopback. The panel assumes a trusted local operator with access to the configured tester identities.
 
-To reuse a user on the stand, set `SOUZ_PANEL_DEFAULT_TESTER_ID` to their Souz user ID and `SOUZ_PANEL_DEFAULT_TESTER_NAME` to the display name. Keep the ID across restarts. The browser uses it to scope scenario copies and run history.
+To reuse a user on the stand, set `SOUZ_PANEL_DEFAULT_TESTER_ID` to their Souz user ID and `SOUZ_PANEL_DEFAULT_TESTER_NAME` to the display name. Keep the ID across restarts. The browser uses it to scope run history.
 
 For provider configuration, see the [backend model and key setup](../README.md#local-backend-model-and-key-setup). To use an already built image from a separate checkout, set `SOUZ_ADMIN_BACKEND_IMAGE` and `SOUZ_PANEL_SOURCE` and start with `--no-build`.
 
@@ -33,21 +33,13 @@ For provider configuration, see the [backend model and key setup](../README.md#l
 
 The shared settings footer saves edits across tabs in one user settings request and persists the chosen theme in the browser. Discard changes restores the last saved settings and theme. Provider key management has dedicated actions.
 
-To provision file-based Skills for a local Compose backend, install an approved archive from the repository root. Existing bundles are retained. The panel's Skills tab lists its own client capability.
-
-```bash
-bash admin-panel/install-skills.sh /path/to/skills.zip docker compose --env-file /path/to/private.env -p souz -f compose.yaml -f admin-panel/compose.yaml
-```
-
-The installer expects `skills/<id>/SKILL.md` and supporting files inside the ZIP. For deployments using per-user Docker sandboxes, provision approved Skill bundles in each sandbox's Skill storage. Scripts can require interpreters, provider credentials or network access inside the configured runtime. [Runtime Skill storage](../sharedLogic/docs/runtime-sandbox-and-skills.md)
-
 The panel sends the selected model, locale and time zone with each new run. Souz reads other settings, including temperature and custom system prompt, from the selected user's saved preferences. The deployed settings API treats a blank prompt as an omitted value. The panel reports this when a user tries to clear a saved prompt. The scenario supplies the dialogue and predefined replies.
 
 The model list comes from bootstrap for the selected owner. The primary model picker shows the catalog with unavailable models disabled. Use **Model → Provider keys** to add, replace or remove a key for OpenAI, Anthropic, Qwen or AI Tunnel. Souz stores one encrypted key per provider per owner and prefers it for built-in models of that provider. The model picker refreshes after a key change. Availability indicates credential configuration. A provider checks validity and model access during a request. Named models use their own connection credentials, and Codex uses server OAuth. [Named model connections](../backend/docs/named-llm-connections.md)
 
 **Model → External connections** adds models from OpenAI-compatible endpoints. Each entry has one base URL, upstream model ID and API key. **Check connection** sends a small Chat Completions request. **Connect** accepts a successful check for the current inputs for up to five minutes and saves the next configuration for `SOUZ_LLM_CONFIG_FILE`. Edits and deletions also take effect on the next backend startup. The connection list shows changes awaiting a restart until the launcher confirms readiness with the saved revision. The panel then refreshes the model catalog. The local Compose launcher falls back to the previous working configuration if the new one fails to start. The saved changes remain available for editing. Panel management is disabled when `SOUZ_LLM_CONFIG_FILE` is supplied externally. Persistent connections and their encryption secret live in separate Compose volumes.
 
-Launch a scenario from Scenarios. The panel creates the chat over HTTP, then uses the same WebSocket contract as Bruno for history, turn submission, cancellation and client tool replies. Scripted runs send all turns; turn off scripted replies to pause for user input. The run inspector shows the model's final reply and reads stored execution usage through the trusted HTTP API. The browser stores the run index for each tester. Souz persists the conversation and execution records in PostgreSQL. [Bruno flow](../docs/public-souz-contract/bruno/README.md)
+Launch a scenario from Scenarios. The panel creates the chat over HTTP, then uses the same WebSocket contract as Bruno for turn submission, cancellation and client tool replies. The two test scenarios use the panel's fixture train tool to exercise a successful result and a tool failure. Enable scripted replies to run all turns, or reply manually between turns. The run inspector shows the model's final reply and reads stored execution usage through the trusted HTTP API. The browser stores the run index for each tester. Souz persists the conversation and execution records in PostgreSQL. [Bruno flow](../docs/public-souz-contract/bruno/README.md)
 
 On the first visit, select **Enter demo profile** to enter as the configured tester. The browser remembers this step. The entry defaults to Russian and saves the chosen interface language to the tester's Souz settings. Choose a theme at entry or in Settings. It defaults to light and is saved in the browser. The entry screen is part of the local demo and does not authenticate users. The panel opens on **Chat**, where you can send arbitrary text to the selected tester's agent and follow up in the same Souz conversation. **New chat** starts a fresh conversation and unlocks model selection. Refreshing the same tab restores the conversation, model selection and any unsent text. In **Chat** and **Scenarios**, the inspector below the transcript shows the trace and reported usage.
 

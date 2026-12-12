@@ -1,27 +1,23 @@
 <!doctype html>
-<html lang="en" data-workspace-preview>
+<html lang="en" data-local-owner="">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Scenarios · Souz</title>
-    <script src="theme.js?v=4"></script>
-    <link rel="stylesheet" href="lab.css?v=76" />
-    <link rel="stylesheet" href="lab-themes.css?v=7" />
-    <script src="locale.js?v=76" defer></script>
-    <script src="fixtures.js?v=18" defer></script>
-    <script src="metrics.js?v=27" defer></script>
-    <script src="review-flows.js?v=21" defer></script>
-    <script src="review-preview.js?v=3" defer></script>
-    <script src="review-history.js?v=32" defer></script>
-    <script src="review-workspace.js?v=36" defer></script>
+    <script src="theme.js?v=5"></script>
+    <link rel="stylesheet" href="lab.css?v=77" />
+    <link rel="stylesheet" href="lab-themes.css?v=8" />
+    <script src="locale.js?v=77" defer></script>
+    <script src="metrics.js?v=28" defer></script>
+    <script src="review-flows.js?v=22" defer></script>
+    <script src="review-history.js?v=33" defer></script>
+    <script src="review-workspace.js?v=37" defer></script>
     <script src="tour.js?v=19" defer></script>
-    <script src="review-library.js?v=28" defer></script>
     <script src="workspace-picker.js?v=2" defer></script>
-    <script src="review-delivery.js?v=24" defer></script>
     <script src="message-markdown.js?v=1" defer></script>
-    <script src="review-analysis.js?v=41" defer></script>
-    <script src="review.js?v=57" defer></script>
-    <script src="review-tour.js?v=3" defer></script>
+    <script src="review-analysis.js?v=42" defer></script>
+    <script src="review.js?v=58" defer></script>
+    <script src="review-tour.js?v=4" defer></script>
   </head>
   <body>
     <header class="topbar">
@@ -36,10 +32,10 @@
     </header>
     <div class="review-shell">
       <nav class="activity-rail" aria-label="Workspace navigation">
-        <a id="open-chat" href="#chat" data-section="chat" aria-label="Chat" title="Chat" hidden>
+        <a id="open-chat" href="#chat" data-section="chat" aria-label="Chat" title="Chat">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5h14A1.5 1.5 0 0 1 20.5 6v9a1.5 1.5 0 0 1-1.5 1.5H10l-6.5 4V6A1.5 1.5 0 0 1 5 4.5ZM8 9h8m-8 3h6"/></svg>
         </a>
-        <a id="open-scenarios" href="#scenarios" data-section="scenarios" aria-label="Scenarios" title="Scenarios" aria-controls="scenario-menu" aria-expanded="false" aria-current="page">
+        <a id="open-scenarios" href="#scenarios" data-section="scenarios" aria-label="Scenarios" title="Scenarios" aria-current="page">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h8l4 4V20a.5.5 0 0 1-.5.5h-11A.5.5 0 0 1 6 20zM14 3.5v4h4M9 11h6M9 14h6M9 17h4"/></svg>
         </a>
         <a id="open-models" href="#statistics" data-section="statistics" aria-label="Statistics" title="Statistics">
@@ -53,25 +49,21 @@
         </a>
       </nav>
       <aside class="section-drawer" id="section-drawer" aria-label="Section menu" hidden>
-        <div id="scenario-menu" class="drawer-menu" role="group" aria-label="Scenario type" hidden>
-          <button id="simple-mode" type="button" aria-pressed="true">Simple scenarios</button>
-          <button id="compound-mode" type="button" aria-pressed="false">Compound scenarios</button>
-        </div>
         <div id="settings-menu" class="drawer-menu" role="group" aria-label="Settings categories" hidden>
           <button type="button" data-settings-section="general" aria-controls="settings-general" aria-pressed="true">General</button>
-          <button type="button" data-settings-section="user" aria-controls="settings-user" aria-pressed="false" hidden>User</button>
+          <button type="button" data-settings-section="user" aria-controls="settings-user" aria-pressed="false">User</button>
           <button type="button" data-settings-section="model" aria-controls="settings-model" aria-pressed="false">Model</button>
-          <button type="button" data-settings-section="agent" aria-controls="settings-agent" aria-pressed="false" hidden>Agent</button>
-          <button type="button" data-settings-section="tools" aria-controls="settings-tools" aria-pressed="false" hidden>Tools</button>
-          <button type="button" data-settings-section="skills" aria-controls="settings-skills" aria-pressed="false" hidden>Skills</button>
-          <button type="button" data-settings-section="mcp" aria-controls="settings-mcp" aria-pressed="false" hidden>MCP</button>
-          <button type="button" data-settings-section="messages" aria-controls="settings-messages" aria-pressed="false" hidden>Messages</button>
+          <button type="button" data-settings-section="agent" aria-controls="settings-agent" aria-pressed="false">Agent</button>
+          <button type="button" data-settings-section="tools" aria-controls="settings-tools" aria-pressed="false">Tools</button>
+          <button type="button" data-settings-section="skills" aria-controls="settings-skills" aria-pressed="false">Skills</button>
+          <button type="button" data-settings-section="mcp" aria-controls="settings-mcp" aria-pressed="false">MCP</button>
+          <button type="button" data-settings-section="messages" aria-controls="settings-messages" aria-pressed="false">Messages</button>
         </div>
       </aside>
       <div class="drawer-backdrop" id="drawer-backdrop" hidden></div>
       <main class="review-main" aria-labelledby="section-title">
         <section class="review-view" id="view-scenarios">
-          <div class="library-controls" id="simple-controls">
+          <div class="library-controls">
            <div class="workspace-picker scenario-picker">
             <span id="scenario-label" class="picker-label">Choose scenario</span>
             <button
@@ -94,20 +86,13 @@
               hidden
             ></div>
            </div>
-           <button type="button" id="create-copy" aria-label="New scenario" title="New scenario">+</button>
-           <button type="button" id="edit-copy" hidden>Edit copy</button>
+           <button type="button" id="create-scenario" aria-label="New scenario" title="New scenario" disabled>+</button>
            <p class="notice" id="launch-status" role="status" aria-atomic="true" hidden></p>
           </div>
-          <section id="sequence-editor" aria-label="Scenario sequence" hidden>
-            <ol id="sequence-parts"></ol>
-            <button id="append-part" type="button">Add step</button>
-          </section>
           <div class="review-layout" id="conversation-layout">
             <section id="run-conversation" aria-labelledby="conversation-heading">
               <h2 id="conversation-heading">Conversation</h2>
               <p id="archive-caption" class="aux" hidden></p>
-              <p class="notice" id="scenario-prerequisites" hidden></p>
-              <p id="part-status" class="aux" hidden></p>
               <div id="chat-scroll" tabindex="0"
                 role="log"
                 aria-labelledby="conversation-heading"
@@ -132,16 +117,8 @@
                   <small class="outcome-detail" hidden></small>
                 </li>
               </template>
-              <div id="delivery-choice" class="reply-controls" hidden>
-                <button type="button" id="allow-delivery" class="primary">
-                  Send booking links
-                </button>
-                <button type="button" id="decline-delivery">
-                  Finish without sending
-                </button>
-              </div>
               <form id="run-reply" class="reply-controls" data-mode="scenario">
-                <textarea id="reply-text" name="reply" aria-label="Reply" rows="1" required maxlength="120" autocomplete="off" disabled hidden></textarea>
+                <textarea id="reply-text" name="reply" aria-label="Reply" rows="1" required maxlength="3000" autocomplete="off" disabled hidden></textarea>
                 <div class="reply-actions">
                   <button type="button" class="reply-icon" id="suggest-reply"
                     aria-label="Insert scripted reply" title="Insert scripted reply" hidden>
@@ -190,36 +167,25 @@
                       <div><span class="subhead" id="review-observed-label">Observed output</span><div id="review-observed" class="value"></div></div>
                     </div>
                     <p class="notice" id="run-tool-notice" role="status" hidden></p>
-                    <section id="outgoing" aria-label="Delivery" hidden></section>
-                    <section id="review-check" hidden>
-                      <p id="check-description" class="aux"></p>
-                      <button type="button" id="grade-attempt">Check result</button>
-                      <div id="check-evidence" role="status"></div>
-                    </section>
                   </section>
                   <section id="execution-events" hidden>
-                    <p class="aux" id="run-event-source">Run timeline. Events in this demo are simulated.</p>
+                    <p class="aux" id="run-event-source">This trace shows client tool calls.</p>
                     <div class="trace" id="review-events"></div>
                   </section>
                   <section id="review-metrics" hidden>
                     <dl>
-                      <div id="review-elapsed-row"><dt>Elapsed including waits</dt><dd id="review-elapsed"></dd></div>
                       <div id="review-execution-time-row" hidden><dt>Total execution time</dt><dd id="review-execution-time"></dd></div>
                       <div><dt>Total tokens</dt><dd id="review-tokens"></dd></div>
-                      <div><dt>Estimated cost</dt><dd id="review-cost"></dd></div>
                     </dl>
-                    <p class="subhead"><span id="review-call-label">LLM calls</span> <span id="review-call-count"></span></p>
+                    <p class="subhead">Usage by turn</p>
                     <div id="review-call-list"></div>
                   </section>
                   <section id="run-config" hidden>
                     <dl class="run-settings-list">
                       <dt>Scenario</dt><dd id="run-scenario"></dd>
-                      <dt id="run-owner-row" hidden>Test user</dt><dd id="run-owner" hidden></dd>
+                      <dt>Test user</dt><dd id="run-owner"></dd>
                       <dt>Model</dt><dd id="run-model"></dd>
                       <dt hidden>Chat ID</dt><dd id="run-chat-id" hidden></dd>
-                      <dt>Skill bundle</dt><dd id="run-bundle"></dd>
-                      <dt>MCP profile</dt><dd id="run-mcp"></dd>
-                      <dt>Delivery</dt><dd id="run-destination"></dd>
                     </dl>
                     <div id="run-execution" hidden>
                       <p class="aux">Latest execution</p>
@@ -248,25 +214,8 @@
           </div>
           <div id="scenario-peek" role="tooltip" hidden>
             <strong></strong>
-            <p id="personal-brief" hidden></p>
             <p data-brief="demo-trains-success" hidden>Find two demo trains, narrow the list to the afternoon departure and confirm its number and time.</p>
             <p data-brief="demo-trains-error" hidden>Find demo trains, choose the afternoon departure and simulate a ticket service error when checking seats.</p>
-            <p data-brief="clinic">Select five physicians near Novoslobodskaya, narrow the search to 2,500 RUB and request both links.</p>
-            <p data-brief="train" hidden>Compare two trains to Rybinsk and request the afternoon departure.</p>
-            <p data-brief="theatre" hidden>Compare two Moscow performances and request the 19:30 show.</p>
-            <p data-brief="budget-report" hidden>Calculate a budget, save it in the sandbox, then find the report by its contents.</p>
-            <p data-brief="doctor" hidden>
-              Find physicians within the user's budget and send booking links when
-              asked.
-            </p>
-            <p data-brief="film" hidden>
-              Ask which film the user wants to watch and open that version on the
-              test player.
-            </p>
-            <p data-brief="quick" hidden>
-              Ask for a reference word and repeat it exactly, including
-              capitalization.
-            </p>
           </div>
         </section>
         <section id="view-chat" class="review-view" hidden>
@@ -286,21 +235,17 @@
           <div class="stats-controls">
             <div class="filter-field"><span id="analysis-scenario-label">Scenario</span><select id="analysis-scenario" aria-labelledby="analysis-scenario-label"></select></div>
             <div class="filter-field"><span id="analysis-period-label">Period</span><select id="analysis-period" aria-labelledby="analysis-period-label"></select></div>
-            <button id="compare-models" type="button" class="primary">Compare 3 models</button>
-            <button id="grade-batch" type="button" hidden>Check this batch</button>
           </div>
           <div class="table-wrap" tabindex="0" role="region" aria-label="Sortable model statistics">
             <table class="stats-grid"><thead id="analysis-head"></thead><tbody id="analysis-body"></tbody></table>
           </div>
-          <p class="stats-note" id="statistics-source">Browser history · Simulated results and prices. Success = passed / graded attempts. Ungraded and stopped runs count toward Runs. Per-run averages use completed runs with measurements.</p>
-          <p class="stats-note" id="comparison-source">Compare runs the same scripted input on each demo model using simulated timings.</p>
         </section>
         <section id="view-history" class="review-view" hidden>
           <div class="history-actions" hidden>
             <span id="history-size" hidden></span>
             <button type="button" id="clear-history" disabled>Clear history</button>
           </div>
-          <p id="history-empty">Completed and stopped runs will appear here.</p>
+          <p id="history-empty">Chats and scenario runs will appear here.</p>
           <p id="history-status" class="settings-status" role="status" hidden></p>
           <div id="history-items"></div>
           <nav id="history-pagination" class="history-pagination" aria-label="History pages" hidden>
@@ -311,10 +256,6 @@
         </section>
         <section id="view-settings" class="review-view" hidden>
           <div id="settings-general" class="settings-panel" data-settings-panel="general">
-            <div class="workspace-profile" id="demo-profile">
-              <span><span>Demo profile</span> · <strong id="profile-name"></strong></span>
-              <a id="other-profile" target="_blank" rel="noopener"></a>
-            </div>
             <div class="settings-row">
               <span id="workspace-language-label">Interface language</span>
               <span class="segmented-control" role="group" aria-labelledby="workspace-language-label">
@@ -328,8 +269,7 @@
               <option value="soyuz">Soyuz</option>
             </select></div>
             <p class="notice" id="language-theme-note" hidden>
-              <span id="demo-language-note">Language and theme are saved in this browser.</span>
-              <span id="live-language-note" hidden>Language is saved for the selected user. Theme is saved in this browser.</span>
+              <span>Language is saved for the selected user. Theme is saved in this browser.</span>
             </p>
             <p class="settings-hint" id="workspace-note" role="status" hidden>Settings are available in this tab only.</p>
           </div>
@@ -345,10 +285,9 @@
             <p id="tester-status" class="settings-status" role="status"></p>
           </div>
           <div id="settings-model" class="settings-panel" data-settings-panel="model" hidden>
-            <div class="settings-row"><span id="workspace-model-label"><span id="demo-model-label">Model</span><span id="primary-model-label" hidden>Primary model</span></span><select id="workspace-model" aria-labelledby="workspace-model-label">
-              <option value="Stand default">Stand default</option>
+            <div class="settings-row"><span id="workspace-model-label">Primary model</span><select id="workspace-model" aria-labelledby="workspace-model-label">
             </select></div>
-            <div id="live-model-settings" hidden>
+            <div id="live-model-settings">
               <div id="settings-generation" class="settings-panel" data-live-preferences>
                 <fieldset class="settings-fields">
                   <label class="settings-row">Temperature<input type="number" name="temperature" min="0" max="1" step="0.1" required></label>
@@ -392,36 +331,6 @@
                 </div>
               </section>
             </div>
-            <div id="demo-model-settings">
-            <div class="settings-row">
-              <span id="workspace-bundle-label">Skill bundle</span>
-              <div class="bundle-controls" role="group" aria-labelledby="workspace-bundle-label">
-                <span id="workspace-bundle-name"></span>
-                <div>
-                  <input id="workspace-file" type="file" accept=".zip" hidden />
-                  <button id="workspace-choose" type="button">Choose ZIP</button>
-                  <button id="workspace-reset" type="button" hidden>Use starter</button>
-                </div>
-                <span id="bundle-error" role="alert" hidden>Choose a .zip archive.</span>
-              </div>
-            </div>
-            <div class="settings-row"><span id="workspace-mcp-label">MCP profile</span><select id="workspace-mcp" aria-labelledby="workspace-mcp-label">
-              <option value="standard">Stand fixtures</option>
-              <option value="isolated">Isolated fixtures</option>
-            </select></div>
-            <div class="settings-row"><span id="delivery-target-label">Delivery</span><select id="delivery-target" aria-labelledby="delivery-target-label">
-              <option value="chat">This chat</option><option value="telegram">Telegram</option><option value="vk">VK</option>
-            </select></div>
-            <div id="hook-settings" hidden>
-              <label class="field">Stand hook URL<input type="url" id="hook-url" placeholder="https://stand.example/hooks/…" autocomplete="off"></label>
-              <label class="field">Hook bearer token (this tab)<input type="password" id="hook-secret" autocomplete="off" spellcheck="false"></label>
-              <label class="field">Recipient chat link (optional)<input type="url" id="recipient-url" autocomplete="off"></label>
-              <p class="aux" id="recipient-error" hidden>Use a link to a chat on the selected messenger.</p>
-              <p class="aux">Use a delivery hook for your linked chat. The bot is connected on the stand. An empty address keeps links here.</p>
-              <p class="aux" id="hook-error" role="alert" hidden>Use an HTTPS hook URL without credentials or query parameters.</p>
-            </div>
-            </div>
-            <p class="settings-hint" id="demo-settings-note">Models and MCP are simulated. Only the ZIP filename is saved.</p>
           </div>
           <div id="settings-agent" class="settings-panel" data-settings-panel="agent" data-live-preferences hidden>
             <fieldset class="settings-fields">
@@ -575,21 +484,6 @@
         </div>
       </section>
     </dialog>
-    <dialog id="copy-dialog" aria-labelledby="copy-heading">
-      <form id="copy-form">
-        <div class="dialog-head"><h2 id="copy-heading">New scenario</h2><button type="button" class="ghost" data-dismiss aria-label="Close">×</button></div>
-        <div class="field"><span id="copy-base-label">Start from</span><select name="base" aria-labelledby="copy-base-label"></select></div>
-        <label class="field">Scenario name<input name="name" required maxlength="70" autocomplete="off" autofocus></label>
-        <label class="field">Starting request<textarea name="prompt" required maxlength="3000" rows="3" lang="ru"></textarea></label>
-        <label class="field">Scripted user reply<input name="reply" required maxlength="120" lang="ru"></label>
-        <p class="aux" id="copy-template-note">The copy uses the selected template’s actions and check.</p>
-        <div class="settings-actions">
-          <button type="submit" class="primary">Save scenario</button>
-          <button type="button" data-dismiss>Cancel</button>
-        </div>
-      </form>
-    </dialog>
     <p class="aux" id="storage-note" role="status" hidden>Run history is available in this tab only.</p>
-    <p class="aux" id="copy-storage-note" role="status" hidden>Personal scenarios are available in this tab only.</p>
   </body>
 </html>

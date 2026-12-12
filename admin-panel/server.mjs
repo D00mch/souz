@@ -17,7 +17,7 @@ const keyProviders = ["openai", "anthropic", "qwen", "ai_tunnel"];
 const userSettingFields = [
   "defaultModel", "temperature", "locale", "timeZone", "systemPrompt", "enabledTools", "showToolEvents",
   "streamingMessages", "narrateSteps", "intermediateMessages", "interfaceLanguage", "requestTimeoutMillis",
-  "useFewShotExamples", "mcp", "disabledSkills",
+  "useFewShotExamples", "mcp",
 ];
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const hosts = new Set(["localhost:" + port, "127.0.0.1:" + port]);
@@ -96,17 +96,6 @@ function respond(response, status, data) {
   response.end(JSON.stringify(data));
 }
 
-async function seedHistory(tester, chatId, entries) {
-  if (!Array.isArray(entries) || entries.length > 2 || !entries.every((entry) =>
-    entry && ["user","assistant"].includes(entry.role) && uuid.test(entry.requestId) &&
-    typeof entry.text === "string" && entry.text.length > 0 && entry.text.length <= 3000))
-    throw new RequestError(400, "invalid_history");
-  for (const entry of entries) {
-    await chatSockets.send(tester, chatId, {kind:"history.append", requestId:entry.requestId,
-      payload:{role:entry.role, content:{type:"text", source:"text", text:entry.text}}});
-  }
-}
-
 async function api(request, url) {
   const {pathname} = url;
   const method = request.method;
@@ -140,9 +129,7 @@ async function api(request, url) {
       tools: data.capabilities.tools.map(({name}) => name),
       features: {showToolEvents:data.features.toolEvents, streamingMessages:data.features.streamingMessages, polzaWebSearch},
       models: models.filter((model) => model.serverManagedKey || model.userManagedKey)
-        .map(({provider, model, serverManagedKey, userManagedKey}) => ({
-          provider, model, serverManagedKey, userManagedKey, label:labels.get(model),
-        })),
+        .map(({model}) => ({model, label:labels.get(model)})),
       unavailableModels: models.filter((model) => !model.serverManagedKey && !model.userManagedKey)
         .map(({model}) => model),
     };
@@ -191,7 +178,7 @@ async function api(request, url) {
     return {settings:Object.fromEntries(userSettingFields.map((field) => [field, settings[field]]))};
   }
   if (method === "POST" && pathname === "/api/chats") {
-    const {requestId, title, history = [], demoTrains = false, webSearch = false} = await requestJson(request);
+    const {requestId, title, demoTrains = false, webSearch = false} = await requestJson(request);
     if (typeof requestId !== "string" || !uuid.test(requestId) || typeof title !== "string" || title.length > 160 ||
         typeof demoTrains !== "boolean" || typeof webSearch !== "boolean")
       throw new RequestError(400, "invalid_chat_request");
@@ -199,10 +186,9 @@ async function api(request, url) {
     const data = await souz(tester, "/v1/chats", "POST", {
       userId:tester.id, requestId, clientType:"backend", title, tools,
     });
-    await seedHistory(tester, data.chat.id, history);
     return {id:data.chat.id};
   }
-  const chat = pathname.match(/^\/api\/chats\/([0-9a-f-]{36})\/(messages|events|history|cancel-active|executions\/([0-9a-f-]{36}))$/);
+  const chat = pathname.match(/^\/api\/chats\/([0-9a-f-]{36})\/(messages|events|cancel-active|executions\/([0-9a-f-]{36}))$/);
   if (!chat || !uuid.test(chat[1])) throw new RequestError(404, "not_found");
   const path = "/v1/chats/" + chat[1] + "/" + chat[2];
   if (method === "GET" && chat[3] && uuid.test(chat[3])) return souz(tester, path, "GET", undefined, 6000);
@@ -228,38 +214,27 @@ async function api(request, url) {
     }
     return {...page, threadStatus, clientEvents:chatSockets.events(tester, chat[1])};
   }
-  if (method === "POST" && chat[2] === "history") {
-    const {history} = await requestJson(request);
-    await seedHistory(tester, chat[1], history);
-    return {};
-  }
   if (method === "POST" && chat[2] === "cancel-active") {
-    if (!request.headers["content-type"]) return souz(tester, path, "POST");
     const {threadId, requestId} = await requestJson(request);
     if (typeof threadId !== "string" || !uuid.test(threadId) || typeof requestId !== "string" || !uuid.test(requestId))
       throw new RequestError(400, "invalid_cancel_request");
     return chatSockets.send(tester, chat[1], {kind:"thread.cancel", threadId, requestId});
   }
   if (method === "POST" && chat[2] === "messages") {
-    const {content, model, clientMessageId, options:preferences, transport, webSearch = false} = await requestJson(request);
+    const {content, model, clientMessageId, options:preferences, webSearch = false} = await requestJson(request);
     if (typeof content !== "string" || !content.trim() || content.length > 3000 ||
         typeof clientMessageId !== "string" || !uuid.test(clientMessageId) ||
         typeof model !== "string" || model.length > 128 || typeof webSearch !== "boolean")
       throw new RequestError(400, "invalid_message");
-    if (transport === "websocket") {
-      const {thread} = await chatSockets.send(tester, chat[1], {
-        kind:"message.submit", requestId:clientMessageId,
-        payload:{
-          device:{userId:tester.id, deviceId:"souz-admin-panel", deviceType:"unknown", capabilities:[]},
-          content:{type:"text", source:"text", text:content},
-          meta:{model, locale:preferences?.locale, timeZone:preferences?.timeZone},
-        },
-      }, webSearch);
-      return {execution:{id:thread.id}};
-    }
-    const options = {model, temperature:preferences?.temperature, locale:preferences?.locale, timeZone:preferences?.timeZone,
-      systemPrompt:preferences?.systemPrompt};
-    return souz(tester, path, "POST", {content, options, clientMessageId});
+    const {thread} = await chatSockets.send(tester, chat[1], {
+      kind:"message.submit", requestId:clientMessageId,
+      payload:{
+        device:{userId:tester.id, deviceId:"souz-admin-panel", deviceType:"unknown", capabilities:[]},
+        content:{type:"text", source:"text", text:content},
+        meta:{model, locale:preferences?.locale, timeZone:preferences?.timeZone},
+      },
+    }, webSearch);
+    return {execution:{id:thread.id}};
   }
   throw new RequestError(405, "method_not_allowed");
 }
@@ -286,7 +261,7 @@ const server = createServer(async (request, response) => {
     if (name === "review.html") {
       const owner = testers.get(url.searchParams.get("owner")) ?? defaultTester;
       const ownerAttribute = owner.id.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
-      file = file.toString().replace("data-workspace-preview", () => 'data-workspace-preview data-local-owner="' + ownerAttribute + '"')
+      file = file.toString().replace('data-local-owner=""', () => 'data-local-owner="' + ownerAttribute + '"')
         .replace('<script src="review.js', '<script src="/live-scenarios.js" defer></script>\n    <script src="/stand-connections.js" defer></script>\n    <script src="/manual-chat.js" defer></script>\n    <script src="review.js');
     }
     response.writeHead(200, {"Content-Type":mime[name.split(".").at(-1)]});

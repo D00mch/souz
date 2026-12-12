@@ -18,15 +18,6 @@ try { applyTheme(localStorage.getItem(themeKey)); }
 catch { applyTheme("light"); }
 document.addEventListener("DOMContentLoaded", () => {
   applyTheme(document.documentElement.dataset.theme);
-  for (const picker of document.querySelectorAll("[data-theme-picker]")) {
-    picker.addEventListener("change", () => {
-      applyTheme(picker.value);
-      if (document.documentElement.hasAttribute("data-local-owner")) return;
-      try { localStorage.setItem(themeKey, picker.value); }
-      catch { /* The current page can still use the selected theme. */ }
-    });
-  }
-});
-window.addEventListener("storage", (event) => {
-  if (event.key === themeKey && !document.documentElement.hasAttribute("data-local-owner")) applyTheme(event.newValue);
+  for (const picker of document.querySelectorAll("[data-theme-picker]"))
+    picker.addEventListener("change", () => applyTheme(picker.value));
 });

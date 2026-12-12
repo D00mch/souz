@@ -19,7 +19,6 @@ const chatModelPicker = setupWorkspacePicker(chatModel, {
   },
 });
 
-document.querySelector("#open-chat").hidden = false;
 
 if (performance.getEntriesByType("navigation")[0]?.type === "reload") {
   try {
@@ -135,9 +134,9 @@ async function openArchivedChat(entry) {
     if (controller.signal.aborted) return;
     const inspection = readChatInspection(entry.id);
     const run = {
-      manual:true, live:true, id:crypto.randomUUID(), chatId:entry.id, transport:"websocket",
+      manual:true, id:crypto.randomUUID(), chatId:entry.id,
       owner:liveOwner, ownerLabel:liveBootstrap?.user.label, model:entry.model, liveOptions:entry.liveOptions, webSearch:entry.webSearch,
-      started:entry.started, elapsed:0, state:"completed", calls:[], events:[], liveTurns:[],
+      started:entry.started, elapsed:0, state:"completed", events:[], liveTurns:[],
       latestUserSettings:inspection.latestUserSettings,
       messages:stored.filter(({role}) => role === "user" || role === "assistant")
         .map(({role, content, createdAt}) => ({
@@ -216,8 +215,6 @@ function renderManualChat() {
   if (chatStatus.textContent !== status) chatStatus.textContent = status;
 
   document.querySelector("#conversation-heading").textContent = t("Conversation");
-  document.querySelector("#part-status").hidden = true;
-  deliveryChoice.hidden = true;
   renderMessages(run ?? {messages:[]});
   setComposerMode(true);
   replyInput.inputMode = "text";
@@ -239,9 +236,9 @@ function sendManualMessage(content) {
   if (!manualChat) {
     const {locale, timeZone} = liveBootstrap.settings;
     manualChat = {
-      manual:true, live:true, id:crypto.randomUUID(), transport:"websocket",
+      manual:true, id:crypto.randomUUID(),
       owner:liveOwner, ownerLabel:liveBootstrap.user.label, model, liveOptions:{locale, timeZone},
-      started:Date.now(), elapsed:0, messages:[], events:[], calls:[], results:[], liveTurns:[],
+      started:Date.now(), elapsed:0, messages:[], events:[], results:[], liveTurns:[],
     };
   }
   rememberChatOutcome(manualChat);
