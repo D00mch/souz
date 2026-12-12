@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, createHmac, pbkdf2, randomBytes, rand
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { modelUrlAllowed } from "./http.mjs";
+import { modelUrlAllowed, readJson } from "./http.mjs";
 
 const derive = promisify(pbkdf2);
 const readingKeys = new Map();
@@ -94,7 +94,7 @@ function inputs(body) {
   return { baseUrl: url.href.replace(/\/+$/, ""), modelId, apiKey, disableThinking: body.disableThinking === true };
 }
 
-async function probe(connection, apiKey) {
+async function probe(connection, apiKey, signal) {
   if (!modelUrlAllowed(new URL(connection.baseUrl))) return "https_required";
   const tokenLimit = new URL(connection.baseUrl).hostname === "api.openai.com" ? "max_completion_tokens" : "max_tokens";
   const body = { model: connection.modelId, messages: [{role:"user", content:"Reply with OK."}], [tokenLimit]:32, stream:false };
@@ -103,7 +103,7 @@ async function probe(connection, apiKey) {
   try {
     response = await fetch(connection.baseUrl + "/chat/completions", {
       method:"POST", headers:{"Authorization":"Bearer " + apiKey, "Content-Type":"application/json"},
-      body:JSON.stringify(body), redirect:"manual", signal:AbortSignal.timeout(20000),
+      body:JSON.stringify(body), redirect:"manual", signal:AbortSignal.any([AbortSignal.timeout(20000), ...(signal ? [signal] : [])]),
     });
   } catch (error) {
     return error.name === "TimeoutError" ? "provider_timeout" : "provider_unreachable";
@@ -112,23 +112,8 @@ async function probe(connection, apiKey) {
     401:"provider_key_rejected", 403:"provider_access_denied", 402:"provider_balance",
     404:"provider_model_missing", 429:"provider_rate_limit",
   })[response.status] ?? (response.status >= 500 ? "provider_unavailable" : "provider_rejected");
-  // Cap the response before parsing. A successful HTTP status alone can be an error envelope.
-  const reader = response.body?.getReader();
-  if (!reader) return response.ok ? "provider_invalid_response" : statusIssue;
-  const chunks = [];
-  let size = 0;
   try {
-    for (;;) {
-      const {done, value} = await reader.read();
-      if (done) break;
-      size += value.length;
-      if (size > 65536) {
-        await reader.cancel();
-        return response.ok ? "provider_invalid_response" : statusIssue;
-      }
-      chunks.push(Buffer.from(value));
-    }
-    const payload = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    const payload = await readJson(response, 65536);
     if (payload.error) {
       const code = String(payload.error.code ?? "").toLowerCase();
       const message = typeof payload.error.message === "string" ? payload.error.message.toLowerCase() : "";
@@ -157,13 +142,13 @@ function hasValidCheck(receipt, input, owner) {
     timingSafeEqual(signCheck(input, owner, Number(expires)), Buffer.from(signature, "hex"));
 }
 
-export async function checkStandConnectionDraft(body, owner) {
+export async function checkStandConnectionDraft(body, owner, signal) {
   const state = await standConnectionState();
   if (!state.enabled) return {issue:"connections_disabled"};
   if (state.busy) return {issue:"connection_in_progress"};
   const input = inputs(body);
   if (input.issue) return input;
-  const issue = await probe(input, input.apiKey);
+  const issue = await probe(input, input.apiKey, signal);
   if (issue) return {issue};
   const expires = Date.now() + checkLifetime;
   return {receipt:expires + "." + signCheck(input, owner, expires).toString("hex")};
@@ -214,7 +199,7 @@ async function decryptKey(revision, id) {
   return Buffer.concat([decipher.update(Buffer.from(encrypted.join(""), "base64")), decipher.final()]).toString("utf8");
 }
 
-export async function checkStandConnection(id) {
+export async function checkStandConnection(id, signal) {
   if (!connectionId.test(id)) return {issue:"connection_not_found"};
   const state = await standConnectionState();
   if (!state.enabled || state.busy) return {issue:"connection_in_progress"};
@@ -222,7 +207,7 @@ export async function checkStandConnection(id) {
   if (!connection) return {issue:"connection_not_found"};
   const key = await readStandConnectionKey(state.desiredRevision, id);
   if (!key) return {issue:"connection_in_progress"};
-  const issue = await probe(connection, key);
+  const issue = await probe(connection, key, signal);
   return issue ? {issue} : {verified:true};
 }
 

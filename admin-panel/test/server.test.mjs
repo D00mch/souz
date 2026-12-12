@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { modelUrlAllowed, panelOrigins } from "../server/http.mjs";
+import { modelUrlAllowed, panelOrigins, readJson } from "../server/http.mjs";
 
 test("local panel HTTP stays available alongside one explicitly configured HTTPS origin", () => {
   const origins = panelOrigins(18116, "https://panel.example.test/");
@@ -17,4 +17,16 @@ test("remote HTTP model exceptions match the complete base URL", () => {
     "http://model:8080/v1", "http://other/api/"]) assert.ok(modelUrlAllowed(new URL(url), allow));
   for (const url of ["http://model:8081/v1", "http://other/api2", "http://model:8080", "http://outside.test"])
     assert.equal(modelUrlAllowed(new URL(url), allow), false);
+});
+
+test("oversized chunked upstream bodies are cancelled while reading", async () => {
+  let cancelled = false;
+  const body = new ReadableStream({
+    pull(controller) { controller.enqueue(new Uint8Array(32)); },
+    cancel() { cancelled = true; },
+  });
+  await assert.rejects(readJson(new Response(body), 63), /response_too_large/);
+  assert.ok(cancelled);
+  assert.equal(body.locked, false);
+  assert.deepEqual(await readJson(new Response('{"ok":true}'), 11), {ok:true});
 });

@@ -1,3 +1,4 @@
+import { readJson } from "./http.mjs";
 import { activeStandConnections, readStandConnectionKey } from "./stand-connections.mjs";
 
 const polzaBaseUrl = "https://polza.ai/api/v1";
@@ -21,7 +22,7 @@ function sourceDocuments(annotations) {
     if (typeof source?.url !== "string" || typeof source.content !== "string") continue;
     const url = URL.parse(source.url);
     const text = source.content.trim().slice(0, 2000);
-    if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password || !text) continue;
+    if (!url || url.href.length > 2048 || !["http:", "https:"].includes(url.protocol) || url.username || url.password || !text) continue;
     if (documents.has(url.href)) continue;
     const document = {url:url.href, text};
     if (typeof source.title === "string" && source.title.trim()) document.title = source.title.trim().slice(0, 300);
@@ -72,7 +73,7 @@ export async function searchWithPolza(query) {
       await response.body?.cancel();
       return failed("Polza rejected the web search request (HTTP " + response.status + ").");
     }
-    const payload = await response.json();
+    const payload = await readJson(response, 1024 * 1024);
     const documents = sourceDocuments(payload.choices?.[0]?.message?.annotations);
     if (!documents.length) return failed("Polza returned no source excerpts for this query and model.");
     return {status:"succeeded", result:{documents}};

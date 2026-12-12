@@ -1,3 +1,16 @@
+// Count decoded bytes as they arrive, including responses without Content-Length.
+export async function readJson(response, maxBytes) {
+  if (!response.body) throw new Error("empty_response");
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of response.body) {
+    size += chunk.length;
+    if (size > maxBytes) throw new Error("response_too_large");
+    chunks.push(chunk);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+}
+
 export function panelOrigins(port, configured) {
   const local = ["localhost:" + port, "127.0.0.1:" + port];
   const origins = new Map(local.map((host) => [host, "http://" + host]));

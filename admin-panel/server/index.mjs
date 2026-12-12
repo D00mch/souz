@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { panelOrigins } from "./http.mjs";
+import { panelOrigins, readJson } from "./http.mjs";
 import { activeStandModelLabels, checkStandConnection, checkStandConnectionDraft, saveStandConnection, standConnectionState } from "./stand-connections.mjs";
 import { souzChats } from "./souz-chat.mjs";
 import { polzaSearchAvailable, webSearchTool } from "./web-search.mjs";
@@ -54,13 +54,14 @@ class RequestError extends Error {
     this.detail = detail;
   }
 }
-async function souz(tester, path, method = "GET", body, timeout = 90000) {
+async function souz(tester, path, method = "GET", body, timeout = 90000, signal) {
   const headers = {"X-User-Id": tester.id, "X-Souz-Proxy-Auth": proxyToken};
   if (body) headers["Content-Type"] = "application/json";
+  const deadline = AbortSignal.timeout(timeout);
   const response = await fetch(backend + path, {method, headers,
-    body:body && JSON.stringify(body), signal:AbortSignal.timeout(timeout), redirect:"error"});
+    body:body && JSON.stringify(body), signal:signal ? AbortSignal.any([deadline, signal]) : deadline, redirect:"error"});
   if (response.status === 204) return null;
-  const data = await response.json();
+  const data = await readJson(response, 8 * 1024 * 1024);
   if (!response.ok) {
     if (response.status === 400 && data.error?.code === "invalid_request" &&
         ["/v1/bootstrap", "/v1/me/settings"].includes(path)) {
@@ -100,7 +101,7 @@ function respond(response, status, data) {
   response.end(JSON.stringify(data));
 }
 
-async function api(request, url) {
+async function api(request, url, signal) {
   const {pathname} = url;
   const method = request.method;
   if (pathname === "/api/testers") {
@@ -109,12 +110,13 @@ async function api(request, url) {
   }
   const tester = testers.get(url.searchParams.get("owner") || defaultTester.id);
   if (!tester) throw new RequestError(404, "unknown_tester");
+  const read = (path, timeout) => souz(tester, path, "GET", undefined, timeout, signal);
   if (pathname === "/api/stand-connections/check" && method === "POST")
-    return checkStandConnectionDraft(await requestJson(request), tester.id);
+    return checkStandConnectionDraft(await requestJson(request), tester.id, signal);
   const standConnection = pathname.match(/^\/api\/stand-connections(?:\/([a-f0-9-]{36})(\/check)?)?$/);
   if (standConnection) {
     const [, id, check] = standConnection;
-    if (check && method === "POST") return checkStandConnection(id);
+    if (check && method === "POST") return checkStandConnection(id, signal);
     if (method === "GET" && !id) return standConnectionState();
     if (!check && ((method === "POST" && !id) || (["PUT", "DELETE"].includes(method) && id))) {
       const body = method === "DELETE" ? undefined : await requestJson(request);
@@ -124,7 +126,7 @@ async function api(request, url) {
   }
   if (method === "GET" && pathname === "/api/bootstrap") {
     const [data, labels, polzaWebSearch] = await Promise.all([
-      souz(tester, "/v1/bootstrap"), activeStandModelLabels(), polzaSearchAvailable(),
+      read("/v1/bootstrap"), activeStandModelLabels(), polzaSearchAvailable(),
     ]);
     const models = data.capabilities.models;
     return {
@@ -139,17 +141,17 @@ async function api(request, url) {
     };
   }
   if (method === "GET" && pathname === "/api/provider-keys") {
-    const {items} = await souz(tester, "/v1/me/provider-keys");
+    const {items} = await read("/v1/me/provider-keys");
     return {providers:keyProviders, configured:items.filter(({configured}) => configured).map(({provider}) => provider)};
   }
   if (method === "GET" && pathname === "/api/settings") {
-    const {settings} = await souz(tester, "/v1/me/settings", "GET", undefined, 3000);
+    const {settings} = await read("/v1/me/settings", 3000);
     const {temperature, systemPrompt, enabledTools, mcp} = settings;
     return {temperature, systemPrompt, enabledTools,
       mcp: Object.entries(mcp ?? {}).map(([name, {enabled}]) => ({name, enabled}))};
   }
   if (method === "POST" && pathname === "/api/mcp/check") {
-    return souz(tester, "/v1/me/settings/mcp/check", "POST", await requestJson(request), 15000);
+    return souz(tester, "/v1/me/settings/mcp/check", "POST", await requestJson(request), 15000, signal);
   }
   const provider = pathname.match(/^\/api\/provider-keys\/([a-z_]+)$/)?.[1];
   if (keyProviders.includes(provider)) {
@@ -195,7 +197,7 @@ async function api(request, url) {
   const chat = pathname.match(/^\/api\/chats\/([0-9a-f-]{36})\/(messages|events|cancel-active|executions\/([0-9a-f-]{36}))$/);
   if (!chat || !uuid.test(chat[1])) throw new RequestError(404, "not_found");
   const path = "/v1/chats/" + chat[1] + "/" + chat[2];
-  if (method === "GET" && chat[3] && uuid.test(chat[3])) return souz(tester, path, "GET", undefined, 6000);
+  if (method === "GET" && chat[3] && uuid.test(chat[3])) return read(path, 6000);
   if (method === "GET" && (chat[2] === "events" || chat[2] === "messages")) {
     const cursor = url.searchParams.get("afterSeq");
     if (cursor !== null && !/^\d{1,16}$/.test(cursor)) throw new RequestError(400, "invalid_cursor");
@@ -204,14 +206,14 @@ async function api(request, url) {
     const paging = new URLSearchParams();
     if (cursor !== null) paging.set("afterSeq", cursor);
     if (limit !== null) paging.set("limit", limit);
-    const page = await souz(tester, path + (paging.size ? "?" + paging : ""));
+    const page = await read(path + (paging.size ? "?" + paging : ""), chat[2] === "events" ? 8000 : 30000);
     if (chat[2] === "messages") return page;
     const threadId = url.searchParams.get("threadId");
     let threadStatus;
     if (threadId !== null) {
       if (!uuid.test(threadId)) throw new RequestError(400, "invalid_thread");
-      threadStatus = await souz(tester, "/v1/chats/" + chat[1] + "/threads/" + threadId + "?clientType=backend",
-        "GET", undefined, 2500).catch(() => undefined);
+      threadStatus = await read("/v1/chats/" + chat[1] + "/threads/" + threadId + "?clientType=backend",
+        2500).catch(() => undefined);
       if (threadStatus?.alive) void chatSockets.resume(tester, chat[1], Math.min(Number(cursor), Number.MAX_SAFE_INTEGER),
         threadId, url.searchParams.get("webSearch") === "true")
         .catch(() => {});
@@ -254,7 +256,10 @@ const server = createServer(async (request, response) => {
     if (request.method !== "GET" && request.headers.origin !== origin)
       throw new RequestError(403, "local_origin_required");
     if (url.pathname.startsWith("/api/")) {
-      respond(response, 200, await api(request, url));
+      const controller = new AbortController();
+      response.once("close", () => controller.abort());
+      const data = await api(request, url, controller.signal);
+      if (!response.destroyed) respond(response, 200, data);
       return;
     }
     if (request.method !== "GET") throw new RequestError(405, "method_not_allowed");
@@ -270,9 +275,11 @@ const server = createServer(async (request, response) => {
     response.writeHead(200, {"Content-Type":mime[name.split(".").at(-1)]});
     response.end(file);
   } catch (error) {
+    if (response.destroyed) return;
     if (error instanceof RequestError) respond(response, error.status, {error:error.message, detail:error.detail});
     else if (error.code === "ENOENT") respond(response, 404, {error:"not_found"});
     else respond(response, 502, {error:"backend_unavailable"});
   }
 });
+
 server.listen(port, process.env.PANEL_HOST || "127.0.0.1", () => console.log("Local Souz panel ready on port " + port));
