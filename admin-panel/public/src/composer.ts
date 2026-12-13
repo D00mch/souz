@@ -81,7 +81,6 @@ function renderConversationOutcome(outcome:Outcome) {
 
 export function setComposerMode(manual:boolean, { showReply = true, canReply = true } = {}) {
   replyForm.dataset.mode = manual ? "chat" : "scenario";
-  element("#chat-status").hidden = !manual;
   if (manual) archiveCaption.hidden = true;
   replyInput.hidden = replySubmit.hidden = !showReply;
   replyInput.disabled = replySubmit.disabled = !canReply;

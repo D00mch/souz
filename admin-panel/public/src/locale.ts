@@ -135,6 +135,8 @@ const russian:Record<string,string> = {
   "Primary model": "Основная модель",
   "Unavailable models": "Недоступные модели",
   "Saved model “{model}” is unavailable.": "Сохранённая модель «{model}» недоступна.",
+  "Model “{model}” is unavailable. Start a new chat to choose another model.": "Модель «{model}» недоступна. Начни новый чат, чтобы выбрать другую модель.",
+  "Model “{model}” is unavailable. Return to the scenario to start a new run.": "Модель «{model}» недоступна. Вернись к сценарию, чтобы начать новый запуск.",
   Unavailable: "Недоступно",
   "No model is available to run this scenario.": "Нет доступной модели для запуска сценария.",
   None: "Не выбрано",

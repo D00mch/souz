@@ -9,7 +9,7 @@ import { setupConnections } from "./stand-connections.ts";
 import { renderAnalysis, statisticsView } from "./analysis.ts";
 
 export let liveBootstrap:Bootstrap|undefined;
-export let liveProblem = "";
+let liveProblem = "";
 let unavailableSavedModel:string|undefined;
 let renderLaunch:()=>void;
 let setReviewLanguage:(language:string)=>void;
@@ -153,11 +153,30 @@ function refreshSettingsControls() {
 export function selectedLiveModel() {
   if (!liveBootstrap) return "";
   const {models, settings} = liveBootstrap;
-  return models.some(({model}) => model === settings.defaultModel) ? settings.defaultModel : models[0]?.model ?? "";
+  return modelAvailable(settings.defaultModel) ? settings.defaultModel : models[0]?.model ?? "";
 }
 
-export function canLaunchLive() {
-  return !!liveBootstrap?.models.length && !changingKey && !savingPreferences;
+function modelAvailable(model:string) {
+  return !!liveBootstrap?.models.some(entry => entry.model === model);
+}
+
+export function canLaunchLive(model:string) {
+  return modelAvailable(model) && !changingKey && !savingPreferences;
+}
+
+export function renderModelNotice(notice:HTMLElement, mode:"chat"|"scenario", model:string|undefined, busy:boolean) {
+  let message = "";
+  if (!busy && liveBootstrap && model && !modelAvailable(model)) {
+    const label = mode === "chat"
+      ? "Model “{model}” is unavailable. Start a new chat to choose another model."
+      : "Model “{model}” is unavailable. Return to the scenario to start a new run.";
+    message = t(label).replace("{model}", () => modelLabel(model));
+  } else if (!busy && liveProblem) {
+    message = t(liveProblem === "Unavailable" && mode === "scenario"
+      ? "No model is available to run this scenario." : liveProblem);
+  }
+  notice.hidden = !message;
+  if (notice.textContent !== message) notice.textContent = message;
 }
 
 function updateLiveBootstrap(bootstrap:Bootstrap) {
@@ -181,7 +200,7 @@ function updateLiveBootstrap(bootstrap:Bootstrap) {
     group.append(...bootstrap.unavailableModels.map((model) => new Option(model, model)));
     modelPicker.append(group);
   }
-  modelPicker.value = draftModel && bootstrap.models.some(({model}) => model === draftModel) ? draftModel : selectedLiveModel();
+  modelPicker.value = draftModel && modelAvailable(draftModel) ? draftModel : selectedLiveModel();
   if (!prior) {
     settingsForms.forEach(showPreferences);
     mcpList.replaceChildren();

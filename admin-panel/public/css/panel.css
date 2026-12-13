@@ -248,15 +248,6 @@ button.primary:where(:enabled):hover {
 #conversation-heading {
   margin-bottom: 8px;
 }
-.conversation-status:empty {
-  display: none;
-}
-.conversation-status {
-  overflow-wrap: anywhere;
-  color: var(--soft);
-  font-size: 0.82rem;
-  margin-top: 6px;
-}
 #stop-run {
   color: var(--red);
 }

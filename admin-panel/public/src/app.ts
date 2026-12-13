@@ -8,7 +8,7 @@ import { settingsView, savedInterfaceLanguage, saveInterfaceLanguage } from "./w
 import { t, language, applyLanguage, scenarioName, runName } from "./locale.ts";
 import { applyTheme, setupTheme } from "./theme.ts";
 import { setupGuide } from "./onboarding.ts";
-import { liveBootstrap, liveProblem, panelWebSearchEnabled, renderLiveSettingsLabels, selectedLiveModel, canLaunchLive, savePanelTheme, setupSettings, loadSettings } from "./souz-client.ts";
+import { liveBootstrap, renderModelNotice, panelWebSearchEnabled, renderLiveSettingsLabels, selectedLiveModel, canLaunchLive, savePanelTheme, setupSettings, loadSettings } from "./souz-client.ts";
 import { scenarioOpening, proposedTurn, scriptedReply } from "./scenarios.ts";
 import { renderAnalysis, statisticsView } from "./analysis.ts";
 import { renderHistory, historyView, runStamp, setupHistory } from "./history.ts";
@@ -165,7 +165,7 @@ function renderLaunch() {
   const key = selectedScenario;
   const latest = reviewRuns.get(key);
   const busy = !!latest && !isTerminal(latest);
-  const unavailable = !canLaunchLive();
+  const unavailable = !canLaunchLive(openedRecord?.model ?? selectedLiveModel());
   const run = openedRecord || latest;
   const focused = document.activeElement;
   launchButton.disabled = busy || !!openedRecord || unavailable;
@@ -186,10 +186,7 @@ function renderLaunch() {
   autoReplies.setAttribute("aria-pressed", String(busy ? latest.autoReply : preferAutoReplies));
   renderConversation(run);
   renderRunInspector(run);
-  const problem = !busy ? liveProblem : "";
-  const status = t(problem === "Unavailable" ? "No model is available to run this scenario." : problem);
-  launchStatus.hidden = !status;
-  if (launchStatus.textContent !== status) launchStatus.textContent = status;
+  renderModelNotice(launchStatus, "scenario", openedRecord?.model, busy && !openedRecord);
 }
 
 function setReviewLanguage(next:string) {
@@ -283,7 +280,8 @@ replyForm.onsubmit = (e) => {
 
 function launchRun(source?:ScenarioRun) {
   const key = selectedScenario;
-  if (!liveBootstrap || !canLaunchLive()) return;
+  const model = source?.model ?? selectedLiveModel();
+  if (!liveBootstrap || !canLaunchLive(model)) return;
   const prior = reviewRuns.get(key);
   if (prior && !isTerminal(prior)) return;
   const started = Date.now();
@@ -292,7 +290,7 @@ function launchRun(source?:ScenarioRun) {
   const run:ScenarioRun = {
     key, state:"running",
     id: crypto.randomUUID(),
-    model: source?.model ?? selectedLiveModel(),
+    model,
     liveOptions: {locale, timeZone},
     owner: liveOwner,
     ownerLabel: liveBootstrap.user.label,

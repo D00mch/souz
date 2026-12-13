@@ -6,7 +6,7 @@ import { loadExecutionDetails, restoreChatExecutions } from "./executions.ts";
 import { chatPages } from "./pages.ts";
 import { setupWorkspacePicker } from "./workspace-picker.ts";
 import { t, modelLabel } from "./locale.ts";
-import { liveBootstrap, liveProblem, modelAvailabilityLabel, selectedLiveModel, canLaunchLive } from "./souz-client.ts";
+import { liveBootstrap, renderModelNotice, modelAvailabilityLabel, selectedLiveModel, canLaunchLive } from "./souz-client.ts";
 import { renderHistory, historyView, historyStatus } from "./history.ts";
 import { fitReply, replyInput, replySubmit, stopButton, setComposerMode, renderMessages } from "./composer.ts";
 import { renderRunInspector, metrics, inspectedRun, detailButton } from "./inspector.ts";
@@ -182,8 +182,7 @@ export function renderManualChat() {
   updateNewChatButton();
   stopButton.hidden = !running;
   stopButton.disabled = !!run?.stopRequested;
-  const status = t(running || isTerminal(run) ? "" : liveProblem);
-  if (chatStatus.textContent !== status) chatStatus.textContent = status;
+  renderModelNotice(chatStatus, "chat", run?.model, running);
 
   element("#conversation-heading").textContent = t("Conversation");
   renderMessages(run ?? {messages:[]});
@@ -194,16 +193,14 @@ export function renderManualChat() {
     replyInput.setCustomValidity("");
   }
   if (replyInput.value !== manualDraft) replyInput.value = manualDraft;
-  replySubmit.disabled = running || !model || !canLaunchLive() ||
-    !available.some((entry) => entry.model === model);
+  replySubmit.disabled = running || !canLaunchLive(model);
   fitReply();
   renderRunInspector(run);
 }
 
 export function sendManualMessage(content:string, recordStep:(run:Run)=>void) {
   const model = chatModel.value;
-  if (!liveBootstrap || manualChat?.state === "running" || !canLaunchLive() ||
-      !liveBootstrap.models.some((entry) => entry.model === model)) return;
+  if (!liveBootstrap || manualChat?.state === "running" || !canLaunchLive(model)) return;
   if (!manualChat) {
     const {locale, timeZone} = liveBootstrap.settings;
     manualChat = {
