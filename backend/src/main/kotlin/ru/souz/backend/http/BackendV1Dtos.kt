@@ -1,5 +1,6 @@
 package ru.souz.backend.http
 
+import com.fasterxml.jackson.annotation.JsonInclude
 import ru.souz.backend.chat.model.Chat
 import ru.souz.backend.chat.model.ChatMessage
 import ru.souz.backend.chat.service.ChatSummary
@@ -60,6 +61,8 @@ data class BackendV1McpServerDto(
     val enabled: Boolean = true,
     val description: String = "",
     val url: String? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val authProfile: String? = null,
 )
 
 internal data class BackendV1OnboardingCompleteRequest(
@@ -264,7 +267,7 @@ internal fun ResolvedUserSettings.toDto(): BackendV1SettingsDto = with(effective
         interfaceLanguage = interfaceLanguage,
         requestTimeoutMillis = requestTimeoutMillis,
         useFewShotExamples = useFewShotExamples,
-        mcp = mcp.mapValues { (_, server) -> BackendV1McpServerDto(server.enabled, server.description, server.url) },
+        mcp = mcp.mapValues { (_, server) -> BackendV1McpServerDto(server.enabled, server.description, server.url, server.authProfile) },
     )
 }
 

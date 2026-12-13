@@ -82,7 +82,6 @@ internal fun BackendConfigSource.loadNamedModels(): NamedLlmConfig {
             target.fieldsOnly("model")
             val id = target.text("model")
             val builtin = if (id in models) null else requireNotNull(findLLMModel(id)) { "Unknown routing.$name model $id." }
-            // A routed call sends the model name as is, so the custom selector would never reach OPENAI_MODEL.
             require(builtin != LLMModel.OpenAICompatibleCustom) { "routing.$name cannot use $id; name a configured model instead." }
             return RoutedModel(builtin?.alias ?: id, builtin?.provider ?: LlmProvider.OPENAI)
         }

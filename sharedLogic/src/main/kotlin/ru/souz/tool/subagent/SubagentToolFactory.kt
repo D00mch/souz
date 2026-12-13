@@ -37,6 +37,7 @@ class SubagentToolFactory(
     private val configuredModels: Map<String, LlmProvider> = emptyMap(),
     private val commandToolNamesProvider: (AgentToolCatalog) -> Set<String> = { emptySet() },
     private val commandInstructions: String = "",
+    private val narrationInstructions: String? = null,
 ) {
     fun create(parentSettings: AgentSettings): SubagentTool {
         val models = configuredModels + (parentSettings.model to parentSettings.provider)
@@ -118,6 +119,7 @@ class SubagentToolFactory(
     private fun systemPrompt(bundles: Collection<SkillBundle>, commandTools: List<LLMToolSetup>): String = buildString {
         append("Complete the delegated task using only the supplied context and selected tools. ")
         append("Return a final answer to the parent agent. You cannot delegate to another agent.")
+        narrationInstructions?.let { append("\n\n").append(it) }
         if (commandTools.isNotEmpty()) {
             append("\nSelected tool-backed Skills follow. Use RunSkillCommand with their exact skillId and arguments matching inputSchema.\n")
             append(commandInstructions)

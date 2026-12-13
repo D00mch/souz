@@ -68,7 +68,12 @@ internal class BackendConversationRuntime(
             context = seedContext.copy(
                 inputAttachments = request.attachments,
                 replyAttachments = previousSelection,
-                settings = seedContext.settings.copy(reasoningEffort = request.reasoningEffort, routing = request.routing),
+                settings = seedContext.settings.copy(
+                    // On classifier failure, a provider model ID could match the simple route's public selector.
+                    model = if (request.routing == null) seedContext.settings.model else request.model,
+                    reasoningEffort = request.reasoningEffort,
+                    routing = request.routing,
+                ),
             ),
             input = request.prompt,
             eventSink = eventSink,

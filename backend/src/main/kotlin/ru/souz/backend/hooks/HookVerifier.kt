@@ -21,6 +21,7 @@ internal data class HookRequest(
     val path: String,
     val headers: Map<String, List<String>>,
     val body: ByteArray,
+    val files: List<Pair<String, ByteArray>> = emptyList(),
 )
 
 internal data class VerifiedHookEvent(val payload: String, val eventId: String)

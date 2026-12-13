@@ -137,7 +137,7 @@ class McpSafetyTest {
     }
 
     @Test
-    fun `execution budgets span servers and failed loads retain the previous snapshot`() = runBlocking {
+    fun `execution budgets count visible tools and failed loads retain the previous snapshot`() = runBlocking {
         for ((pages, descriptionSize) in listOf(3 to 1_000, 15 to 0)) {
             val server = McpTestServer { request ->
                 val page = request.path("params").path("cursor").asInt()
@@ -149,12 +149,20 @@ class McpSafetyTest {
                     }
                 }
             }
-            server.withCatalog("first", "second") { catalog ->
+            val policy = object : McpToolPolicy {
+                override fun visibleTool(tool: McpToolDefinition) = tool.takeIf { it.name == "tool0_0" }
+                override fun callArguments(arguments: Map<String, Any?>) = arguments
+            }
+            server.withCatalog("first", "second", "filtered", connectionFor = { serverConfig ->
+                McpConnection(toolPolicy = policy.takeIf { serverConfig.id == "filtered" })
+            }) { catalog ->
                 assertEquals(pages * 400, catalog.load("first").size)
                 val snapshot = catalog.catalog
                 assertFailsWith<IllegalStateException> { catalog.load("second") }
                 assertSame(snapshot, catalog.catalog)
                 assertEquals(pages * 400, catalog.loadedTools.size)
+                assertEquals(McpToolCatalog.toolId("filtered", "tool0_0"), catalog.load("filtered").single().skillId)
+                assertEquals(pages * 400 + 1, catalog.loadedTools.size)
             }
         }
     }

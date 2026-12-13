@@ -14,6 +14,8 @@ import io.ktor.websocket.Frame
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
+import ru.souz.backend.toolcall.model.ToolCallStatus
+import ru.souz.backend.toolcall.repository.ToolCallContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -187,6 +189,17 @@ class BackendSubagentE2eTest {
                     val terminal = readJson(session)
                     assertEquals("thread.completed", terminal["type"].asText())
                     assertEquals("parent and $survivor finished", terminal["payload"]["response"].asText())
+                    val audits = backend.toolCallRepository.listByExecution(ToolCallContext(owner, chat, thread, ""))
+                        .filter { it.name == "RunSkillCommand" }
+                    // All three models supplied the same provider call ID.
+                    assertEquals(3, audits.size)
+                    assertEquals(ToolCallStatus.SUCCEEDED, audits.single { it.toolCallId == "e2e-runskillcommand" }.status)
+                    for ((task, id) in listOf("first" to firstId, "second" to secondId)) {
+                        val audit = audits.single { it.toolCallId.startsWith("$id:") }
+                        assertEquals(task, json.readTree(audit.argumentsJson)["arguments"]["question"].asText())
+                        assertEquals(if (task == survivor) ToolCallStatus.SUCCEEDED else ToolCallStatus.FAILED, audit.status)
+                        assertTrue(audit.finishedAt != null)
+                    }
                 }
             }
         }
@@ -265,7 +278,7 @@ class BackendSubagentE2eTest {
     }
 
     @Test
-    fun `both sockets deliver parent progress before child tools without replay or child text`() {
+    fun `both sockets respect progress visibility for parent and child without replay`() = listOf(true, false).forEach { intermediate ->
         val releaseChild = CompletableDeferred<Unit>()
         val blocks = listOf("Let me check.", "Another detail.", "Let me check.")
         val task = "Ask the user for a genre and report it."
@@ -278,9 +291,9 @@ class BackendSubagentE2eTest {
                     request.functions.map { it.name } == listOf("RunSkillCommand") -> {
                         releaseChild.await()
                         if (result != null) reply(request, "private child answer: Horror")
-                        else toolCallReply(request, "RunSkillCommand", mapOf("skillId" to "user.ask", "arguments" to mapOf("question" to "Which genre?"))).let { response ->
-                            response.copy(choices = response.choices.map { it.copy(message = it.message.copy(content = "private child progress")) })
-                        }
+                        else toolCallReply(request, "RunSkillCommand", mapOf(
+                            "skillId" to "user.ask", "arguments" to mapOf("question" to "Which genre?"),
+                        ), progress = listOf("child progress"))
                     }
                     result?.name == "SpawnSubagent" -> waitForChild(request, result.content)
                     result?.name == "WaitSubagent" -> reply(request, "parent final answer")
@@ -292,7 +305,7 @@ class BackendSubagentE2eTest {
             val chatId = createPublicChat(userId, tools = clientToolsJson("user.ask"))
             client.patch(BackendHttpRoutes.SETTINGS) {
                 trusted(userId)
-                jsonBody("""{"streamingMessages":true,"narrateSteps":true,"systemPrompt":"custom base"}""")
+                jsonBody("""{"streamingMessages":true,"narrateSteps":true,"intermediateMessages":$intermediate,"systemPrompt":"custom base"}""")
             }
             withPublicSocket(chatId) { session -> withMultiChatSocket { observer ->
                 try {
@@ -305,7 +318,9 @@ class BackendSubagentE2eTest {
                     val threadId = ack["thread"]["id"].asText()
                     // The tool has started before either subscriber reads or acknowledges progress.
                     llm.awaitPrompt(task)
-                    for (socket in listOf(session, observer)) for ((index, content) in blocks.withIndex()) {
+                    releaseChild.complete(Unit)
+                    val expectedBlocks = if (intermediate) blocks + "child progress" else emptyList()
+                    for (socket in listOf(session, observer)) for ((index, content) in expectedBlocks.withIndex()) {
                         var event = readJson(socket, includeProgress = true)
                         // A waiting phrase may have won the race against the first narration block.
                         if (index == 0 && event["payload"]["content"].asText() != content) {
@@ -319,7 +334,6 @@ class BackendSubagentE2eTest {
                         assertTrue(event["seq"].isNull)
                         assertEquals(json.createObjectNode().put("content", content), event["payload"])
                     }
-                    releaseChild.complete(Unit)
                     val started = readJson(session, includeProgress = true)
                     assertEquals(started, readJson(observer, includeProgress = true))
                     val payload = started["payload"]
@@ -350,16 +364,17 @@ class BackendSubagentE2eTest {
             assertEquals(5, llm.requests.size)
             val system = llm.requests.first().messages.first().content
             assertTrue("custom base" in system)
-            assertTrue("Перед каждым вызовом инструментов" in system)
+            assertEquals(intermediate, "Перед каждым вызовом инструментов" in system)
             assertTrue(MEMORY_MUTATION_NOTICE in system)
             val childRequests = llm.requests.filter { it.functions.map { tool -> tool.name } == listOf("RunSkillCommand") }
             assertEquals(2, childRequests.size)
+            assertEquals(intermediate, "Перед каждым вызовом инструментов" in childRequests.first().messages.first().content)
             assertTrue("# Ask the user" in childRequests.first().messages.first().content)
             assertEquals(2, childRequests.first().messages.size)
             assertFalse(childRequests.first().messages.any { "delegate the question" in it.content || "<skill_inventory>" in it.content })
             val parentResult = llm.requests.last().messages.single { it.name == "WaitSubagent" }
             assertEquals("private child answer: Horror", json.readTree(parentResult.content)["result"].asText())
-            assertTrue("private child progress" in llm.streamedChunks)
+            assertTrue("child progress" in llm.streamedChunks)
             assertTrue("private child answer: Horror" in llm.streamedChunks)
             val messages = client.get(BackendHttpRoutes.chatMessages(chatId)) { trusted(userId) }.jsonBody()["items"]
             assertEquals(listOf("delegate the question", "parent final answer", "passive context"), messages.map { it["content"].asText() })

@@ -16,5 +16,9 @@ internal fun attachmentName(raw: String): String = raw.substringAfterLast('/').s
 internal fun attachmentMime(bytes: ByteArray, name: String): String {
     val detected = tika.detect(bytes)
     // A filename may refine text, but cannot disguise binary content as a document.
-    return if (detected == "text/plain" && name.endsWith(".md", ignoreCase = true)) "text/markdown" else detected
+    return when {
+        detected == "application/ogg" && hasOpusHeader(bytes) -> "audio/ogg"
+        detected == "text/plain" && name.endsWith(".md", ignoreCase = true) -> "text/markdown"
+        else -> detected
+    }
 }

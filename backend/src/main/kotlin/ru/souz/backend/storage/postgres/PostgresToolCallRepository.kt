@@ -1,8 +1,16 @@
 package ru.souz.backend.storage.postgres
 
+import java.sql.Connection
 import java.time.Instant
 import java.util.UUID
 import javax.sql.DataSource
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import ru.souz.backend.events.model.AgentEvent
+import ru.souz.backend.events.model.AgentEventType
+import ru.souz.backend.events.model.ToolCallStartedPayload
 import ru.souz.backend.toolcall.model.ToolCall
 import ru.souz.backend.toolcall.repository.ToolCallContext
 import ru.souz.backend.toolcall.repository.ToolCallRepository
@@ -11,15 +19,36 @@ class PostgresToolCallRepository(
     private val dataSource: DataSource,
 ) : ToolCallRepository {
     override suspend fun started(
-        context: ToolCallContext,
-        name: String,
-        argumentsPreview: String,
+        userId: String,
+        chatId: UUID,
+        executionId: UUID,
+        start: ToolCallStartedPayload,
+        includeEvent: Boolean,
         startedAt: Instant,
-    ): ToolCall = dataSource.write { connection ->
-        val chatId = context.chatId.toUuid()
-        val executionId = context.executionId.toUuid()
-        connection.lockChat(context.userId, chatId)
-        connection.prepareStatement(
+    ): AgentEvent? {
+        val caller = currentCoroutineContext()
+        // A cancellation racing the JDBC commit must still let the executor observe the start and close it.
+        return withContext(NonCancellable) {
+            dataSource.write { connection ->
+                caller.ensureActive()
+                connection.lockChat(userId, chatId)
+                caller.ensureActive()
+                connection.recordStart(userId, chatId, executionId, start, startedAt)
+                if (includeEvent) connection.insertAgentEvent(
+                    userId, chatId, executionId, AgentEventType.TOOL_CALL_STARTED, start, UUID.randomUUID(), startedAt,
+                ) else null
+            }
+        }
+    }
+
+    private fun Connection.recordStart(
+        userId: String,
+        chatId: UUID,
+        executionId: UUID,
+        start: ToolCallStartedPayload,
+        startedAt: Instant,
+    ) {
+        prepareStatement(
             """
             insert into tool_calls(
               user_id, chat_id, execution_id, tool_call_id, name, target, device_id, status,
@@ -43,15 +72,15 @@ class PostgresToolCallRepository(
                 duration_ms = excluded.duration_ms
             """.trimIndent()
         ).use { statement ->
-            statement.setString(1, context.userId)
+            statement.setString(1, userId)
             statement.setObject(2, chatId)
             statement.setObject(3, executionId)
-            statement.setString(4, context.toolCallId)
-            statement.setString(5, name)
+            statement.setString(4, start.toolCallId)
+            statement.setString(5, start.name)
             statement.setString(6, "souz")
             statement.setString(7, null)
             statement.setString(8, "running")
-            statement.setJson(9, argumentsPreview)
+            statement.setJson(9, postgresStorageMapper.writeValueAsString(start.argumentsPreview))
             statement.setJson(10, null)
             statement.setJson(11, null)
             statement.setInstant(12, null)
@@ -62,8 +91,6 @@ class PostgresToolCallRepository(
             statement.setObject(17, null)
             statement.executeUpdate()
         }
-        connection.getToolCall(context, chatId, executionId)
-            ?: error("Tool call disappeared after starting: ${context.toolCallId}")
     }
 
     override suspend fun finished(

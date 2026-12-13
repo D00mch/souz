@@ -3,6 +3,7 @@ package ru.souz.agent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import ru.souz.agent.runtime.AgentRuntimeEvent
 import ru.souz.agent.runtime.AgentRuntimeEventSink
 import ru.souz.agent.runtime.SubagentTasks
 import ru.souz.agent.state.AgentContext
@@ -82,16 +83,17 @@ class SubagentTool(
             }
             val tasks = SubagentTasks.current()
             val setup = prepare(input, meta)
-            val childContext = AgentContext(
-                input = input.task,
-                settings = setup.settings,
-                history = emptyList(),
-                activeTools = setup.settings.tools.byName.values.map { it.fn },
-                systemPrompt = setup.systemPrompt,
-                toolInvocationMeta = meta,
-                runtimeEventSink = AgentRuntimeEventSink.NONE,
-            )
-            val id = tasks.spawn {
+            val id = tasks.spawn { childId ->
+                val childContext = AgentContext(
+                    input = input.task,
+                    settings = setup.settings,
+                    history = emptyList(),
+                    activeTools = setup.settings.tools.byName.values.map { it.fn },
+                    systemPrompt = setup.systemPrompt,
+                    toolInvocationMeta = meta,
+                    runtimeEventSink = tasks.events.forSubagent(),
+                    subagentId = childId,
+                )
                 try {
                     val result = createAgent(input.maxTurns).execute(childContext)
                     currentCoroutineContext().ensureActive()
@@ -136,6 +138,18 @@ class SubagentTool(
         private const val MAX_REPORTED_TOOL_CALLS = 8
         private const val MAX_TOOL_RESULT_CHARS = 1024
         private const val MAX_TOOL_ID_CHARS = 256
+    }
+}
+
+private fun AgentRuntimeEventSink.forSubagent(): AgentRuntimeEventSink {
+    if (this === AgentRuntimeEventSink.NONE) return this
+    return AgentRuntimeEventSink { event ->
+        when (event) {
+            is AgentRuntimeEvent.AssistantMessage, is AgentRuntimeEvent.ToolCallStarted,
+            is AgentRuntimeEvent.ToolCallFinished, is AgentRuntimeEvent.ToolCallFailed -> emit(event)
+            is AgentRuntimeEvent.InitialWait, is AgentRuntimeEvent.LlmMessageDelta,
+            is AgentRuntimeEvent.MemoryPromptAugmented, is AgentRuntimeEvent.ChoiceRequested -> Unit
+        }
     }
 }
 

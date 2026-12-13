@@ -40,6 +40,8 @@ class McpNetworkPolicy(
                 .map(String::trim).filter(String::isNotEmpty).toSet()
         )
 
+        fun normalizedEndpoint(url: String): String = parseEndpoint(url).toString()
+
         private fun normalizeHost(host: String): String = host.lowercase().removeSuffix(".")
 
         private fun parseEndpoint(url: String): HttpUrl {

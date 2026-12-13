@@ -3,7 +3,7 @@ FROM node:22-bookworm
 LABEL ru.souz.runtime-sandbox.fixture="paper-summarize-academic"
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends bash coreutils findutils python3 ca-certificates \
+    && apt-get install -y --no-install-recommends bash coreutils findutils ffmpeg python3 ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 COPY docker/entrypoint.sh /usr/local/bin/souz-runtime-entrypoint

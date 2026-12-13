@@ -78,6 +78,12 @@ class BackendSettingsProvider(
                 "CONTEXT_SIZE must be an integer of at least 24000 tokens."
             }
         } ?: 125_000
+    override val summarizationMaxOutputTokens: Int =
+        source.value(SUMMARIZATION_MAX_OUTPUT_TOKENS, SUMMARIZATION_MAX_OUTPUT_TOKENS)?.let { value ->
+            requireNotNull(value.trim().toIntOrNull()?.takeIf { it > 0 }) {
+                "$SUMMARIZATION_MAX_OUTPUT_TOKENS must be a positive integer."
+            }
+        } ?: super.summarizationMaxOutputTokens
     override var temperature: Float = configured(TEMPERATURE)?.toFloatOrNull() ?: 0.7f
     override var forbiddenFolders: List<String> = configured(FORBIDDEN_FOLDERS)
         ?.lines()
@@ -185,6 +191,7 @@ class BackendSettingsProvider(
         const val ACTIVE_AGENT_ID = "ACTIVE_AGENT_ID"
         const val GIGA_MODEL = "GIGA_MODEL"
         const val REQUEST_TIMEOUT_MILLIS = "REQUEST_TIMEOUT_MILLIS"
+        const val SUMMARIZATION_MAX_OUTPUT_TOKENS = "SUMMARIZATION_MAX_OUTPUT_TOKENS"
         const val CONTEXT_SIZE = "CONTEXT_SIZE"
         const val SUBAGENT_TASK_TIMEOUT_MS = "SUBAGENT_TASK_TIMEOUT_MS"
         const val TEMPERATURE = "TEMPERATURE"

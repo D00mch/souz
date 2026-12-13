@@ -10,6 +10,8 @@ Authorize before admitting a receipt or initializing agent, Skill, or OAuth work
 
 Serialize deduplication and quota checks per owner. Count active receipts against the hook queue limit and new receipts against the owner's UTC daily limit. Commit each new receipt with its hidden chat before acknowledging. Duplicates reuse the existing receipt and chat. Use the receipt ID as the execution ID and the sole basis for hook recovery and budgets. [Receipt and quota transactions](../src/main/kotlin/ru/souz/backend/hooks/HookStore.kt)
 
+For Bearer multipart, check the receipt and quota before uploading. Repeat admission under the owner lock and validate file ownership and availability in the receipt transaction. Store file references in part order so dispatch and recovery use the same [attachment path](attachments.md). An accepted retry returns its receipt even after file expiry. Files saved before a rejected admission follow normal storage retention.
+
 ## Execution and recovery
 
 Scheduled tasks use the internal trigger. `HookStore` saves their admission receipts in `scheduled_hook_receipts`, keyed by execution ID. The job worker owns retries and uses scheduled-task quotas and capacity. Webhook recovery, receipt lookup, and quotas apply only to workspace webhooks. [Scheduled tasks](scheduled-tasks.md)
@@ -18,8 +20,8 @@ Run hooks in one backend process and serialize dispatch per hook. Check the save
 
 Recovery resumes pending receipts and preserves `waiting_option`. Fail interrupted receipt-linked work without replaying uncertain effects. Persist or repair the terminal event before finishing its receipt, including when the execution state is already terminal. [Execution finalization](../src/main/kotlin/ru/souz/backend/execution/service/AgentExecutionService.kt) · [Recovery scope](distributed-backend-boundary.md)
 
-Apply hook provider quotas to webhook receipt executions. Acquire provider capacity before reserving an attempt and hold it through the full call, including stream collection. Reserve the per-event and per-owner UTC daily budgets together before each attempt, including retries, nested tools, and continuations. If either quota rejects the reservation, charge neither. Preserve lower request output limits when applying the hook cap. [Provider budget](../src/main/kotlin/ru/souz/backend/hooks/HookLlmBudget.kt)
+Apply hook provider quotas to webhook receipt executions. Acquire provider capacity before reserving an attempt and hold it through the full call, including stream collection. Reserve the per-event and per-owner UTC daily budgets together before each attempt, including retries, nested tools, and continuations. If either quota rejects the reservation, charge neither. Bound the serialized control JSON and the combined size of inline PNG, JPEG and WebP data URLs separately. Preserve lower request output limits when applying the hook cap. [Provider budget](../src/main/kotlin/ru/souz/backend/hooks/HookLlmBudget.kt)
 
 ## Verification
 
-For runtime changes, run `./gradlew :backend:test --tests '*HookVerifierTest' --tests '*BackendHooksE2eTest'` with local Python and Docker. Run the backend suite for lifecycle or provider integration changes.
+For runtime changes, run `./gradlew :backend:test --tests '*HookVerifierTest' --tests '*BackendHooksE2eTest' --tests '*BackendExecutionLlmChatApiTest'` with local Python and Docker. Run the backend suite for lifecycle or provider integration changes.

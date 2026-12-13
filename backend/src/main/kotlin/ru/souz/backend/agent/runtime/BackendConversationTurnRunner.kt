@@ -1,6 +1,7 @@
 package ru.souz.backend.agent.runtime
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.coroutineScope
 import java.util.UUID
 import ru.souz.agent.runtime.AgentRuntimeEventSink
 import ru.souz.agent.spi.RoutedModel
@@ -70,11 +71,11 @@ internal class BackendConversationRuntimeTurnRunner(
         eventSink: AgentRuntimeEventSink,
         initialUsage: LLMResponse.Usage,
         binding: PluginExecutionBinding?,
-    ): BackendConversationTurnOutcome {
-        val runtime = runtimeFactory.create(conversationKey, request, initialUsage, binding)
+    ): BackendConversationTurnOutcome = coroutineScope {
+        val runtime = runtimeFactory.create(conversationKey, request, initialUsage, binding, executionScope = this)
         val threadId = request.executionId?.let { raw -> runCatching { UUID.fromString(raw) }.getOrNull() }
         if (threadId != null) clientThreadRegistry?.attach(threadId, runtime)
-        return try {
+        try {
             val execution = runtime.execute(
                 request = request,
                 eventSink = eventSink,

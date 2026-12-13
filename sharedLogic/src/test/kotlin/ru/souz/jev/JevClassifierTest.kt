@@ -90,50 +90,57 @@ class JevClassifierTest {
     @Test
     fun `complexity requires confident tool free answers with bounded reference history`() = runTest {
         var simple = 0.0
-        val capabilities = mapOf("application.action" to "Read or change application state")
+        var needsCapability = 0.1
+        val mixed = "Explain what a calendar is and add a meeting tomorrow."
+        val capabilities = mapOf("calendar.create" to "Create calendar events")
         val bounded = request.copy(messages = listOf(LLMRequest.Message(LLMMessageRole.user, "too old")) +
-            List(4) { LLMRequest.Message(LLMMessageRole.assistant, "x".repeat(5000)) } + request.messages)
+            List(4) { LLMRequest.Message(LLMMessageRole.assistant, "x".repeat(5000)) } + request.messages.dropLast(1) +
+            LLMRequest.Message(LLMMessageRole.user, mixed))
         val engine = MockEngine { httpRequest ->
             val payload = restJsonMapper.readTree(httpRequest.body.toByteArray())
             val state = payload["state"]
-            assertEquals("user: Check my calendar and email the agenda", state["current_request"].asText())
+            assertEquals("user: $mixed", state["current_request"].asText())
             assertEquals(restJsonMapper.valueToTree<JsonNode>(capabilities), state["available_capabilities"])
             val previous = state["previous_dialogue"].asText()
             assertEquals(9, previous.lines().size)
             assertTrue(previous.contains("ListEvents {}"))
             assertTrue(previous.contains("private tool result"))
-            for (excluded in listOf("too old", "LLM formatting instructions", "email the agenda", "x".repeat(4001))) {
+            for (excluded in listOf("too old", "LLM formatting instructions", mixed, "x".repeat(4001))) {
                 assertFalse(previous.contains(excluded))
             }
             assertEquals("noul", payload["questions"]["simple"]["type"].asText())
-            respond("""{"answers":{"simple":{"type":"noul","noul":$simple}}}""")
+            assertEquals("noul", payload["questions"]["needs_capability"]["type"].asText())
+            respond("""{"answers":{"simple":{"type":"noul","noul":$simple},"needs_capability":{"type":"noul","noul":$needsCapability}}}""")
         }
         HttpClient(engine) { providerHttpClientDefaults() }.use { http ->
             val classifier = JevClassifier(JevClient(http, "test-token"))
             assertEquals(listOf(true, false, false), listOf(0.89, 0.9, 1.0).map {
                 simple = it; classifier.classify(bounded, capabilities).complex
             })
+            needsCapability = 0.11
+            assertTrue(classifier.classify(bounded, capabilities).complex)
             val attached = request.copy(messages = listOf(request.messages.last().copy(attachments = listOf("file-id"))))
             assertTrue(classifier.classify(attached, capabilities).complex)
-            assertEquals(3, engine.requestHistory.size)
+            assertEquals(4, engine.requestHistory.size)
         }
     }
 
     @Test
     fun `routing preserves its verdict while waiting categories require a valid confident choice`() = runTest {
         var simple = 0.2
+        var needsCapability = 0.02
         var choice = ""
         val categories = mapOf("travel" to "Trips.", "weather" to "Weather.")
         val engine = MockEngine { httpRequest ->
             val questions = restJsonMapper.readTree(httpRequest.body.toByteArray())["questions"]
-            assertEquals(2, questions.size())
+            assertEquals(3, questions.size())
             assertEquals("noul", questions["simple"]["type"].asText())
             assertEquals("choice", questions["choice"]["type"].asText())
             assertEquals(
                 restJsonMapper.valueToTree<JsonNode>(categories + ("other" to "None of the other options fits.")),
                 questions["choice"]["criteria"],
             )
-            respond("""{"answers":{"simple":{"type":"noul","noul":$simple},"choice":$choice}}""")
+            respond("""{"answers":{"simple":{"type":"noul","noul":$simple},"needs_capability":{"type":"noul","noul":$needsCapability},"choice":$choice}}""")
         }
         HttpClient(engine) { providerHttpClientDefaults() }.use { http ->
             val client = JevClient(http, "test-token")
@@ -153,6 +160,11 @@ class JevClassifierTest {
                 val classifier = JevClassifier(client, waitCategories = categories, waitCategoryThreshold = threshold)
                 assertEquals(TaskClassification(simple < 0.9, expected), classifier.classify(request, emptyMap()), answer)
             }
+            needsCapability = 0.95
+            simple = 0.99
+            choice = cases.first().first
+            assertEquals(TaskClassification(true, "travel"), JevClassifier(client, waitCategories = categories)
+                .classify(request, mapOf("email.send" to "Send email")))
             simple = -1.0
             assertFailsWith<IllegalStateException> {
                 JevClassifier(client, waitCategories = categories).classify(request, emptyMap())
@@ -166,7 +178,7 @@ class JevClassifierTest {
         val engine = MockEngine { httpRequest ->
             val state = restJsonMapper.readTree(httpRequest.body.toByteArray())["state"]
             assertEquals("user: $boundary", state["current_request"].asText())
-            respond("""{"answers":{"simple":{"type":"noul","noul":1.0}}}""")
+            respond("""{"answers":{"simple":{"type":"noul","noul":1.0},"needs_capability":{"type":"noul","noul":0.0}}}""")
         }
         HttpClient(engine) { providerHttpClientDefaults() }.use { http ->
             val classifier = JevClassifier(JevClient(http, "test-token"))

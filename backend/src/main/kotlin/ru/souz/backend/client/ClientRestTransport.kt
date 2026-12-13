@@ -178,7 +178,7 @@ internal class ClientRestTransport(
         val timeLeft = Duration.between(Instant.now(), deadline).toMillis()
         return try {
             withTimeoutOrNull(timeLeft.milliseconds) {
-                val session = McpHttpSession.connect(checkNotNull(mcp), endpoint, timeLeft, headers)
+                val session = McpHttpSession.connect(checkNotNull(mcp), endpoint, timeLeft, requestHeaders = headers)
                 try {
                     parseClientRestToolOutcome(restJsonMapper.readTree(session.callTool(name, arguments)))
                         ?: failure("failed", "invalid_tool_result")
@@ -199,7 +199,7 @@ internal class ClientRestTransport(
         val headers = mapOf("Authorization" to client.authorizationHeader, "X-Chat-Id" to chat.id.toString())
         return try {
             withTimeoutOrNull(1_000.milliseconds) {
-                val session = McpHttpSession.connect(checkNotNull(mcp), endpoint, 1_000, headers)
+                val session = McpHttpSession.connect(checkNotNull(mcp), endpoint, 1_000, requestHeaders = headers)
                 try {
                     session.listTools().any { it.name == name }
                 } finally {
@@ -220,7 +220,7 @@ internal class ClientRestTransport(
         val millis = timeout.toMillis()
         return try {
             withTimeoutOrNull(millis.milliseconds) {
-                val session = McpHttpSession.connect(checkNotNull(mcp), endpoint, millis, headers)
+                val session = McpHttpSession.connect(checkNotNull(mcp), endpoint, millis, requestHeaders = headers)
                 try {
                     val definitions = session.listTools().map { tool ->
                         ClientToolDefinition(tool.name, tool.description.ifBlank { tool.name },

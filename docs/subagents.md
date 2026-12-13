@@ -47,7 +47,7 @@ Completed, failed, and cancelled results stay in memory until the parent executi
 
 The blocking `SpawnSubagent` contract is unsupported: consumers must read `subagentId`, then use `WaitSubagent` to obtain the answer. Update Skill instructions that expect a result directly from spawn. Turn-limit consumers must recognize `failed` plus `error.code == "subagent_turn_limit"`; the bounded progress fields retain their meanings. There is no blocking compatibility mode or backend child-cancellation endpoint.
 
-Hosts install all three tools with `SubagentToolFactory.create(settings).tools` through `AgentCoreTools.subagentTools`. Standard agent graphs own the lifecycle automatically. Direct tool hosts wrap the entire parent loop in `withSubagentTasks`; wrapping just a spawn call would cancel its child on return.
+Hosts install all three tools with `SubagentToolFactory.create(settings).tools` through `AgentCoreTools.subagentTools`. Standard agent graphs own the lifecycle automatically. Direct tool hosts wrap the entire parent loop in `withSubagentTasks`. Hosts that collect events supply their sink to this scope and use the sink passed to the block for parent calls.
 
 ## Deadline configuration
 
@@ -86,7 +86,7 @@ the failure or complete the calculation using an available tool.
 
 Pass every needed detail in `task`: children do not inherit the parent's conversation, memory, or environment enrichment. Include all required tools and file-backed Skills explicitly; a Skill's instructions do not grant additional capabilities.
 
-The existing tool activity indicates delegation. Child intermediate text and graph events do not become parent chat output. Tools retain the host's normal permission and client-interaction behavior. Backend recovery and durable child execution records are outside this execution model.
+The parent execution records child tool activity. With step narration and intermediate messages enabled, subscribers can receive child progress before a tool call. The parent collects the child answer with `WaitSubagent` and publishes the final response. Tools retain the host's normal permission and client-interaction behavior. Backend recovery and durable child execution records are outside this execution model.
 
 ## Example Skill
 

@@ -71,9 +71,11 @@ class AgentEventService(
                 logger.info("Public client event stored published={}", shouldPublish)
             }
         }
-        if (shouldPublish) eventBus.publish(event)
+        if (shouldPublish) publishCommitted(event)
         return event
     }
+
+    internal suspend fun publishCommitted(event: AgentEvent) = eventBus.publish(event)
 
     suspend fun append(
         userId: String,

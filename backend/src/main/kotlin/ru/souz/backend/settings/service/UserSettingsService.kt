@@ -3,6 +3,7 @@ package ru.souz.backend.settings.service
 import java.time.Instant
 import ru.souz.backend.common.BackendLlmSupport
 import ru.souz.backend.http.invalidV1Request
+import ru.souz.backend.mcp.McpConnectionProfiles
 import ru.souz.backend.settings.model.EffectiveUserSettings
 import ru.souz.backend.settings.model.PersonalitySnapshot
 import ru.souz.backend.settings.model.UserSettings
@@ -15,6 +16,7 @@ data class ResolvedUserSettings(val effective: EffectiveUserSettings, val person
 class UserSettingsService(
     private val userSettingsRepository: UserSettingsRepository,
     private val effectiveSettingsResolver: EffectiveSettingsResolver,
+    private val mcpProfiles: McpConnectionProfiles = McpConnectionProfiles.EMPTY,
 ) {
     val namedModelNames: Set<String> get() = effectiveSettingsResolver.namedModelNames
     val advertisedToolNames: Set<String> get() = effectiveSettingsResolver.advertisedToolNames
@@ -58,7 +60,7 @@ class UserSettingsService(
                 interfaceLanguage = overrides.interfaceLanguage ?: existing.interfaceLanguage,
                 requestTimeoutMillis = overrides.requestTimeoutMillis ?: existing.requestTimeoutMillis,
                 useFewShotExamples = overrides.useFewShotExamples ?: existing.useFewShotExamples,
-                mcp = overrides.mcp?.let(::validatedMcpServers) ?: existing.mcp,
+                mcp = overrides.mcp?.let { validatedMcpServers(userId, it, mcpProfiles) } ?: existing.mcp,
                 updatedAt = now,
             )
         )

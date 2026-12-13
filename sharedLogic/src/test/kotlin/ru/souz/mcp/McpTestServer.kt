@@ -57,8 +57,12 @@ internal class McpTestServer(
         requests.filter { method == null || it.path("method").asText() == method }
     }
 
-    suspend fun withCatalog(vararg ids: String, block: suspend (McpToolCatalog) -> Unit) = client.use { http ->
-        val catalog = McpToolCatalog("owner", ids.map { McpServerConfig(it, it, MCP_TEST_URL) }, http)
+    suspend fun withCatalog(
+        vararg ids: String,
+        connectionFor: (McpServerConfig) -> McpConnection = { McpConnection() },
+        block: suspend (McpToolCatalog) -> Unit,
+    ) = client.use { http ->
+        val catalog = McpToolCatalog("owner", ids.map { McpServerConfig(it, it, MCP_TEST_URL) }, http, connectionFor = connectionFor)
         try { block(catalog) } finally { catalog.close() }
     }
 

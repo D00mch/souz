@@ -1,8 +1,6 @@
 package ru.souz.agent.nodes
 
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -20,6 +18,7 @@ import ru.souz.agent.runtime.AgentRuntimeEventSink
 import ru.souz.agent.state.AgentContext
 import ru.souz.agent.state.AgentSettings
 import ru.souz.agent.spi.AgentSettingsProvider
+import ru.souz.agent.spi.prepareInputForModel
 import ru.souz.agent.spi.ModelRouting
 import ru.souz.agent.spi.RoutedModel
 import ru.souz.agent.spi.TaskComplexityClassifier
@@ -50,43 +49,41 @@ internal class NodesLLM(
     private val mutableSideEffects = MutableSharedFlow<AgentStreamChunk>(extraBufferCapacity = 16)
     val sideEffects: Flow<AgentStreamChunk> = mutableSideEffects
 
-    /**
-     * Calls LLM's API with the current [AgentContext.history].
-     * Converts [AgentContext.history] into [AgentContext.input] as [LLMRequest.Chat] suitable for LLM call
-     *
-     * Modifies [AgentContext.history] and [AgentContext.input]
-     */
-    fun chat(
-        name: String = "LLM Chat",
-        streamRevision: Long = 0L,
-    ): Node<String, LLMResponse.Chat> =
-        Node(name, retryable = true) { ctx: AgentContext<String> ->
-            // Reuse one personality snapshot if compaction requires rebuilding this call.
-            val instructions = conversationInstructions()
+    /** SteerableChatNode builds a fresh node for each input revision. Only graph retries reuse its turn. */
+    fun chat(name: String = "LLM Chat", streamRevision: Long = 0L): Node<String, LLMResponse.Chat> {
+        var previous: Turn? = null
+        return Node(name, retryable = true) { ctx ->
+            val turn = previous?.takeIf { it.escalated != null } ?: Turn(conversationInstructions(), streamRevision)
+            previous = turn
+            val escalated = turn.escalated
             val routing = ctx.settings.routing
-            if (routing != null && complexityClassifier != null) {
-                route(ctx, routing, complexityClassifier, instructions, streamRevision)
-            } else {
-                decideInitialWait(ctx, send = true)
-                call(ctx, instructions, streamRevision)
-            }
+            when {
+                escalated != null -> turn.call(escalated)
+                routing != null && complexityClassifier != null -> turn.route(ctx, routing, complexityClassifier)
+                else -> {
+                    decideInitialWait(ctx, send = true)
+                    turn.call(ctx)
+                }
+            }.also { previous = null }
         }
+    }
 
-    /** Calls the LLM on [ctx]'s settings and tools, compacting completed history when the request exceeds the budget. */
-    private suspend fun call(
-        ctx: AgentContext<String>,
-        instructions: String,
-        streamRevision: Long,
-    ): AgentContext<LLMResponse.Chat> {
-        var history = ctx.history
-        var request = ctx.prepareChatRequest(instructions)
-        if (request.exceedsContextBudget(ctx.settings.contextSize)) {
+    private class Turn(val instructions: String, val revision: Long) {
+        var compactedHistory: List<LLMRequest.Message>? = null
+        var escalated: AgentContext<String>? = null
+    }
+
+    private suspend fun Turn.call(ctx: AgentContext<String>, streamRevision: Long? = revision): AgentContext<LLMResponse.Chat> {
+        var history = compactedHistory ?: ctx.history
+        var request = llmApi.prepareInputForModel(ctx.prepareChatRequest(instructions, history))
+        if (compactedHistory == null && request.exceedsContextBudget(ctx.settings.contextSize)) {
             history = llmApi.compactHistory(
-                ctx.toChatRequest(history, maxOutputTokens = SUMMARIZATION_MAX_OUTPUT_TOKENS),
+                ctx.toChatRequest(history, maxOutputTokens = settingsProvider.summarizationMaxOutputTokens),
                 ctx.activeExchangeStartIndex,
                 attachmentHistoryLimit,
             )
-            request = ctx.prepareChatRequest(instructions, history)
+            compactedHistory = history
+            request = llmApi.prepareInputForModel(ctx.prepareChatRequest(instructions, history))
         }
         val response = if (request.exceedsContextBudget(ctx.settings.contextSize)) {
             LLMResponse.Chat.Error(-1, "The conversation, instructions and tools exceed the context budget. " +
@@ -113,15 +110,13 @@ internal class NodesLLM(
         ) { response }
 
     /**
-     * Starts the simple model in parallel when its prepared request fits. The classifier gates its streamed
-     * output and chooses the model whose call may compact history. A classifier failure uses the turn's model.
+     * Starts the simple model in parallel when its prepared request fits, holding output until classification
+     * and tool-call validation. Only the selected call may compact history. Classifier failure uses the turn's model.
      */
-    private suspend fun route(
+    private suspend fun Turn.route(
         ctx: AgentContext<String>,
         routing: ModelRouting,
         classifier: TaskComplexityClassifier,
-        instructions: String,
-        streamRevision: Long,
     ): AgentContext<LLMResponse.Chat> {
         val normal = ctx.settings.copy(routing = null)
         val simple = ctx.copy(settings = normal.routedTo(routing.simple)).withOnlyTools(emptyList())
@@ -129,9 +124,9 @@ internal class NodesLLM(
         val simpleRequest = simple.prepareChatRequest(instructions)
         // A failed speculative call matters only when the simple model is chosen.
         return supervisorScope {
-            val decided = CompletableDeferred<Unit>()
             val speculative = if (simpleRequest.exceedsContextBudget(simple.settings.contextSize)) null else async {
-                simple.withChatResponse(request(simple, simpleRequest, streamRevision, decided))
+                val input = llmApi.prepareInputForModel(simpleRequest)
+                if (input.exceedsContextBudget(simple.settings.contextSize)) null else simple.withChatResponse(request(simple, input))
             }
             val started = TimeSource.Monotonic.markNow()
             val classification = try {
@@ -149,14 +144,23 @@ internal class NodesLLM(
             }
             l.info("Model routing class={} model={} waitCategory={} durationMs={}", verdict, target.settings.model,
                 classification?.waitCategory, started.elapsedNow().inWholeMilliseconds)
-            decideInitialWait(ctx, send = target !== simple, classification?.waitCategory)
-            if (target === simple && speculative != null) {
-                decided.complete(Unit)
-                speculative.await()
-            } else {
-                speculative?.cancelAndJoin()
-                call(target, instructions, streamRevision)
+            if (target === simple) {
+                val candidate = speculative?.await() ?: call(simple, streamRevision = null)
+                val response = candidate.input as? LLMResponse.Chat.Ok
+                if (response?.attemptsToolCall() != true) {
+                    decideInitialWait(ctx, send = false)
+                    val text = response?.finalTextOrNull()
+                    if (settingsProvider.useStreaming && !text.isNullOrEmpty()) {
+                        ctx.runtimeEventSink.emit(AgentRuntimeEvent.LlmMessageDelta(text))
+                        mutableSideEffects.tryEmit(AgentStreamChunk(text, revision))
+                    }
+                    return@supervisorScope candidate
+                }
+                escalated = complex
             }
+            decideInitialWait(ctx, send = true, classification?.waitCategory)
+            speculative?.cancelAndJoin()
+            call(escalated ?: target)
         }
     }
 
@@ -178,40 +182,28 @@ internal class NodesLLM(
             maxOutputTokens = CLASSIFICATION_MAX_OUTPUT_TOKENS,
         ).copy(functions = emptyList())
 
-    /** Runs one LLM call; a streamed call holds its deltas until [release] completes. */
+    /** A call without a stream revision fetches the complete response without emitting deltas. */
     private suspend fun request(
         ctx: AgentContext<*>,
         request: LLMRequest.Chat,
-        streamRevision: Long,
-        release: Deferred<Unit>? = null,
-    ): LLMResponse.Chat {
+        streamRevision: Long? = null,
+    ): LLMResponse.Chat = withContext(Dispatchers.IO) {
         l.debug("LLM input is {}", ctx.input)
-        val response = withContext(Dispatchers.IO) {
-            if (settingsProvider.useStreaming) {
-                streamResponse(
-                    request = request.copy(stream = true),
-                    eventSink = ctx.runtimeEventSink,
-                    streamRevision = streamRevision,
-                    release = release,
-                )
-            } else {
-                llmApi.message(request)
-            }
-        }
+        val response = if (streamRevision != null && settingsProvider.useStreaming) {
+            streamResponse(request.copy(stream = true), ctx.runtimeEventSink, streamRevision)
+        } else llmApi.message(request)
         l.debug("LLM response is {}", response)
-        return response
+        response
     }
 
     private suspend fun streamResponse(
         request: LLMRequest.Chat,
         eventSink: AgentRuntimeEventSink,
         streamRevision: Long,
-        release: Deferred<Unit>?,
     ): LLMResponse.Chat {
         var lastResponse: LLMResponse.Chat = LLMResponse.Chat.Error(-1, "Connection error")
         val choices = sortedMapOf<Int, ChoiceAccumulator>()
         val pending = StringBuilder()
-        val held = mutableListOf<String>()
         var chunkSize = 20
 
         suspend fun publish(content: String) {
@@ -230,19 +222,11 @@ internal class NodesLLM(
         }.collect { response ->
             response as LLMResponse.Chat.Ok
             val content = response.choices.firstOrNull()?.message?.content.orEmpty()
-            if (content.isNotEmpty()) {
-                held += content
-                if (release?.isCompleted != false) {
-                    held.forEach { publish(it) }
-                    held.clear()
-                }
-            }
+            if (content.isNotEmpty()) publish(content)
             response.choices.forEach { choice ->
                 choices.getOrPut(choice.index) { ChoiceAccumulator(choice.message.role) }.merge(choice)
             }
         }
-        release?.await()
-        held.forEach { publish(it) }
         if (pending.isNotEmpty()) {
             mutableSideEffects.tryEmit(AgentStreamChunk(pending.toString(), streamRevision))
         }
@@ -280,3 +264,10 @@ internal class NodesLLM(
         )
     }
 }
+
+private fun LLMResponse.Chat.Ok.attemptsToolCall(): Boolean = choices.any {
+    it.message.functionCall != null || it.finishReason == LLMResponse.FinishReason.function_call ||
+        DSML_CALL.containsMatchIn(it.message.content)
+}
+
+private val DSML_CALL = Regex("""<[|｜]{1,2}DSML[|｜]{1,2}\s*(?:(?:function_)?calls\s*>|invoke\s+name\s*=)""")

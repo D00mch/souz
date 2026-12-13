@@ -98,7 +98,7 @@ class InitialWaitingDeliveryTest {
     fun `cancelling event processing releases serialization so terminal delivery can finish`() = runTest {
         val fixture = Fixture(this)
         val entered = CompletableDeferred<Unit>()
-        coEvery { fixture.toolCalls.started(any(), any(), any(), any()) } coAnswers {
+        coEvery { fixture.toolCalls.started(any(), any(), any(), any(), any(), any()) } coAnswers {
             entered.complete(Unit)
             awaitCancellation()
         }
@@ -192,7 +192,9 @@ class InitialWaitingDeliveryTest {
             }
         }
         val bus = AgentEventBus()
-        val toolCalls = mockk<ToolCallRepository>(relaxed = true)
+        val toolCalls = mockk<ToolCallRepository>(relaxed = true) {
+            coEvery { started(any(), any(), any(), any(), false, any()) } returns null
+        }
         val sink = BackendAgentRuntimeEventSink(
             "user", chat, UUID.randomUUID(), mockk(), mockk(), AgentEventService(mockk(), repository, bus),
             toolCalls, streamingMessagesEnabled = true, toolEventsEnabled = true,

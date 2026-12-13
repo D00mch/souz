@@ -5,6 +5,7 @@ import ru.souz.agent.skills.SkillClassifier
 import ru.souz.backend.agent.runtime.conversation.BackendConversationRuntimeFactory
 import ru.souz.backend.agent.session.AgentStateRepository
 import ru.souz.backend.attachments.AttachmentStorage
+import ru.souz.backend.attachments.AttachmentVoice
 import ru.souz.backend.attachments.AttachmentStorageConfig
 import ru.souz.backend.attachments.BackendAttachmentAccess
 import ru.souz.backend.attachments.PreparedAttachmentWorkspace
@@ -470,6 +471,7 @@ internal class BackendE2eBackend(
 
     val jobService: JobService get() = di.direct.instance()
 
+    val attachmentVoice: AttachmentVoice get() = di.direct.instance()
     val attachmentStorage: AttachmentStorage get() = di.direct.instance()
     val attachmentAccess: BackendAttachmentAccess get() = di.direct.instance()
     suspend fun cleanupPreparedAttachments(): Int = di.direct.instance<PreparedAttachmentWorkspace>().cleanup()

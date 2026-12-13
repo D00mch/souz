@@ -15,6 +15,8 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import ru.souz.ToolLoopGraphBasedAgent
+import ru.souz.agent.runtime.AgentRuntimeEvent
+import ru.souz.agent.runtime.AgentRuntimeEventSink
 import ru.souz.agent.runtime.withSubagentTasks
 import ru.souz.agent.runtime.AgentToolExecutor
 import ru.souz.agent.spi.AgentSettingsProvider
@@ -100,7 +102,7 @@ class SubagentToolTest {
     }
 
     @Test
-    fun `selected tools preserve metadata and telemetry with streaming`() = runTest {
+    fun `streaming child tools preserve metadata and report each call once to the parent`() = runTest {
         val meta = ToolInvocationMeta(
             userId = "user", conversationId = "conversation", requestId = "request",
             locale = "en", timeZone = "Europe/Moscow",
@@ -124,7 +126,7 @@ class SubagentToolTest {
             },
         ) { request ->
             assertTrue(request.stream == true)
-            if (++requests == 1) response(toolName = "Selected") else {
+            if (++requests <= 2) response("Inspect $requests.", "Selected") else {
                 val result = request.messages.last()
                 assertEquals(LLMMessageRole.function, result.role)
                 assertEquals("tool result", result.content)
@@ -135,11 +137,19 @@ class SubagentToolTest {
             }
         }
 
-        val result = subagent.call(meta = meta)
+        val events = mutableListOf<AgentRuntimeEvent>()
+        val result = subagent.call(meta = meta, eventSink = AgentRuntimeEventSink { events += it })
         assertEquals("child answer", result["result"].asText())
         assertEquals(file.fileId, result["files"].single()["fileId"].asText())
-        assertEquals(1, toolCalls)
-        assertEquals(ToolCategory.FILES.name, categories.single())
+        assertEquals(2, toolCalls)
+        assertEquals<List<String?>>(List(2) { ToolCategory.FILES.name }, categories)
+        // Both model turns used "call-1". Each invocation needs a distinct, paired audit ID.
+        val ids = events.filterIsInstance<AgentRuntimeEvent.ToolCallStarted>().map { it.toolCallId }
+        assertEquals(2, ids.size)
+        assertEquals(ids.size, ids.toSet().size)
+        assertEquals(ids, events.filterIsInstance<AgentRuntimeEvent.ToolCallFinished>().map { it.toolCallId })
+        assertEquals(listOf("Inspect 1.", "Inspect 2."), events.filterIsInstance<AgentRuntimeEvent.AssistantMessage>().map { it.content })
+        assertTrue(events.none { it is AgentRuntimeEvent.InitialWait || it is AgentRuntimeEvent.LlmMessageDelta })
     }
 
     @Test
@@ -392,8 +402,8 @@ class SubagentToolTest {
 
     private suspend fun SubagentTool.call(
         task: String = "task", maxTurns: Int? = null, meta: ToolInvocationMeta = ToolInvocationMeta.localDefault(),
-        reasoningEffort: String? = null,
-    ) = withContext(Dispatchers.Default) { withSubagentTasks {
+        reasoningEffort: String? = null, eventSink: AgentRuntimeEventSink = AgentRuntimeEventSink.NONE,
+    ) = withContext(Dispatchers.Default) { withSubagentTasks(eventSink = eventSink) {
         val spawned = restJsonMapper.readTree(invoke(LLMResponse.FunctionCall(fn.name, buildMap {
         put("task", task)
         maxTurns?.let { put("maxTurns", it) }

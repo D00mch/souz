@@ -42,6 +42,7 @@ class McpToolCatalog(
     servers: List<McpServerConfig>,
     private val httpClient: HttpClient,
     private val timeoutMillis: Long = McpLimits.REQUEST_TIMEOUT_MS,
+    private val connectionFor: (McpServerConfig) -> McpConnection = { McpConnection() },
 ) : AgentToolServerSource {
     private val configured = servers.associateBy { it.id }
     override val servers = configured.mapValues { it.value.description }
@@ -88,13 +89,16 @@ class McpToolCatalog(
         check(!closed) { "MCP execution is closed." }
         loaded[serverId]?.let { return@withLock it.summaries }
         val server = requireNotNull(configured[serverId]) { "MCP server is unavailable." }
-        val session = McpHttpSession.connect(httpClient, server.url, timeoutMillis)
+        val connection = connectionFor(server)
+        val policy = connection.toolPolicy
+        val session = McpHttpSession.connect(httpClient, server.url, timeoutMillis, connection.bearerToken)
         try {
             val definitions = session.listTools(
                 maxTools = McpLimits.TOOLS - loaded.values.sumOf { it.tools.size },
                 maxBytes = McpLimits.CATALOG_BYTES - loaded.values.sumOf { it.bytes },
+                selectTool = policy?.let { it::visibleTool },
             )
-            val record = LoadedServer(session, definitions.map { RemoteTool(serverId, it, session) })
+            val record = LoadedServer(session, definitions.map { RemoteTool(serverId, it, session, policy) })
             val records = loaded.values + record
             val snapshot = Snapshot(
                 AgentToolCatalog(mapOf(ToolCategory.APPLICATIONS to records.flatMap { it.tools })),
@@ -167,6 +171,7 @@ class McpToolCatalog(
         private val serverId: String,
         val definition: McpToolDefinition,
         private val session: McpHttpSession,
+        private val policy: McpToolPolicy?,
     ) : LLMToolSetup, SkillToolSchemas {
         override val fn = LLMRequest.Function(
             name = toolId(serverId, definition.name),
@@ -177,13 +182,18 @@ class McpToolCatalog(
         override suspend fun invoke(functionCall: LLMResponse.FunctionCall) = failure(fn.name, "mcp_identity_required")
         override suspend fun invoke(functionCall: LLMResponse.FunctionCall, meta: ToolInvocationMeta): LLMRequest.Message =
             if (meta.userId != owner) failure(fn.name, "mcp_identity_mismatch")
-            else guarded(fn.name, serverId) { session.callTool(definition.name, functionCall.arguments) }
+            else guarded(fn.name, serverId) {
+                val arguments = policy?.callArguments(functionCall.arguments) ?: functionCall.arguments
+                session.callTool(definition.name, arguments)
+            }
     }
 
     private suspend fun guarded(name: String, serverId: String, operation: suspend () -> String): LLMRequest.Message = try {
         LLMRequest.Message(LLMMessageRole.function, operation(), name = name)
     } catch (cancelled: CancellationException) {
         throw cancelled
+    } catch (_: McpConnectionRejected) {
+        failure(name, "mcp_auth_unavailable", "The MCP authorization profile is missing, mismatched, or unavailable.")
     } catch (error: Exception) {
         logger.warn("MCP request failed serverId={} toolName={} failure={}", serverId, name, error.javaClass.simpleName)
         failure(

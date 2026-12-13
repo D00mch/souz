@@ -205,6 +205,7 @@ class BackendPluginExecutionE2eTest {
         val childResults = mutableListOf<JsonNode>()
         backendE2eTest(
             schemaPrefix = "e2e_plugin_child",
+            featureFlags = BackendFeatureFlags(wsEvents = true, toolEvents = true),
             configureApp = { it.copy(pluginArtifacts = artifacts, pluginAdminToken = ADMIN_TOKEN) },
             llm = E2eLlmApi { request ->
                 if (request.functions.none { it.name == "SpawnSubagent" }) {
@@ -249,6 +250,10 @@ class BackendPluginExecutionE2eTest {
             assertEquals("v1", childResults.single()["version"].asText())
             assertFalse(childResults.single()["hostVisible"].asBoolean())
             assertEquals("parent finished", lastAssistant(user, chat))
+            val audit = client.get(BackendHttpRoutes.chatEvents(chat)) { trusted(user) }.jsonBody()["items"]
+                .filter { it.path("payload").path("name").asText() == REPORT }
+            assertEquals(listOf("tool.call.started", "tool.call.finished"), audit.map { it["type"].asText() })
+            assertEquals(1, audit.map { it["payload"]["toolCallId"].asText() }.distinct().size)
         }
     }
 

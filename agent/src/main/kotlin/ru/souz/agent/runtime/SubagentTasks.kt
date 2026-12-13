@@ -28,11 +28,22 @@ val DEFAULT_SUBAGENT_TASK_TIMEOUT: Duration = 10.minutes
 suspend fun <T> withSubagentTasks(
     taskTimeout: Duration = DEFAULT_SUBAGENT_TASK_TIMEOUT,
     block: suspend () -> T,
+): T = withSubagentTasks(taskTimeout, AgentRuntimeEventSink.NONE) { block() }
+
+/** Parent and child jobs share a sink whose delivery contract is sequential. */
+suspend fun <T> withSubagentTasks(
+    taskTimeout: Duration = DEFAULT_SUBAGENT_TASK_TIMEOUT,
+    eventSink: AgentRuntimeEventSink,
+    block: suspend (AgentRuntimeEventSink) -> T,
 ): T = coroutineScope {
-    val tasks = SubagentTasks(this, taskTimeout)
+    val events = if (eventSink === AgentRuntimeEventSink.NONE) eventSink else {
+        val delivery = Mutex()
+        AgentRuntimeEventSink { event -> delivery.withLock { eventSink.emit(event) } }
+    }
+    val tasks = SubagentTasks(this, taskTimeout, events)
     withContext(tasks) {
         try {
-            block()
+            block(events)
         } finally {
             withContext(NonCancellable) { tasks.close() }
         }
@@ -42,6 +53,7 @@ suspend fun <T> withSubagentTasks(
 internal class SubagentTasks(
     private val scope: CoroutineScope,
     private val taskTimeout: Duration,
+    val events: AgentRuntimeEventSink,
 ) : AbstractCoroutineContextElement(Key) {
     init {
         require(taskTimeout.isPositive() && taskTimeout.isFinite()) { "Subagent task timeout must be positive and finite." }
@@ -51,7 +63,7 @@ internal class SubagentTasks(
     private val tasks = mutableMapOf<String, Deferred<Map<String, Any>>>()
     private var closed = false
 
-    suspend fun spawn(execute: suspend () -> Map<String, Any>): String = mutex.withLock {
+    suspend fun spawn(execute: suspend (String) -> Map<String, Any>): String = mutex.withLock {
         currentCoroutineContext().ensureActive()
         check(!closed) { "Parent execution has ended." }
         if (tasks.size >= MAX_TASKS) {
@@ -63,7 +75,7 @@ internal class SubagentTasks(
         val id = UUID.randomUUID().toString()
         // Register before starting; cancellation before dispatch still leaves a readable terminal job.
         val job = scope.async(start = CoroutineStart.LAZY) {
-            val result = withTimeoutOrNull(taskTimeout) { execute() } ?: mapOf(
+            val result = withTimeoutOrNull(taskTimeout) { execute(id) } ?: mapOf(
                 "status" to "failed",
                 "error" to mapOf("code" to "subagent_timeout", "message" to "Child exceeded its $taskTimeout execution deadline."),
                 "sideEffectsMayHaveOccurred" to true,

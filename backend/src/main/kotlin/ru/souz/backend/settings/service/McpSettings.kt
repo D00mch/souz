@@ -2,12 +2,18 @@ package ru.souz.backend.settings.service
 
 import java.net.UnknownHostException
 import ru.souz.backend.http.invalidV1Request
+import ru.souz.backend.mcp.McpConnectionProfiles
 import ru.souz.backend.settings.model.UserMcpServer
+import ru.souz.mcp.McpConnectionRejected
 import ru.souz.mcp.McpNetworkPolicy
 import ru.souz.mcp.McpServerConfig
 
 /** The HTTP settings surface replaces the map; legacy command fields are never executed. */
-internal fun validatedMcpServers(servers: Map<String, UserMcpServer>): Map<String, UserMcpServer> {
+internal fun validatedMcpServers(
+    owner: String,
+    servers: Map<String, UserMcpServer>,
+    profiles: McpConnectionProfiles,
+): Map<String, UserMcpServer> {
     if (servers.size > McpServerConfig.MAX_SERVERS) {
         throw invalidV1Request("mcp must contain at most ${McpServerConfig.MAX_SERVERS} servers.")
     }
@@ -28,7 +34,13 @@ internal fun validatedMcpServers(servers: Map<String, UserMcpServer>): Map<Strin
         } catch (_: UnknownHostException) {
             throw invalidV1Request("MCP destination is not public.")
         }
-        server.copy(command = null, description = description, url = url)
+        val normalized = server.copy(command = null, description = description, url = url)
+        try {
+            profiles.connection(owner, id, normalized)
+        } catch (rejected: McpConnectionRejected) {
+            throw invalidV1Request(rejected.message)
+        }
+        normalized
     }
 }
 

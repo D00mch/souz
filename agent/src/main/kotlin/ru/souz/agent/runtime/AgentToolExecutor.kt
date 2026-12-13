@@ -1,6 +1,11 @@
 package ru.souz.agent.runtime
 
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlin.math.max
 import ru.souz.agent.state.AgentSettings
 import ru.souz.agent.spi.AgentTelemetry
@@ -13,7 +18,7 @@ import ru.souz.llms.ToolInvocationMeta
 class AgentToolExecutor(
     private val telemetry: AgentTelemetry = AgentTelemetry.NONE,
 ) {
-    // Completion accounting also runs when cancellation prevents failure-event delivery.
+    // Record cancellation before propagating it past the tool boundary.
     @Suppress("SuspendFunSwallowedCancellation")
     suspend fun execute(
         settings: AgentSettings,
@@ -26,11 +31,14 @@ class AgentToolExecutor(
         val runtimeToolCallId = toolCallId ?: UUID.randomUUID().toString()
         val toolCategoryName = settings.tools.categoryByName[functionCall.name]?.name
         telemetry.toolExecutionStarted(functionCall.name)
+        var startDelivered = false
         var failure: Throwable? = null
         try {
             eventSink.emit(
                 AgentRuntimeEvent.ToolCallStarted(runtimeToolCallId, functionCall.name, functionCall.arguments)
             )
+            startDelivered = true
+            currentCoroutineContext().ensureActive()
             val tool = settings.tools.byName[functionCall.name] ?: throw UnknownTool()
             return tool.invoke(functionCall, meta).also {
                 eventSink.emit(
@@ -39,9 +47,17 @@ class AgentToolExecutor(
             }
         } catch (error: Throwable) {
             failure = error
-            eventSink.emit(
-                AgentRuntimeEvent.ToolCallFailed(runtimeToolCallId, functionCall.name, error, durationMsSince(startedAtNanos))
-            )
+            if (!startDelivered) throw error
+            val event = AgentRuntimeEvent.ToolCallFailed(runtimeToolCallId, functionCall.name, error, durationMsSince(startedAtNanos))
+            if (error is CancellationException) {
+                try {
+                    withContext(NonCancellable) { eventSink.emit(event) }
+                } catch (deliveryError: Exception) {
+                    if (deliveryError !== error) error.addSuppressed(deliveryError)
+                }
+                throw error
+            }
+            eventSink.emit(event)
             if (error is UnknownTool) return LLMRequest.Message(
                 role = LLMMessageRole.function,
                 content = """{"result":"no such function ${functionCall.name}"}""",

@@ -42,7 +42,12 @@ internal fun BackendV1SettingsPatchRequest.toUserSettingsOverrides(namedModels: 
         },
         useFewShotExamples = useFewShotExamples,
         mcp = mcp?.mapValues { (_, server) ->
-            UserMcpServer(enabled = server.enabled, description = server.description, url = server.url)
+            UserMcpServer(
+                enabled = server.enabled,
+                description = server.description,
+                url = server.url,
+                authProfile = server.authProfile,
+            )
         },
     )
 

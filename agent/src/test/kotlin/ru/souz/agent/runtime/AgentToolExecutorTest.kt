@@ -108,26 +108,32 @@ class AgentToolExecutorTest {
     }
 
     @Test
-    fun `records cancellation once when runtime failure delivery also cancels`() = runTest {
-        var started = 0
-        val events = mutableListOf<AgentToolExecutionEvent>()
-        val telemetry = object : AgentTelemetry {
-            override fun toolExecutionStarted(functionName: String) { started++ }
-            override fun recordToolExecution(event: AgentToolExecutionEvent) { events += event }
-        }
+    fun `cancellation preserves telemetry and closes only a delivered start`() = runTest {
         val cancellation = CancellationException("cancel tool")
-        assertFailsWith<CancellationException> {
-            AgentToolExecutor(telemetry).execute(
-                settingsWithFileTool { _, _ -> throw cancellation }, call,
-                eventSink = object : AgentRuntimeEventSink {
-                    override suspend fun emit(event: AgentRuntimeEvent) {
-                        if (event is AgentRuntimeEvent.ToolCallFailed) throw CancellationException("cancel event delivery")
-                    }
-                },
-            )
+        for (cancelAtStart in listOf(false, true)) {
+            var starts = 0
+            val completions = mutableListOf<AgentToolExecutionEvent>()
+            val telemetry = object : AgentTelemetry {
+                override fun toolExecutionStarted(functionName: String) { starts++ }
+                override fun recordToolExecution(event: AgentToolExecutionEvent) { completions += event }
+            }
+            var failedEvents = 0
+            assertSame(cancellation, assertFailsWith<CancellationException> {
+                AgentToolExecutor(telemetry).execute(
+                    settingsWithFileTool { _, _ -> check(!cancelAtStart); throw cancellation }, call,
+                    eventSink = AgentRuntimeEventSink { event ->
+                        if (event is AgentRuntimeEvent.ToolCallStarted && cancelAtStart) throw cancellation
+                        if (event is AgentRuntimeEvent.ToolCallFailed) {
+                            failedEvents++
+                            throw CancellationException("cancel event delivery")
+                        }
+                    },
+                )
+            })
+            assertEquals(if (cancelAtStart) 0 else 1, failedEvents)
+            assertEquals(1, starts)
+            assertSame(cancellation, completions.single().failure)
         }
-        assertEquals(1, started)
-        assertSame(cancellation, events.single().failure)
     }
 
     private fun settingsWithFileTool(
