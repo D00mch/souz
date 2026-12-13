@@ -3,7 +3,7 @@
 The panel server runs on Node.js 24 and serves the browser UI and `/api` from the same origin.
 
 - [`server/`](server/) contains the HTTP proxy, Souz WebSocket client and panel-supplied tools.
-- [`public/`](public/) contains the Vite entry point, TypeScript modules, styles and static images.
+- [`public/`](public/) contains the Vite entry point, [browser TypeScript modules](public/src/), styles and static images.
 - [`shared/`](shared/) contains panel contracts and runtime validation. Souz wire formats live in [`server/protocol.ts`](server/protocol.ts).
 - [`compose.yaml`](compose.yaml) and [`backend-connections.sh`](backend-connections.sh) start the panel alongside local Souz and apply saved model connections at backend startup.
 

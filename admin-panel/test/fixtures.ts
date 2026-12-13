@@ -1,4 +1,4 @@
-import type { ManualRun } from "../public/js/runs.ts";
+import type { ManualRun } from "../public/src/runs.ts";
 
 export const createdAt = new Date().toISOString();
 export function running():ManualRun {

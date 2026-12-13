@@ -5,5 +5,5 @@
     "allowImportingTsExtensions": true, "types": [],
     "noUnusedLocals": true, "noUnusedParameters": true
   },
-  "include": ["public/js", "shared"]
+  "include": ["public/src", "shared"]
 }

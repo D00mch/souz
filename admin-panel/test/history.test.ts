@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setImmediate } from "node:timers/promises";
-import { panelApi } from "../public/js/api.ts";
-import { chatPages } from "../public/js/pages.ts";
-import { loadExecutionDetails, restoreChatExecutions } from "../public/js/executions.ts";
-import { panelStorage } from "../public/js/storage.ts";
-import type { ScenarioRun } from "../public/js/runs.ts";
+import { panelApi } from "../public/src/api.ts";
+import { chatPages } from "../public/src/pages.ts";
+import { loadExecutionDetails, restoreChatExecutions } from "../public/src/executions.ts";
+import { panelStorage } from "../public/src/storage.ts";
+import type { ScenarioRun } from "../public/src/runs.ts";
 
 import { createdAt, message, running } from "./fixtures.ts";
 

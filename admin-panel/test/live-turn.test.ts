@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { panelApi } from "../public/js/api.ts";
-import { advanceLive } from "../public/js/live-turn.ts";
-import type { ManualRun } from "../public/js/runs.ts";
+import { panelApi } from "../public/src/api.ts";
+import { advanceLive } from "../public/src/live-turn.ts";
+import type { ManualRun } from "../public/src/runs.ts";
 
 import { createdAt, message, running } from "./fixtures.ts";
 

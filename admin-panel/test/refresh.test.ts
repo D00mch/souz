@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setImmediate } from "node:timers/promises";
-import { connectionRefresh } from "../public/js/refresh.ts";
+import { connectionRefresh } from "../public/src/refresh.ts";
 
 test("model refresh stops after 40 retries and can start again", async t => {
   t.mock.timers.enable({apis:["setTimeout"]});
