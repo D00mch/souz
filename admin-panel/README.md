@@ -7,6 +7,17 @@ The panel server runs on Node.js 24 and serves the browser UI and `/api` from th
 - [`shared/`](shared/) contains panel contracts and runtime validation. Souz wire formats live in [`server/protocol.ts`](server/protocol.ts).
 - [`compose.yaml`](compose.yaml) and [`backend-connections.sh`](backend-connections.sh) start the panel alongside local Souz and apply saved model connections at backend startup.
 
+<details>
+<summary>Preview the chat and scenario inspector</summary>
+
+These screenshots use sample conversations and simulated usage data.
+
+![Chat with per-turn execution times and token usage](docs/screenshots/chat.png)
+
+![A completed train scenario with client tool events](docs/screenshots/scenario.png)
+
+</details>
+
 ## Local setup
 
 Add the panel Compose override to the repository's existing `souz` project. From the repository root, supply the shared backend proxy token and the UUID of a dedicated test user through the environment or a private Compose environment file. On a fresh stand, generate a token, assign a test UUID, and reuse both on subsequent launches.
