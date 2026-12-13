@@ -1128,7 +1128,7 @@ class PostgresRepositoriesTest {
             dataSource = dataSource,
             userRepository = PostgresUserRepository(dataSource),
             chatRepository = PostgresChatRepository(dataSource),
-            clientRequestRepository = PostgresClientRequestRepository(dataSource),
+            clientRequestRepository = PostgresClientRequestRepository(dataSource, localRuntimeOwner = "owner"),
             messageRepository = PostgresMessageRepository(dataSource),
             stateRepository = PostgresAgentStateRepository(dataSource),
             executionRepository = PostgresAgentExecutionRepository(dataSource),

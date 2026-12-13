@@ -25,11 +25,14 @@ internal class LiveClientToolDispatcher(
         events.hasLiveSubscriber(chat.userId, chat.id)
     }
 
-    suspend fun available(chat: Chat, name: String): Boolean = if (chat.clientIntegrationId != null) {
-        clientRest?.hasTool(chat, name) == true
+    suspend fun available(channel: ClientToolChannel, name: String): Boolean = if (channel.chat.clientIntegrationId != null) {
+        clientRest?.hasTool(channel, name) == true
     } else {
-        events.hasLiveSubscriber(chat.userId, chat.id)
+        events.hasLiveSubscriber(channel.chat.userId, channel.chat.id)
     }
+
+    suspend fun withAtlasTools(channels: List<ClientToolChannel>): List<ClientToolChannel> =
+        channels.map { clientRest?.withAtlasTools(it) ?: it }
 
     suspend fun call(
         chat: Chat,

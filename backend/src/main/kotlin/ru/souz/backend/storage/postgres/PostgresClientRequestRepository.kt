@@ -11,6 +11,7 @@ import ru.souz.backend.chat.model.CLIENT_HISTORY_MESSAGE_METADATA_KEY
 import ru.souz.backend.chat.model.ChatMessage
 import ru.souz.backend.chat.model.ChatRole
 import ru.souz.backend.client.ClientContractException
+import ru.souz.backend.client.ClientThreadOwner
 import ru.souz.backend.client.REST_CANCEL
 import ru.souz.backend.client.REST_TURN
 import ru.souz.backend.client.model.ClientRequest
@@ -26,6 +27,7 @@ import ru.souz.backend.metrics.BackendMetrics
 
 class PostgresClientRequestRepository(
     private val dataSource: DataSource,
+    private val localRuntimeOwner: String,
     private val captureHistoryMemory: Boolean = false,
     clock: Clock = Clock.systemUTC(),
     private val metrics: BackendMetrics? = null,
@@ -54,7 +56,10 @@ class PostgresClientRequestRepository(
             findActiveExecution(userId, key.chatId)
         }
         when {
-            execution != null && execution.status.acceptsInput() -> ClientRequestResult.Continue(execution)
+            execution != null && execution.status.acceptsInput() -> {
+                if (key.kind == REST_TURN) execution.requireRestOwner()
+                ClientRequestResult.Continue(execution)
+            }
             execution != null -> reject(key, execution, rejectedRequest)
             requestedThreadId != null -> reject(key, null, rejectedRequest)
             newExecution == null -> ClientRequestResult.CreateThread
@@ -179,11 +184,20 @@ class PostgresClientRequestRepository(
         if (!error.isConstraintViolation("client_requests_rest_turn_unique")) throw error
         ClientRequestResult.Conflict
     }
-}
 
-private fun AgentExecution.requireRestRuntime(available: Boolean) {
-    if (!available || runtimeLeaseUntil?.isAfter(Instant.now()) != true) {
-        throw ClientContractException("thread_unavailable", "The active thread is unavailable on this instance.")
+    private fun AgentExecution.requireRestOwner() {
+        val owner = runtimeOwner
+        if (owner == null || runtimeLeaseUntil?.isAfter(Instant.now()) != true) {
+            throw ClientContractException("thread_unavailable", "The active thread lease is unavailable.")
+        }
+        if (owner != localRuntimeOwner) throw ClientThreadOwner(owner)
+    }
+
+    private fun AgentExecution.requireRestRuntime(available: Boolean) {
+        requireRestOwner()
+        if (!available) {
+            throw ClientContractException("thread_unavailable", "The active thread is unavailable on this instance.")
+        }
     }
 }
 

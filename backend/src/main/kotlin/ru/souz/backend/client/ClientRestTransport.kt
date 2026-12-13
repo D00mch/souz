@@ -3,6 +3,7 @@ package ru.souz.backend.client
 import com.fasterxml.jackson.core.JsonProcessingException
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.module.kotlin.readValue
+import java.io.IOException
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -25,6 +26,7 @@ import ru.souz.backend.common.BackendConfigurationException
 import ru.souz.backend.chat.model.Chat
 import ru.souz.backend.events.model.AgentLiveEvent
 import ru.souz.backend.events.model.AssistantMessagePayload
+import ru.souz.backend.http.BackendOpenApiSecurity
 import ru.souz.llms.LLMRequest
 import ru.souz.backend.storage.postgres.PostgresClientDelivery
 import ru.souz.llms.restJsonMapper
@@ -32,19 +34,26 @@ import ru.souz.mcp.McpHttpSession
 import ru.souz.mcp.McpNetworkPolicy
 import ru.souz.mcp.createMcpHttpClient
 
+internal const val REST_FORWARDED = "X-Souz-Forwarded"
+
 data class ClientRestIntegration(
     val proxyToken: String,
     val webhookUrl: String? = null,
     val outboundToken: String? = null,
     val mcpUrl: String? = null,
+    val atlasProject: String? = null,
+    val toolCallUrl: String? = null,
+    val atlasExcludedTools: Set<String> = emptySet(),
 ) {
     internal val authorizationHeader: String get() = "Bearer ${checkNotNull(outboundToken)}"
 
-    override fun toString(): String = "ClientRestIntegration(mcpEnabled=${mcpUrl != null})"
+    override fun toString(): String = "ClientRestIntegration(mcpEnabled=${mcpUrl != null}, atlasEnabled=${atlasProject != null})"
 }
 
 data class ClientRestTransportConfig(
     val integrations: Map<String, ClientRestIntegration> = emptyMap(),
+    val ownerOrigin: String? = null,
+    val atlas: AtlasToolCatalogConfig? = null,
 ) {
     internal fun validate() {
         val proxyTokens = mutableSetOf<String>()
@@ -55,34 +64,61 @@ data class ClientRestTransportConfig(
             }
             val outboundToken = client.outboundToken
             require(
-                if (outboundToken == null) client.webhookUrl == null && client.mcpUrl == null
+                if (outboundToken == null) client.webhookUrl == null && client.mcpUrl == null && client.toolCallUrl == null
                 else outboundToken.isNotBlank() && outboundToken.none(Char::isISOControl),
             ) {
-                "A webhook or MCP endpoint requires a valid outbound token."
+                "A webhook or tool endpoint requires a valid outbound token."
             }
             client.webhookUrl?.let(::validateEndpoint)
             client.mcpUrl?.let(::validateEndpoint)
+            client.toolCallUrl?.let(::validateEndpoint)
+            val project = client.atlasProject
+            if (project != null) {
+                require(project.matches(Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,63}"))) { "Invalid Atlas project ID." }
+                require(atlas != null && client.toolCallUrl != null && client.mcpUrl == null) {
+                    "Atlas-backed clients require Atlas configuration and toolCallUrl."
+                }
+            } else {
+                require(client.toolCallUrl == null && client.atlasExcludedTools.isEmpty()) { "Configure atlasProject for Atlas-backed tools." }
+            }
         }
+        require(ownerOrigin == null || restOrigin(ownerOrigin) != null) {
+            "SOUZ_REST_ADVERTISE_URL must be an HTTP(S) origin without a path."
+        }
+        atlas?.validate()
     }
 
     private fun validateEndpoint(value: String) {
-        val uri = runCatching { URI.create(value) }.getOrNull()
-        require(uri != null && (uri.scheme == "http" || uri.scheme == "https") && uri.host != null &&
-            uri.userInfo == null && uri.query == null && uri.fragment == null && !uri.path.isNullOrEmpty()
-        ) { "Invalid REST client endpoint." }
+        require(!httpUri(value)?.path.isNullOrEmpty()) { "Invalid REST client endpoint." }
     }
 
     companion object {
-        internal fun load(integrations: String?): ClientRestTransportConfig {
+        internal fun load(
+            integrations: String?,
+            ownerOrigin: String?,
+            atlasUrl: String? = null,
+            atlasEnvironment: String? = null,
+            atlasToken: String? = null,
+        ): ClientRestTransportConfig {
             val clients: Map<String, ClientRestIntegration> = if (integrations == null) emptyMap() else try {
                 restJsonMapper.readValue(integrations)
             } catch (_: JsonProcessingException) {
                 throw BackendConfigurationException("SOUZ_REST_CLIENTS must be a JSON object keyed by integration ID.")
             }
-            return ClientRestTransportConfig(clients)
+            val atlas = if (atlasUrl != null || atlasToken != null) {
+                AtlasToolCatalogConfig(atlasUrl.orEmpty(), atlasEnvironment ?: "ift", atlasToken.orEmpty())
+            } else null
+            return ClientRestTransportConfig(clients, ownerOrigin?.trim()?.trimEnd('/')?.takeIf(String::isNotEmpty), atlas)
         }
     }
 }
+
+internal fun httpUri(value: String): URI? = runCatching { URI.create(value) }.getOrNull()?.takeIf {
+    (it.scheme == "http" || it.scheme == "https") && it.host != null &&
+        it.userInfo == null && it.query == null && it.fragment == null
+}
+
+private fun restOrigin(value: String): URI? = httpUri(value)?.takeIf { it.path.isEmpty() }
 
 internal class ClientRestTransport(
     private val config: ClientRestTransportConfig,
@@ -91,6 +127,7 @@ internal class ClientRestTransport(
 ) : AutoCloseable {
     val enabled: Boolean get() = config.integrations.isNotEmpty()
     private val http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(2)).build()
+    private val atlas = config.atlas?.let { AtlasToolCatalog(it, http) }
     private val webhookClients = config.integrations.filterValues { it.webhookUrl != null }
     private val mcp = config.integrations.values.mapNotNull { it.mcpUrl }.toSet()
         .takeIf { it.isNotEmpty() }?.let { createMcpHttpClient(McpNetworkPolicy(it)) }
@@ -104,7 +141,20 @@ internal class ClientRestTransport(
         }?.key
     }
 
-    fun hasToolEndpoint(chat: Chat): Boolean = config.integrations[chat.clientIntegrationId]?.mcpUrl != null
+    fun hasToolEndpoint(chat: Chat): Boolean = config.integrations[chat.clientIntegrationId]?.let {
+        it.toolCallUrl != null || it.mcpUrl != null
+    } == true
+
+    suspend fun withAtlasTools(channel: ClientToolChannel): ClientToolChannel {
+        val client = config.integrations[channel.chat.clientIntegrationId] ?: return channel
+        val project = client.atlasProject ?: return channel
+        val tools = checkNotNull(atlas).tools(project, client.atlasExcludedTools)
+        return channel.copy(
+            tools = (tools.orEmpty() + channel.tools).distinctBy { it.name },
+            discoveryComplete = tools != null,
+            discoverable = false,
+        )
+    }
 
     fun hasWebhook(chat: Chat): Boolean = chat.clientIntegrationId in webhookClients
 
@@ -147,7 +197,7 @@ internal class ClientRestTransport(
                     } catch (_: Exception) {
                         503
                     }
-                    val retry = code == 408 || code == 429 || code >= 500
+                    val retry = code !in 200..299
                     val wait = 500L shl (claim.attempt - 1).coerceIn(0, 7)
                     delivery.settle(claim, wait.takeIf { retry })
                 } catch (cancelled: CancellationException) {
@@ -166,11 +216,27 @@ internal class ClientRestTransport(
         return http.sendAsync(request, HttpResponse.BodyHandlers.discarding()).await().statusCode()
     }
 
+    suspend fun forward(
+        owner: String, path: String, userId: String, proxyToken: String, body: ByteArray,
+    ): HttpResponse<ByteArray>? {
+        val origin = restOrigin(owner.substringBefore('#', missingDelimiterValue = "")) ?: return null
+        if (origin.toString() == config.ownerOrigin) return null
+        val request = post("$origin$path", body, Duration.ofSeconds(7))
+            .header(BackendOpenApiSecurity.USER_IDENTITY_HEADER, userId)
+            .header(BackendOpenApiSecurity.PROXY_AUTH_HEADER, proxyToken)
+            .header(REST_FORWARDED, "1")
+            .build()
+        return try {
+            http.sendAsync(request, HttpResponse.BodyHandlers.ofByteArray()).await()
+        } catch (_: IOException) {
+            null
+        }
+    }
+
     suspend fun callTool(
         chat: Chat, threadId: UUID, callId: String, deadline: Instant, name: String, arguments: Map<String, Any?>,
     ): ClientToolOutcome {
-        val client = config.integrations[chat.clientIntegrationId]
-        val endpoint = client?.mcpUrl ?: return failure("failed", "tool_unavailable")
+        val client = config.integrations[chat.clientIntegrationId] ?: return failure("failed", "tool_unavailable")
         val turn = delivery.activeTurn(threadId, Instant.now())?.takeIf { it.chatId == chat.id }
         val routing = if (turn == null) "X-Chat-Id" to chat.id.toString() else "X-Turn-Id" to turn.turnId.toString()
         val headers = mapOf(routing, "Authorization" to client.authorizationHeader,
@@ -178,12 +244,18 @@ internal class ClientRestTransport(
         val timeLeft = Duration.between(Instant.now(), deadline).toMillis()
         return try {
             withTimeoutOrNull(timeLeft.milliseconds) {
-                val session = McpHttpSession.connect(checkNotNull(mcp), endpoint, timeLeft, requestHeaders = headers)
-                try {
-                    parseClientRestToolOutcome(restJsonMapper.readTree(session.callTool(name, arguments)))
-                        ?: failure("failed", "invalid_tool_result")
-                } finally {
-                    session.close()
+                val endpoint = client.toolCallUrl
+                if (endpoint != null) {
+                    callRestTool(endpoint, headers, Duration.ofMillis(timeLeft), name, arguments)
+                } else {
+                    val mcpUrl = client.mcpUrl ?: return@withTimeoutOrNull failure("failed", "tool_unavailable")
+                    val session = McpHttpSession.connect(checkNotNull(mcp), mcpUrl, timeLeft, requestHeaders = headers)
+                    try {
+                        parseClientRestToolOutcome(restJsonMapper.readTree(session.callTool(name, arguments)))
+                            ?: failure("failed", "invalid_tool_result")
+                    } finally {
+                        session.close()
+                    }
                 }
             } ?: failure("timed_out", "client_tool_timed_out")
         } catch (cancelled: CancellationException) {
@@ -193,8 +265,25 @@ internal class ClientRestTransport(
         }
     }
 
-    suspend fun hasTool(chat: Chat, name: String): Boolean {
+    private suspend fun callRestTool(
+        endpoint: String, headers: Map<String, String>, timeout: Duration, name: String, arguments: Map<String, Any?>,
+    ): ClientToolOutcome {
+        val body = restJsonMapper.writeValueAsBytes(mapOf("name" to name, "arguments" to arguments))
+        val request = post(endpoint, body, timeout)
+        headers.forEach { (key, value) -> request.header(key, value) }
+        val reply = http.sendAsync(request.build(), HttpResponse.BodyHandlers.ofByteArray()).await()
+        return when (reply.statusCode()) {
+            200 -> parseToolOutcome(restJsonMapper.readTree(reply.body())) ?: failure("failed", "invalid_tool_result")
+            400 -> failure("failed", "invalid_client_tool_request")
+            404 -> failure("failed", "tool_unavailable")
+            else -> failure("failed", "client_tool_outcome_unknown")
+        }
+    }
+
+    suspend fun hasTool(channel: ClientToolChannel, name: String): Boolean {
+        val chat = channel.chat
         val client = config.integrations[chat.clientIntegrationId]
+        if (client?.atlasProject != null) return channel.tools.any { it.name == name }
         val endpoint = client?.mcpUrl ?: return false
         val headers = mapOf("Authorization" to client.authorizationHeader, "X-Chat-Id" to chat.id.toString())
         return try {
@@ -252,11 +341,16 @@ internal class ClientRestTransport(
 
 internal fun parseClientRestToolOutcome(response: JsonNode): ClientToolOutcome? {
     val outcome = response.path("structuredContent")
+    if (outcome.path("status").asText() == "succeeded" && response.path("isError").asBoolean()) return null
+    return parseToolOutcome(outcome)
+}
+
+private fun parseToolOutcome(outcome: JsonNode): ClientToolOutcome? {
     val status = outcome.path("status").asText()
     val result = outcome["result"]?.takeUnless(JsonNode::isNull)
     val error = outcome["error"]?.takeUnless(JsonNode::isNull)
     if (status == "succeeded") {
-        return if (!response.path("isError").asBoolean() && result?.isObject == true && error == null) {
+        return if (result?.isObject == true && error == null) {
             ClientToolOutcome(status, result, null)
         } else {
             null

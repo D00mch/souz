@@ -213,6 +213,10 @@ data class BackendAppConfig(
                 featureFlags = BackendFeatureFlags.load(source),
                 clientRest = ClientRestTransportConfig.load(
                     integrations = source.value("SOUZ_REST_CLIENTS", "souz.rest.clients"),
+                    ownerOrigin = source.value("SOUZ_REST_ADVERTISE_URL", "souz.rest.ownerUrl"),
+                    atlasUrl = source.value("SOUZ_ATLAS_HUB_URL", "souz.atlas.url"),
+                    atlasEnvironment = source.value("SOUZ_ATLAS_HUB_ENVIRONMENT", "souz.atlas.environment"),
+                    atlasToken = source.value("SOUZ_ATLAS_HUB_TOKEN", "souz.atlas.token"),
                 ),
                 mcpProfiles = McpConnectionProfiles.load(source),
                 jevWaitCategoryThreshold = source.env("JEV_WAIT_CATEGORY_THRESHOLD")?.let {

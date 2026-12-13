@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.SerializationFeature
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.zaxxer.hikari.HikariDataSource
 import java.time.Clock
+import java.util.UUID
 import ru.souz.backend.plugins.*
 import org.kodein.di.DI
 import org.kodein.di.bindSingleton
@@ -235,6 +236,7 @@ fun backendDiModule(
     bindSingleton<ClientRequestRepository> {
         PostgresClientRequestRepository(
             dataSource = instance(),
+            localRuntimeOwner = instance<ClientThreadRuntimeRegistry>().runtimeOwner,
             captureHistoryMemory = appConfig.hindsightApiUrl != null,
             clock = instance(),
             metrics = instance(),
@@ -285,7 +287,10 @@ fun backendDiModule(
     bindSingleton { AgentEventBus(instance()) }
     bindSingleton { PostgresClientDelivery(instance<HikariDataSource>()) }
     bindSingleton { ClientRestTransport(appConfig.clientRest, instance(), instance()) }
-    bindSingleton { ClientThreadRuntimeRegistry() }
+    bindSingleton {
+        appConfig.clientRest.ownerOrigin?.let { ClientThreadRuntimeRegistry("$it#${UUID.randomUUID()}") }
+            ?: ClientThreadRuntimeRegistry()
+    }
     bindSingleton {
         UserProviderKeyService(
             repository = instance(),
@@ -586,6 +591,7 @@ fun backendDiModule(
         BackendHttpDependencies(
             clientRestTransport = instance(),
             clientDelivery = instance(),
+            jobService = instance(),
             personalitySync = instance(),
             bootstrapService = instance(),
             metrics = instance(),

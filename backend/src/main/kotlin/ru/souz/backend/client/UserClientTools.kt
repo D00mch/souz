@@ -20,6 +20,7 @@ data class ClientToolChannel(
     val tools: List<ClientToolDefinition>,
     /** A successful catalogue for this channel is known, including an empty one. */
     val discoveryComplete: Boolean,
+    val discoverable: Boolean = true,
 )
 
 internal data class UserClientTool(
@@ -29,7 +30,8 @@ internal data class UserClientTool(
 
 internal fun List<ClientToolChannel>.userClientTools(excludedNames: Set<String>): List<UserClientTool> =
     flatMap { channel ->
-        val discovery = if (channel.chat.clientIntegrationId == null) discoveryTool else restDiscoveryTool
+        val discovery = if (!channel.discoverable) emptyList() else
+            listOf(if (channel.chat.clientIntegrationId == null) discoveryTool else restDiscoveryTool)
         (channel.tools.filter { it.name !in clientToolDiscoveryNames } + discovery)
             .filter { it.name !in excludedNames && !isHostSkillId(it.name) }
             .map { it to channel }

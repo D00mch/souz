@@ -526,6 +526,8 @@ class BackendCompositionE2eTest {
             "/v1/me/provider-keys" to setOf("get"),
             "/v1/me/provider-keys/{provider}" to setOf("put", "delete"),
             "/v1/chats" to setOf("get", "post"),
+            "/v1/threads" to setOf("get"),
+            "/v1/scheduled-tasks" to setOf("get"),
             "/v1/chats/{chatId}/threads/{threadId}" to setOf("get"),
             "/v1/chats/{chatId}/turns" to setOf("post"),
             "/v1/chats/{chatId}/turns/{turnId}/result" to setOf("get"),

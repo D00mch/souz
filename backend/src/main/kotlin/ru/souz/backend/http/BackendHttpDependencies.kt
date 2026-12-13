@@ -19,6 +19,7 @@ import ru.souz.backend.settings.service.UserSettingsService
 import ru.souz.backend.storage.postgres.PostgresReadinessProbe
 import ru.souz.skilloauth.impl.SkillOAuthGatewayImpl
 import ru.souz.backend.plugins.PluginAdministration
+import ru.souz.jobs.JobService
 
 internal data class BackendHttpDependencies(
     val personalitySync: PersonalitySync,
@@ -42,5 +43,6 @@ internal data class BackendHttpDependencies(
     val trustedProxyToken: () -> String?,
     val clientRestTransport: ClientRestTransport,
     val clientDelivery: PostgresClientDelivery,
+    val jobService: JobService,
     val ensureTrustedUser: suspend (String) -> Unit,
 )

@@ -39,7 +39,7 @@ internal class BackendClientSkills(
         onCatalogueChanged: suspend () -> Unit,
     ): AgentToolCatalog {
         val excludedNames = serverNames + controlCommandNames
-        val selected = chatRepository.clientToolChannels(userId).userClientTools(excludedNames)
+        val selected = liveTools.withAtlasTools(chatRepository.clientToolChannels(userId)).userClientTools(excludedNames)
         return AgentToolCatalog(selected.groupBy { category(it) }.mapValues { (category, tools) ->
             tools.map { tool ->
                 ClientChannelSkill(
@@ -72,7 +72,7 @@ internal class BackendClientSkills(
         chatRepository.replaceDiscoveredClientTools(userId, channelId, DiscoveredClientTools(channelId, definitions))
         onCatalogueChanged()
         val names = definitions.map { it.name }.toSet()
-        val visible = chatRepository.clientToolChannels(userId).userClientTools(serverNames + controlCommandNames)
+        val visible = liveTools.withAtlasTools(chatRepository.clientToolChannels(userId)).userClientTools(serverNames + controlCommandNames)
             .filter { it.definition.name in names }.map(::describe)
         return ClientToolOutcome("succeeded", restJsonMapper.valueToTree(ClientToolDiscoveryResult(visible)), null)
     }
@@ -185,7 +185,7 @@ private class ClientChannelSkill(
     }
 
     private suspend fun invokeClient(functionCall: LLMResponse.FunctionCall, meta: ToolInvocationMeta): ClientToolOutcome {
-        val channels = chatRepository.clientToolChannels(meta.userId)
+        val channels = liveTools.withAtlasTools(chatRepository.clientToolChannels(meta.userId))
         val current = channels.userClientTools(excludedNames)
             .find { it.definition == registered.definition }
             ?: return failed("client_tool_unavailable", "This tool is unavailable or its definition has changed. Do not rediscover solely because a tool is absent from a completed channel catalogue.")
@@ -224,7 +224,7 @@ private class ClientChannelSkill(
     }
 
     private fun missingProvider(channel: ClientToolChannel): ClientToolOutcome {
-        if (!channel.discoveryComplete && channel.tools.none { it.name == fn.name }) {
+        if (channel.discoverable && !channel.discoveryComplete && channel.tools.none { it.name == fn.name }) {
             val discoveryName = if (channel.chat.clientIntegrationId == null) WS_TOOL_DISCOVERY_NAME else REST_TOOL_DISCOVERY_NAME
             return ClientToolOutcome("failed", null, clientToolDiscoveryRequired(channel.chat.id, discoveryName))
         }

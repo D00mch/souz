@@ -2,8 +2,10 @@ package ru.souz.backend.e2e
 
 import io.ktor.client.request.get
 import io.ktor.client.request.header
+import io.ktor.client.request.parameter
 import io.ktor.client.request.post
 import io.ktor.http.HttpStatusCode
+import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -14,8 +16,45 @@ import kotlin.test.assertTrue
 import ru.souz.backend.config.BackendFeatureFlags
 import ru.souz.backend.client.ClientRestIntegration
 import ru.souz.backend.client.ClientRestTransportConfig
+import ru.souz.jobs.CreateJobRequest
+import ru.souz.jobs.JobSchedule
+import ru.souz.llms.restJsonMapper
 
 class BackendClientRestE2eTest {
+    @Test
+    fun `scheduled tasks are owner scoped and filtered before paging`() {
+        val clients = mapOf("test" to ClientRestIntegration(REST_TEST_PROXY_TOKEN))
+        backendE2eTest("rest_schedules", configureApp = { it.copy(clientRest = ClientRestTransportConfig(clients)) }) {
+            val owner = UUID.randomUUID().toString()
+            val tasks = backend.jobService
+            val once = CreateJobRequest("Reminder", restJsonMapper.createObjectNode().put("prompt", "Private instruction"),
+                JobSchedule.Once(Instant.now().plusSeconds(3600)))
+            val reminder = tasks.createJob(owner, once)
+            val weekly = tasks.createJob(owner, once.copy(schedule = JobSchedule.Cron("0 9 * * 1", "Europe/Moscow")))
+            val cancelled = tasks.createJob(owner, once)
+            tasks.cancelJob(owner, cancelled.id)
+            tasks.createJob(UUID.randomUUID().toString(), once)
+
+            val path = "/v1/scheduled-tasks"
+            suspend fun list(query: String = "") = client.get(path + query) { trusted(owner, token = REST_TEST_PROXY_TOKEN) }
+            val all = list().jsonBody()["items"]
+            assertEquals(listOf("cancelled", "pending", "pending"), all.map { it["status"].asText() })
+            assertTrue(all.none { it.has("payload") || it.has("prompt") })
+            val first = list("?scope=active&limit=1").jsonBody()
+            val item = first["items"].single()
+            assertEquals(weekly.id.toString(), item["taskId"].asText())
+            assertEquals("0 9 * * 1", item["cron"].asText())
+            assertEquals("Europe/Moscow", item["timeZone"].asText())
+            val next = list("?scope=active&limit=1&cursor=${first["nextCursor"].asText()}").jsonBody()
+            assertEquals(reminder.id.toString(), next["items"].single()["taskId"].asText())
+            assertTrue(next.path("nextCursor").isNull)
+            assertEquals(HttpStatusCode.Unauthorized, client.get(path).status)
+            for (query in listOf("?scope=invalid", "?limit=0", "?cursor=bad")) {
+                assertEquals(HttpStatusCode.BadRequest, list(query).status)
+            }
+        }
+    }
+
     @Test
     fun `REST cancellation finishes a thread waiting for an option`() {
         val integrations = mapOf("test" to ClientRestIntegration(REST_TEST_PROXY_TOKEN))
@@ -33,15 +72,21 @@ class BackendClientRestE2eTest {
             assertEquals(HttpStatusCode.Created, created.status)
             val chat = created.jsonBody()["chatId"].asText()
             val turn = UUID.randomUUID()
-            val submitted = client.post("/v1/chats/$chat/turns") {
+            suspend fun submit(id: UUID) = client.post("/v1/chats/$chat/turns") {
                 trusted(user, token = REST_TEST_PROXY_TOKEN)
-                jsonBody("""{"turnId":"$turn","deviceId":"device","text":"Pick an option"}""")
+                jsonBody("""{"turnId":"$id","deviceId":"device","text":"Pick an option"}""")
             }
+            val submitted = submit(turn)
             assertEquals(HttpStatusCode.Accepted, submitted.status)
             val thread = UUID.fromString(submitted.jsonBody()["threadId"].asText())
             backend.awaitExecution(thread)
             assertEquals("waiting_option", backend.executionRepository.get(user, thread)?.status?.value)
+            val activeOnly = client.get("/v1/threads?scope=active") { trusted(user, token = REST_TEST_PROXY_TOKEN) }
+            assertEquals(HttpStatusCode.OK, activeOnly.status)
+            assertEquals(listOf(thread.toString()), activeOnly.jsonBody()["items"].map { it["threadId"].asText() })
 
+            val retryId = UUID.randomUUID()
+            assertEquals(HttpStatusCode.ServiceUnavailable, submit(retryId).status)
             val cancel = client.post("/v1/chats/$chat/threads/$thread/cancel") {
                 trusted(user, token = REST_TEST_PROXY_TOKEN)
             }
@@ -51,6 +96,24 @@ class BackendClientRestE2eTest {
             }
             assertEquals(HttpStatusCode.OK, result.status)
             assertEquals("thread_cancelled", result.jsonBody()["error"].asText())
+
+            val followUp = submit(retryId)
+            assertEquals(HttpStatusCode.Accepted, followUp.status)
+            val latest = followUp.jsonBody()["threadId"].asText()
+            val first = client.get("/v1/threads?limit=1") { trusted(user, token = REST_TEST_PROXY_TOKEN) }
+            assertEquals(HttpStatusCode.OK, first.status)
+            val page = first.jsonBody()
+            assertEquals(listOf(latest), page["items"].map { it["threadId"].asText() })
+            val second = client.get("/v1/threads?limit=1") {
+                trusted(user, token = REST_TEST_PROXY_TOKEN)
+                parameter("cursor", page["nextCursor"].asText())
+            }
+            assertEquals(HttpStatusCode.OK, second.status)
+            assertEquals(listOf(thread.toString()), second.jsonBody()["items"].map { it["threadId"].asText() })
+            assertEquals(HttpStatusCode.BadRequest, client.get("/v1/threads?scope=invalid") {
+                trusted(user, token = REST_TEST_PROXY_TOKEN)
+            }.status)
+            assertEquals(HttpStatusCode.Unauthorized, client.get("/v1/threads").status)
         }
     }
 
@@ -97,6 +160,14 @@ class BackendClientRestE2eTest {
                 }
                 val status = client.get("/v1/chats/$chatId/threads/$threadId?clientType=backend") { trusted(user, token = REST_TEST_PROXY_TOKEN) }
                 assertEquals(HttpStatusCode.OK, status.status)
+                val otherIntegration = client.get("/v1/threads?scope=all") { trusted(user, token = secondToken) }
+                assertEquals(HttpStatusCode.OK, otherIntegration.status)
+                assertTrue(otherIntegration.jsonBody()["items"].isEmpty)
+                val otherUser = client.get("/v1/threads?scope=all") {
+                    trusted(UUID.randomUUID().toString(), token = REST_TEST_PROXY_TOKEN)
+                }
+                assertEquals(HttpStatusCode.OK, otherUser.status)
+                assertTrue(otherUser.jsonBody()["items"].isEmpty)
                 val resultPath = "${turnPath(chatId)}/$turnId/result"
                 assertEquals(HttpStatusCode.Unauthorized, client.get(resultPath).status)
                 assertEquals(HttpStatusCode.NotFound, client.get(resultPath) { trusted(UUID.randomUUID().toString(), token = REST_TEST_PROXY_TOKEN) }.status)

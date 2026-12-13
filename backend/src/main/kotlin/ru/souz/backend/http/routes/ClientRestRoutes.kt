@@ -2,11 +2,13 @@ package ru.souz.backend.http.routes
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.core.type.TypeReference
+import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.HttpMethod
 import io.ktor.openapi.GenericElement
 import io.ktor.openapi.JsonSchema
 import io.ktor.openapi.JsonType
+import io.ktor.openapi.Operation
 import io.ktor.openapi.Responses
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.header
@@ -14,11 +16,13 @@ import io.ktor.server.request.httpMethod
 import io.ktor.server.request.path
 import io.ktor.server.request.receiveChannel
 import io.ktor.server.response.respond
+import io.ktor.server.response.respondBytes
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.utils.io.readRemaining
 import java.io.IOException
+import java.time.Instant
 import kotlinx.io.readByteArray
 import java.util.UUID
 import ru.souz.backend.chat.model.Chat
@@ -31,8 +35,12 @@ import ru.souz.backend.client.ConversationReceipt
 import ru.souz.backend.client.ConversationTurn
 import ru.souz.backend.client.HistoryAppendPayload
 import ru.souz.backend.client.HistoryToolCallContent
+import ru.souz.backend.client.PublicThreadStatusResponse
 import ru.souz.backend.client.ClientRestResult
+import ru.souz.backend.client.ClientThreadOwner
 import ru.souz.backend.client.RecognizedTextContent
+import ru.souz.backend.client.REST_FORWARDED
+import ru.souz.backend.execution.repository.ClientThreadCursor
 import ru.souz.backend.http.BackendHttpDependencies
 import ru.souz.backend.http.BackendOpenApiTags
 import ru.souz.backend.http.BackendV1Exception
@@ -41,23 +49,47 @@ import ru.souz.backend.http.describeV1
 import ru.souz.backend.http.emptyResponse
 import ru.souz.backend.http.jsonBody
 import ru.souz.backend.http.jsonResponse
+import ru.souz.backend.http.positiveIntQueryParameter
+import ru.souz.backend.http.queryPositiveInt
 import ru.souz.backend.http.requireChatId
 import ru.souz.backend.http.requireJsonContentV1
 import ru.souz.backend.http.requireThreadId
 import ru.souz.backend.http.uuidPathParameter
 import ru.souz.backend.security.resolveRequestIdentity
 import ru.souz.backend.security.trustedProxyCredential
+import ru.souz.jobs.JobInfo
+import ru.souz.jobs.JobSchedule
+import ru.souz.jobs.JobStatus
 
 internal const val IDEMPOTENCY_KEY = "Idempotency-Key"
 private val clientRestPaths = Regex("/v1/chats/[^/]+/(turns(/[^/]+/result)?|history|threads/[^/]+/cancel)")
 
 internal fun ApplicationCall.isClientRestRequest(): Boolean =
     clientRestPaths.matches(request.path()) ||
+        (request.httpMethod == HttpMethod.Get && (request.path() == "/v1/threads" || request.path() == "/v1/scheduled-tasks")) ||
         (request.httpMethod == HttpMethod.Post && request.path() == "/v1/chats" && request.header(IDEMPOTENCY_KEY) != null)
 internal data class ClientRestCreate(val tools: List<ClientToolDefinition> = emptyList(), val parameters: Map<String, String> = emptyMap())
 internal data class ClientRestChatId(val chatId: String)
 internal data class ClientRestThreadId(val threadId: String)
 internal data class ClientRestError(val error: String)
+internal data class ClientRestThreadPage(val items: List<PublicThreadStatusResponse>, val nextCursor: String? = null)
+internal data class ScheduledTaskPage(val items: List<ScheduledTaskSummary>, val nextCursor: String?)
+internal data class ScheduledTaskSummary(
+    val taskId: String,
+    val title: String,
+    val status: String,
+    val scheduledAt: String,
+    val cron: String?,
+    val timeZone: String?,
+    val lastRunAt: String?,
+)
+
+private fun JobInfo.summary(): ScheduledTaskSummary {
+    val recurring = schedule as? JobSchedule.Cron
+    return ScheduledTaskSummary(id.toString(), title, status.name.lowercase(), scheduledAt.toString(),
+        recurring?.expression, recurring?.timeZone, lastFinishedAt?.toString())
+}
+
 internal data class ClientRestToolHistory(val name: String, val arguments: Map<String, JsonNode>, val result: Map<String, JsonNode>)
 internal data class ClientRestHistory(val role: String, val text: String? = null, val toolCall: ClientRestToolHistory? = null) {
     fun toInput(): HistoryAppendPayload {
@@ -109,8 +141,60 @@ internal suspend fun ApplicationCall.createRestChat(deps: BackendHttpDependencie
     respond(if (created.duplicate) HttpStatusCode.OK else HttpStatusCode.Created, ClientRestChatId(created.chat.id.toString()))
 }
 
+private fun ApplicationCall.activeOnly(): Boolean = when (request.queryParameters["scope"]) {
+    null, "all" -> false
+    "active" -> true
+    else -> throw ClientContractException("invalid_request", "Expected scope=all or scope=active.")
+}
+
+private inline fun <reified T : Any> Operation.Builder.listPage() {
+    parameters {
+        query("scope") {
+            description = "all (default) or active."
+            schema = JsonSchema(type = JsonType.STRING, enum = listOf(GenericElement("all"), GenericElement("active")),
+                default = GenericElement("all"))
+        }
+        positiveIntQueryParameter("limit", "Page size, capped at 100.", 25)
+        query("cursor") { description = "The nextCursor returned by the previous page."; schema = JsonSchema(type = JsonType.STRING) }
+    }
+    responses {
+        jsonResponse<T>(HttpStatusCode.OK, "One page, newest first.")
+        jsonResponse<ClientRestError>(HttpStatusCode.BadRequest, "Invalid scope, limit or cursor.")
+        jsonResponse<ClientRestError>(HttpStatusCode.Unauthorized, "Trusted proxy authentication is required.")
+    }
+}
+
 internal fun Route.clientRestRoutes(deps: BackendHttpDependencies) {
     val chatPath = "/v1/chats/{chatId}"
+    get("/v1/threads") {
+        call.clientRestErrors {
+            val identity = restClientIdentity(deps)
+            val cursor = request.queryParameters["cursor"]?.let(::parseThreadCursor)
+            val limit = queryPositiveInt("limit", 25, 100)
+            val threads = deps.publicClientService.listRestThreads(identity.userId, identity.integrationId, activeOnly(), cursor, limit + 1)
+            val items = threads.take(limit)
+            val nextCursor = items.lastOrNull()?.takeIf { threads.size > limit }?.let { "${it.startedAt}/${it.threadId}" }
+            respond(ClientRestThreadPage(items, nextCursor))
+        }
+    }.describeV1("listRestThreads", BackendOpenApiTags.CHATS, "List the user's client threads",
+        "Returns chat threads for the authenticated user and integration, newest first. Scheduled tasks are excluded.",
+    ) { listPage<ClientRestThreadPage>() }
+
+    get("/v1/scheduled-tasks") {
+        call.clientRestErrors {
+            val owner = restClientIdentity(deps).userId
+            val page = deps.jobService.listJobs(
+                owner, queryPositiveInt("limit", 25, 100), request.queryParameters["cursor"]?.let(::uuid),
+                includeInactive = !activeOnly(),
+            )
+            respond(ScheduledTaskPage(page.items.map { it.summary() }, page.nextCursor?.toString()))
+        }
+    }.describeV1("listScheduledTasks", BackendOpenApiTags.EXECUTIONS, "List the user's scheduled tasks",
+        "User-wide one-off and recurring tasks. Active includes pending and running. " +
+            "Dispatch statuses are ${JobStatus.entries.joinToString { it.name.lowercase() }}. " +
+            "scheduledAt is the scheduled time of the current or last occurrence. Recurring tasks include cron and timeZone.",
+    ) { listPage<ScheduledTaskPage>() }
+
     post("$chatPath/turns") {
         call.clientRestCommand(deps) { chat, bytes ->
             val turn = call.decodeClientRest<ClientRestTurn>(bytes).toInput(chat.userId)
@@ -188,7 +272,20 @@ internal fun Route.clientRestRoutes(deps: BackendHttpDependencies) {
 private suspend inline fun ApplicationCall.clientRestCommand(deps: BackendHttpDependencies, command: (Chat, ByteArray) -> Unit) =
     clientRestErrors {
         val chat = requireRestChat(deps, restClientIdentity(deps))
-        command(chat, clientRestBody())
+        val body = clientRestBody()
+        try {
+            command(chat, body)
+        } catch (route: ClientThreadOwner) {
+            val forwarded = if (request.header(REST_FORWARDED) == null) {
+                deps.clientRestTransport.forward(
+                    route.owner, request.path(), chat.userId, checkNotNull(trustedProxyCredential()), body,
+                )
+            } else null
+            if (forwarded == null) throw ClientContractException("thread_unavailable", "The thread owner is unavailable.")
+            val status = HttpStatusCode.fromValue(forwarded.statusCode())
+            if (status == HttpStatusCode.NoContent) respond(status)
+            else respondBytes(forwarded.body(), ContentType.Application.Json, status)
+        }
     }
 
 private class RestClientIdentity(val integrationId: String, val userId: String) {
@@ -257,12 +354,20 @@ private inline fun <reified T : Any> ApplicationCall.decodeClientRest(bytes: Byt
 private fun uuid(raw: String?): UUID = raw?.let { runCatching { UUID.fromString(it) }.getOrNull()?.takeIf { id -> id.toString() == it } }
     ?: throw ClientContractException("invalid_request", "Expected a UUID.")
 
+private fun parseThreadCursor(value: String): ClientThreadCursor {
+    val parts = value.split('/', limit = 2)
+    val startedAt = runCatching { Instant.parse(parts[0]) }.getOrNull()
+        ?.takeIf { it.epochSecond in -62_167_219_200L..253_402_300_799L }
+    if (startedAt == null || parts.size != 2) throw ClientContractException("invalid_request", "Invalid thread cursor.")
+    return ClientThreadCursor(startedAt, uuid(parts[1]))
+}
+
 private fun Responses.Builder.clientRestErrors() {
     jsonResponse<ClientRestError>(HttpStatusCode.BadRequest, "Invalid request.")
     jsonResponse<ClientRestError>(HttpStatusCode.Unauthorized, "Trusted proxy authentication is required.")
     jsonResponse<ClientRestError>(HttpStatusCode.NotFound, "Chat, thread or turn not found.")
     jsonResponse<ClientRestError>(HttpStatusCode.Conflict, "The request conflicts with existing data.")
-    jsonResponse<ClientRestError>(HttpStatusCode.ServiceUnavailable, "The active thread is unavailable on this instance.")
+    jsonResponse<ClientRestError>(HttpStatusCode.ServiceUnavailable, "The active thread owner is unavailable.")
 }
 
 private val turnExample = GenericElement(mapOf(

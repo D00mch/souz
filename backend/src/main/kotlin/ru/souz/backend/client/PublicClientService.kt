@@ -32,6 +32,7 @@ import ru.souz.backend.execution.model.AgentExecution
 import ru.souz.backend.execution.model.acceptsInput
 import ru.souz.backend.execution.model.isActive
 import ru.souz.backend.execution.repository.AgentExecutionRepository
+import ru.souz.backend.execution.repository.ClientThreadCursor
 import ru.souz.backend.execution.service.AgentExecutionService
 import ru.souz.backend.settings.service.UserSettingsOverrides
 import ru.souz.backend.toolcall.repository.ToolCallContext
@@ -83,6 +84,18 @@ internal class PublicClientService(
         val execution = executionRepository.getByChat(chat.userId, chat.id, threadId)
             ?: throw ClientContractException("thread_not_found", "Thread not found.")
         return execution.toPublicThreadStatus(chat.id, now)
+    }
+
+    suspend fun listRestThreads(
+        userId: String,
+        integrationId: String,
+        active: Boolean,
+        before: ClientThreadCursor?,
+        limit: Int,
+    ): List<PublicThreadStatusResponse> {
+        val now = Instant.now()
+        return executionRepository.listClientThreads(userId, integrationId, now.takeIf { active }, before, limit)
+            .map { it.toPublicThreadStatus(it.chatId, now) }
     }
 
     suspend fun handleMessage(chat: Chat, frame: MessageSubmitFrame): HandledClientFrame {
@@ -541,11 +554,14 @@ internal class PublicClientService(
         }
         key.request(
             execution?.id,
-            if (key.kind == REST_TURN) ConversationReceipt(error = when (code) {
-                "thread_not_found" -> "not_found"
-                "thread_already_terminal" -> "thread_closed"
-                else -> "thread_unavailable"
-            }) else MessageSubmitAck.rejected(key.chatId.toString(), key.requestId, ClientError(code, message), now),
+            if (key.kind != REST_TURN) {
+                MessageSubmitAck.rejected(key.chatId.toString(), key.requestId, ClientError(code, message), now)
+            } else when (code) {
+                "thread_not_found" -> ConversationReceipt(error = "not_found")
+                "thread_already_terminal" -> ConversationReceipt(error = "thread_closed")
+                // A temporary refusal must not consume the turn ID.
+                else -> throw ClientContractException("thread_unavailable", message)
+            },
             now,
         )
     }
@@ -613,6 +629,8 @@ private fun ClientRequestResult.storedRequest(): ClientRequest = when (this) {
     is ClientRequestResult.Rejected -> request
     else -> error("Request has no stored transport result: $this")
 }
+
+internal class ClientThreadOwner(val owner: String) : RuntimeException()
 
 internal class ClientContractException(
     val code: String,
