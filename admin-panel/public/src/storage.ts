@@ -11,6 +11,7 @@ export function panelStorage(owner:string, area:(name:Area)=>Store, warn:()=>voi
   const prefix = "souz.review.v1.live-" + owner + ".";
   const archivePrefix = prefix + "run.";
   const chatPrefix = prefix + "chat.";
+  const historyClearedKey = prefix + "historyCleared";
   const manualKey = "souz.panel." + owner + ".chat";
   const inspectionPrefix = manualKey + ".inspection.";
   const activeKey = prefix + "active";
@@ -70,6 +71,11 @@ export function panelStorage(owner:string, area:(name:Area)=>Store, warn:()=>voi
   function saveChatReference(run:ManualRun) {
     if (!run.chatId || fallbackChats.has(run.chatId) || preference("localStorage", chatPrefix + run.chatId)) return false;
     const {chatId:id, started, model, liveOptions, webSearch} = run;
+    const clearedAt = Number(preference("localStorage", historyClearedKey));
+    if (started <= clearedAt) {
+      const lastMessage = run.messages.findLast(message => message.who === "You");
+      if (!lastMessage || started + lastMessage.at <= clearedAt) return false;
+    }
     storeEntry(chatPrefix + id, {manual:true, id, started, model, liveOptions, webSearch}, fallbackChats);
     return true;
   }
@@ -121,7 +127,7 @@ export function panelStorage(owner:string, area:(name:Area)=>Store, warn:()=>voi
   }
   return {
     prefix, preference, remember, restoreManual, rememberActive, restoreActive,
-    historyClearedKey:prefix + "historyCleared", storedHistoryKey, readHistory, findArchivedChat, findArchivedRun,
+    historyClearedKey, storedHistoryKey, readHistory, findArchivedChat, findArchivedRun,
     saveChatReference, saveInspection,
     saveArchive:(run:ScenarioRun) => storeEntry(archivePrefix + run.id, run, fallbackRuns),
     saveDraft:(draft:string) => remember("sessionStorage", manualKey + ".draft", draft),

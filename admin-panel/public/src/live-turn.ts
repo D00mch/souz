@@ -150,7 +150,6 @@ export async function advanceLive(run:Run, actions:TurnActions) {
       const chat = await api.create({requestId:run.id, title:runName(run).slice(0,160), demoTrains,
         webSearch:run.webSearch}, signal);
       run.chatId = chat.id;
-      if (run.manual) archiveChat(run);
       recordStep(run);
     }
     const path = "chats/" + run.chatId + "/";
@@ -166,6 +165,7 @@ export async function advanceLive(run:Run, actions:TurnActions) {
       // A lost ACK leaves acceptance unknown. Recover the exact receipt before cancelling.
       if (!turn.submitted) {
         turn.submitted = true;
+        if (run.manual) archiveChat(run);
         recordStep(run);
       }
       const result = await api.submit(path, {

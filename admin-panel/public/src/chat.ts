@@ -1,4 +1,4 @@
-import { api, liveOwner, storage, reloading, preference } from "./context.ts";
+import { api, liveOwner, storage, reloading } from "./context.ts";
 import { element } from "./dom.ts";
 import { isTerminal, type Run, type ManualRun, type ChatReference } from "./runs.ts";
 import { queueLiveMessage, appendLiveEvents } from "./live-turn.ts";
@@ -32,9 +32,10 @@ export const chatModelPicker = setupWorkspacePicker(chatModel, {
 });
 
 
-if (manualChat && manualChat.started > (Number(preference("localStorage", storage.historyClearedKey)) || 0))
+if (manualChat) {
   storage.saveChatReference(manualChat);
-if (manualChat) storage.saveInspection(manualChat);
+  storage.saveInspection(manualChat);
+}
 
 function saveDraft() {
   clearTimeout(draftTimer);

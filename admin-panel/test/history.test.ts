@@ -4,6 +4,7 @@ import { setImmediate } from "node:timers/promises";
 import { panelApi } from "../public/src/api.ts";
 import { chatPages } from "../public/src/pages.ts";
 import { loadExecutionDetails, restoreChatExecutions } from "../public/src/executions.ts";
+import { advanceLive, queueLiveMessage } from "../public/src/live-turn.ts";
 import { panelStorage } from "../public/src/storage.ts";
 import type { ScenarioRun } from "../public/src/runs.ts";
 
@@ -60,12 +61,50 @@ test("quota failures bound both archives and remove stale pending submissions", 
   assert.deepEqual(removed, ["souz.panel.tester.chat", "souz.review.v1.live-tester.active"]);
 });
 
-test("reload restores the chat and separate draft but rejects a foreign owner and a malformed pending turn", () => {
-  const run = running();
+function memoryStorage() {
   const values = new Map<string,string>();
   const store = panelStorage("tester", () => ({
     getItem:key => values.get(key) ?? null, setItem:(key, value) => values.set(key, value), removeItem:key => values.delete(key),
   }), () => {});
+  return {store, values};
+}
+
+test("cleared chats return to history on a new message, not on reload or a delayed reply", async () => {
+  const {store, values} = memoryStorage();
+  const run = running();
+  const id = run.chatId!;
+  run.started = 1000;
+  queueLiveMessage(run, "First");
+  run.pendingTurn!.submitted = true;
+  run.pendingTurn!.executionId = crypto.randomUUID();
+  store.saveChatReference(run);
+  store.saveManual(run, run.model);
+  for (const key of values.keys()) if (store.storedHistoryKey(key)) values.delete(key);
+  values.set(store.historyClearedKey, "2000");
+  const restored = store.restoreManual(true)!.run!;
+  assert.equal(store.saveChatReference(restored), false);
+
+  const api = panelApi(async path => {
+    if (path === "chats/" + id + "/messages") return {execution:{id:crypto.randomUUID()}};
+    if (path.startsWith("chats/" + id + "/events?")) return {items:[{type:"thread.completed",
+      executionId:restored.pendingTurn!.executionId, createdAt, payload:{response:"Reply"}}]};
+    return {};
+  });
+  const step = () => advanceLive(restored, {api, recordStep() {}, scheduleStep() {}, archiveChat:store.saveChatReference,
+    panelWebSearchEnabled:()=>false, runName:()=>"Chat"});
+  await step();
+  assert.equal(restored.state, "completed");
+  assert.equal(store.findArchivedChat(id), undefined);
+  queueLiveMessage(restored, "Continue");
+  await step();
+  assert.equal(restored.state, "completed");
+  assert.equal(store.findArchivedChat(id)?.id, id);
+  assert.equal(store.saveChatReference(restored), false);
+});
+
+test("reload restores the chat and separate draft but rejects a foreign owner and a malformed pending turn", () => {
+  const run = running();
+  const {store, values} = memoryStorage();
   store.saveManual(run, "demo");
   store.saveDraft("unfinished");
   const restored = store.restoreManual(true);
