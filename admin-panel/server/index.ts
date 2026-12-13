@@ -248,7 +248,7 @@ const server = createServer(async (request, response) => {
       return;
     }
     if (request.method !== "GET") throw new RequestError(405, "method_not_allowed");
-    const isEntry = ["/", "/index.html", "/review.html"].includes(url.pathname);
+    const isEntry = url.pathname === "/" || url.pathname === "/index.html";
     if (!isEntry && !assetPath.test(url.pathname)) throw new RequestError(404, "not_found");
     const name = isEntry ? "index.html" : url.pathname.slice(1);
     let file:Buffer|string = await readFile(resolve(publicDir, name));

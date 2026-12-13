@@ -2,7 +2,7 @@ import { z } from "zod";
 import { chatReference, inspection, isTerminal, manualRun, scenarioKey, scenarioRun,
   type ChatReference, type ManualRun, type ScenarioKey, type ScenarioRun, type Summary } from "./runs.ts";
 
-const session = z.object({run:manualRun.optional(), requestedModel:z.string().optional(), draft:z.string().optional()});
+const session = z.object({run:manualRun.optional(), requestedModel:z.string()});
 const active = z.object({selectedKey:scenarioKey, activeRuns:z.array(z.unknown())});
 type Area = "sessionStorage" | "localStorage";
 type Store = {getItem:(key:string)=>string|null, setItem:(key:string, value:string)=>void, removeItem:(key:string)=>void};
@@ -39,12 +39,10 @@ export function panelStorage(owner:string, area:(name:Area)=>Store, warn:()=>voi
       remember("sessionStorage", manualKey + ".draft", "");
       return;
     }
-    const raw = parse(preference("sessionStorage", manualKey));
-    const legacy = manualRun.safeParse(raw).data;
-    const saved = session.safeParse(raw).data;
-    const run = legacy ?? saved?.run;
+    const saved = session.safeParse(parse(preference("sessionStorage", manualKey))).data;
+    const run = saved?.run;
     return {run:run?.owner === owner ? run : undefined, requestedModel:saved?.requestedModel ?? "",
-      draft:preference("sessionStorage", manualKey + ".draft") ?? saved?.draft ?? ""};
+      draft:preference("sessionStorage", manualKey + ".draft") ?? ""};
   }
   function restoreActive(reload:boolean) {
     if (!reload) return saveSession(activeKey);

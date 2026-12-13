@@ -61,15 +61,20 @@ test("quota failures bound both archives and remove stale pending submissions", 
   assert.deepEqual(removed, ["souz.panel.tester.chat", "souz.review.v1.live-tester.active"]);
 });
 
-test("reload accepts a legacy manual chat but rejects a foreign owner and a malformed pending turn", () => {
+test("reload restores the chat and separate draft but rejects a foreign owner and a malformed pending turn", () => {
   const run = running();
-  let value = JSON.stringify(run);
+  const values = new Map<string,string>();
   const store = panelStorage("tester", () => ({
-    getItem:key => key.endsWith(".chat") ? value : null, setItem() {}, removeItem() {},
+    getItem:key => values.get(key) ?? null, setItem:(key, value) => values.set(key, value), removeItem:key => values.delete(key),
   }), () => {});
-  assert.equal(store.restoreManual(true)?.run?.pendingTurn?.clientMessageId, run.pendingTurn!.clientMessageId);
+  store.saveManual(run, "demo");
+  store.saveDraft("unfinished");
+  const restored = store.restoreManual(true);
+  assert.equal(restored?.run?.pendingTurn?.clientMessageId, run.pendingTurn!.clientMessageId);
+  assert.equal(restored?.requestedModel, "demo");
+  assert.equal(restored?.draft, "unfinished");
   for (const change of [{owner:"other"}, {pendingTurn:{content:"stale"}}]) {
-    value = JSON.stringify({run:{...run, ...change}});
+    values.set("souz.panel.tester.chat", JSON.stringify({run:{...run, ...change}, requestedModel:"demo"}));
     assert.equal(store.restoreManual(true)?.run, undefined);
   }
 });

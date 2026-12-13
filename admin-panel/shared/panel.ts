@@ -2,7 +2,7 @@ import { z } from "zod";
 
 export const tester = z.object({id:z.string(), label:z.string()});
 export type Tester = z.infer<typeof tester>;
-export const mcpServer = z.object({
+const mcpServer = z.object({
   enabled:z.boolean(), description:z.string(), url:z.string().nullish(), authProfile:z.string().nullish(),
 });
 export const options = z.object({locale:z.string(), timeZone:z.string()});
@@ -72,7 +72,7 @@ export const eventPayload = z.looseObject({
   assistantMessageId:z.string().nullish(), errorCode:z.string().nullish(), message:z.string().nullish(),
   error:failure.nullish(),
 });
-export const event = z.looseObject({
+const event = z.looseObject({
   seq:z.int().nullish(), type:z.string(), executionId:z.string().nullish(), clientEventId:z.string().optional(),
   createdAt:z.string(), payload:eventPayload,
 });
