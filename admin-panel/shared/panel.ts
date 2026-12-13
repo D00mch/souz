@@ -36,6 +36,14 @@ export const connectionState = z.object({
   items:z.array(connection.extend({pending:z.boolean(), pendingRemoval:z.boolean().optional()})),
 });
 export type ConnectionState = z.infer<typeof connectionState>;
+export function activeStandModelLabels(items:z.infer<typeof connection>[]) {
+  const labels = items.map(({modelId, baseUrl}) => modelId + " · " + new URL(baseUrl).host);
+  return new Map(items.map(({alias}, index) => {
+    const label = labels[index];
+    return [alias, labels.indexOf(label) === labels.lastIndexOf(label) ? label : label + " · " + alias.slice(-8)];
+  }));
+}
+
 export type ConnectionDraft = {baseUrl:string, modelId:string, apiKey:string, disableThinking:boolean, receipt?:string};
 export const connectionResult = z.object({
   receipt:z.string().optional(), issue:z.string().optional(), verified:z.boolean().optional(), saved:z.boolean().optional(),

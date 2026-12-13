@@ -1,6 +1,6 @@
 import { api } from "./context.ts";
 import { element } from "./dom.ts";
-import { connectionRefresh } from "./refresh.ts";
+import { connectionRefresh, replacementModels } from "./refresh.ts";
 import { type Bootstrap, type ConnectionDraft, type ConnectionState } from "../../shared/panel.ts";
 import { settingsCategoryButtons } from "./workspace.ts";
 import { t } from "./locale.ts";
@@ -39,7 +39,7 @@ const standIssues:Record<string,string> = {
 type Item = ConnectionState["items"][number];
 
 export function setupConnections(updateLiveBootstrap:(data:Bootstrap)=>void,
-  showUnavailableSavedModel:(error:unknown)=>boolean, renderPolzaSearchSetting:()=>void) {
+  showUnavailableSavedModel:(error:unknown)=>boolean, onConnectionsChanged:()=>void) {
   let editingStandConnection:string|undefined;
   let standBusy = false;
   let standCheckReceipt:string|undefined;
@@ -105,8 +105,10 @@ export function setupConnections(updateLiveBootstrap:(data:Bootstrap)=>void,
       JSON.stringify(state.items) !== JSON.stringify(standState?.items);
     standState = state;
     standSection.hidden = !state.enabled;
-    renderPolzaSearchSetting();
-    if (changed) renderStandConnections();
+    if (changed) {
+      renderStandConnections();
+      onConnectionsChanged();
+    }
     return !!(state.pending || state.busy);
   });
 
@@ -253,5 +255,6 @@ export function setupConnections(updateLiveBootstrap:(data:Bootstrap)=>void,
     if (!["model", "skills"].includes(button.dataset.settingsSection ?? "")) continue;
     button.addEventListener("click", () => { void loadStandConnections().catch(() => {}); });
   }
-  return {renderStandConnections, loadStandConnections, enabled:() => standState?.enabled};
+  return {renderStandConnections, loadStandConnections, enabled:() => standState?.enabled,
+    replacements:(missing:string, lastCatalog:string|null) => replacementModels(standState?.items ?? [], missing, lastCatalog)};
 }

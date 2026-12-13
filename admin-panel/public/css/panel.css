@@ -394,6 +394,9 @@ button.primary:where(:enabled):hover {
   margin-top: var(--settings-section-gap);
   padding-top: var(--settings-gap);
 }
+#settings-model > .settings-footer {
+  margin-top: 0;
+}
 #view-settings:has(:is(#settings-mcp, #settings-skills):not([hidden])) .settings-footer:not(:has(#settings-save:enabled)) {
   display: none;
 }

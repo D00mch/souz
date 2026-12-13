@@ -76,6 +76,8 @@ For development, run `npm run dev --prefix admin-panel` to watch and rebuild the
 
 The shared settings footer saves edits across tabs in one user settings request and persists the chosen theme in the browser. Discard changes restores the last saved settings and theme. Provider key management has dedicated actions.
 
+If a removed or renamed model prevents Souz from loading settings, open **Settings → Model**. Choose an applied connection, select a model from the last successful catalog for this user in this tab, or enter a Souz model alias manually. The tab keeps only the alias list for recovery. **Save** sends only `defaultModel`. Souz validates the selection before the panel reloads the full settings and catalog.
+
 The panel sends the selected model, locale and time zone with each new run. Souz reads other settings, including temperature and custom system prompt, from the selected user's saved preferences. The deployed settings API treats a blank prompt as an omitted value. The panel reports this when a user tries to clear a saved prompt. The scenario supplies the dialogue and predefined replies.
 
 The model list comes from bootstrap for the selected owner. The primary model picker shows the catalog with unavailable models disabled. Use **Model → Provider keys** to add, replace or remove a key for OpenAI, Anthropic, Qwen or AI Tunnel. Souz stores one encrypted key per provider per owner and prefers it for built-in models of that provider. The model picker refreshes after a key change. Availability indicates credential configuration. A provider checks validity and model access during a request. Named models use their own connection credentials, and Codex uses server OAuth. [Named model connections](../backend/docs/named-llm-connections.md)

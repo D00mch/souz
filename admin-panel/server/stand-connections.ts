@@ -46,14 +46,6 @@ export async function activeStandConnections() {
   }
 }
 
-export function activeStandModelLabels(items:z.infer<typeof connection>[]) {
-  const labels = items.map(({modelId, baseUrl}) => modelId + " · " + new URL(baseUrl).host);
-  return new Map(items.map(({alias}, index) => {
-    const label = labels[index];
-    return [alias, labels.indexOf(label) === labels.lastIndexOf(label) ? label : label + " · " + alias.slice(-8)];
-  }));
-}
-
 export async function standConnectionState(retry = true):Promise<ConnectionState> {
   if (!directory || !secretDirectory) return { enabled: false, items: [] };
   const applied = (await readOptional(join(directory, "applied"))).trim();

@@ -14,9 +14,19 @@ let unavailableSavedModel:string|undefined;
 let renderLaunch:()=>void;
 let setReviewLanguage:(language:string)=>void;
 let hasActiveRuns:()=>boolean;
-const connections = setupConnections(updateLiveBootstrap, showUnavailableSavedModel, renderPolzaSearchSetting);
+const connections = setupConnections(updateLiveBootstrap, showUnavailableSavedModel, () => {
+  renderPolzaSearchSetting();
+  if (unavailableSavedModel) {
+    showReplacementModels(unavailableSavedModel);
+    refreshSettingsControls();
+  }
+});
 
 const savedModelNotice = element("#saved-model-notice");
+const lastModelsKey = settingsPrefix + "modelAliases";
+const manualModel = new Option("", "");
+const modelAliasRow = element("#model-alias-row");
+const modelAlias = element<HTMLInputElement>("#model-alias");
 const testerSelect = element<HTMLSelectElement>("#tester-select");
 const testerStatus = element("#tester-status");
 const settingsFooter = element("#settings-footer");
@@ -76,13 +86,16 @@ export function modelAvailabilityLabel() {
 
 export function renderLiveSettingsLabels() {
   savedModelNotice.hidden = !unavailableSavedModel;
+  element("#settings-generation").hidden = !!unavailableSavedModel;
   savedModelNotice.textContent = unavailableSavedModel
-    ? t("Saved model “{model}” is unavailable.").replace("{model}", () => unavailableSavedModel!)
+    ? t("Model “{model}” is unavailable. Choose another model.")
+      .replace("{model}", () => unavailableSavedModel!)
     : "";
   const placeholder = modelPicker.querySelector('option[value=""]');
-  if (placeholder) placeholder.textContent = liveBootstrap ? t("None") : modelAvailabilityLabel();
-  const unavailable = modelPicker.querySelector("optgroup");
-  if (unavailable) unavailable.label = t("Unavailable models");
+  if (placeholder) placeholder.textContent = unavailableSavedModel ? t("Choose model") : liveBootstrap ? t("None") : modelAvailabilityLabel();
+  const group = modelPicker.querySelector("optgroup");
+  if (group) group.label = t(group.disabled ? "Unavailable models" : "Last known models");
+  manualModel.textContent = t("Enter manually…");
   for (const button of providerOptions.querySelectorAll("button")) {
     const provider = button.dataset.provider!;
     const configured = providerKeys.includes(provider);
@@ -98,12 +111,31 @@ export function renderLiveSettingsLabels() {
   renderPolzaSearchSetting();
 }
 
+function showReplacementModels(missing:string) {
+  const selected = modelPicker.value;
+  const manual = manualModel.isConnected && manualModel.selected;
+  const {applied, previous} = connections.replacements(missing, preference("sessionStorage", lastModelsKey));
+  const placeholder = new Option(t("Choose model"), "");
+  placeholder.hidden = true;
+  modelPicker.replaceChildren(placeholder, ...[...applied].map(([model, label]) => new Option(label, model)));
+  if (previous.length) {
+    const group = document.createElement("optgroup");
+    group.label = t("Last known models");
+    group.append(...previous.map(model => new Option(model, model)));
+    modelPicker.append(group);
+  }
+  modelPicker.append(manualModel);
+  if (manual) manualModel.selected = true;
+  else modelPicker.value = applied.has(selected) || previous.includes(selected) ? selected : "";
+}
+
 function showUnavailableSavedModel(error:unknown) {
   if (errorCode(error) !== "saved_model_unavailable") return false;
   unavailableSavedModel = errorMessage(error);
   liveBootstrap = undefined;
   liveProblem = "";
-  modelPicker.replaceChildren(new Option("", ""));
+  element("#live-model-settings").before(settingsFooter);
+  showReplacementModels(unavailableSavedModel);
   renderLiveSettingsLabels();
   refreshSettingsControls();
   updateFeatureWarning();
@@ -132,18 +164,24 @@ export function panelWebSearchEnabled() {
   return savedPolzaSearch && liveBootstrap?.features?.polzaWebSearch === true;
 }
 
+function refreshProviderControls() {
+  for (const button of providerOptions.querySelectorAll("button")) button.disabled = changingKey || savingPreferences;
+  providerKey.disabled = !selectedProvider || modelPicker.disabled;
+  providerSave.disabled = providerKey.disabled;
+  providerRemove.disabled = providerKey.disabled || !providerKeys.includes(selectedProvider);
+}
+
 function refreshSettingsControls() {
-  const settingsDisabled = !liveBootstrap || changingKey || savingPreferences || changingMcp;
-  modelPicker.disabled = settingsDisabled;
+  const busy = changingKey || savingPreferences || changingMcp;
+  const settingsDisabled = !liveBootstrap || busy;
+  modelPicker.disabled = (!liveBootstrap && !unavailableSavedModel) || busy;
+  modelAlias.disabled = modelPicker.disabled;
   for (const button of interfaceLanguageButtons) button.disabled = settingsDisabled;
   for (const form of settingsForms) {
     element<HTMLFieldSetElement>("fieldset", form).disabled = settingsDisabled;
   }
   element<HTMLSelectElement>("#settings-general [data-theme-picker]").disabled = settingsDisabled;
-  for (const button of providerOptions.querySelectorAll("button")) button.disabled = changingKey || savingPreferences;
-  providerKey.disabled = !selectedProvider || settingsDisabled;
-  providerSave.disabled = providerKey.disabled;
-  providerRemove.disabled = providerKey.disabled || !providerKeys.includes(selectedProvider);
+  refreshProviderControls();
   renderPolzaSearchSetting();
   updateMcpEditor();
   syncWorkspaceSelects(settingsView);
@@ -184,7 +222,11 @@ function updateLiveBootstrap(bootstrap:Bootstrap) {
   const draftModel = prior && modelPicker.value !== selectedLiveModel() ? modelPicker.value : null;
   const preserveLanguage = prior && draftInterfaceLanguage !== prior.interfaceLanguage;
   liveBootstrap = bootstrap;
+  if (unavailableSavedModel) settingsView.append(settingsFooter);
   unavailableSavedModel = undefined;
+  modelAlias.value = "";
+  // Bootstrap is the only catalog and can fail when a saved alias is removed.
+  remember("sessionStorage", lastModelsKey, bootstrap.models.filter(item => !item.label).map(item => item.model).join("\n"));
   applySavedInterfaceLanguage(bootstrap.settings.interfaceLanguage, preserveLanguage);
   rememberFeaturePreferences(bootstrap.settings);
   liveProblem = bootstrap.models.length ? "" : "Unavailable";
@@ -475,9 +517,13 @@ function collectPreferences(form:HTMLElement, validate = false) {
 }
 
 function workspaceChanges(validate = false) {
+  if (!liveBootstrap) {
+    const model = manualModel.selected ? modelAlias.value.trim() : modelPicker.value;
+    return unavailableSavedModel && model ? {defaultModel:model} : {};
+  }
   const changes:Record<string,unknown> = {};
   for (const form of settingsForms) Object.assign(changes, collectPreferences(form, validate));
-  if (draftInterfaceLanguage !== liveBootstrap?.settings.interfaceLanguage) changes.interfaceLanguage = draftInterfaceLanguage;
+  if (draftInterfaceLanguage !== liveBootstrap.settings.interfaceLanguage) changes.interfaceLanguage = draftInterfaceLanguage;
   if (modelPicker.value && modelPicker.value !== selectedLiveModel()) changes.defaultModel = modelPicker.value;
   return settingsPatch.parse(changes);
 }
@@ -488,11 +534,12 @@ function preventUnsavedReload(event:BeforeUnloadEvent) {
 }
 
 function refreshSettingsFooter(edited = false) {
+  modelAliasRow.hidden = !unavailableSavedModel || !manualModel.selected;
   const generalChanged = !!liveBootstrap && (savedTheme !== document.documentElement.dataset.theme ||
     draftInterfaceLanguage !== liveBootstrap.settings.interfaceLanguage);
   languageThemeNote.hidden = !generalChanged;
   let dirty = savingPreferences && pendingPreferences;
-  if (liveBootstrap && !savingPreferences) {
+  if (!savingPreferences) {
     try {
       dirty = generalChanged || !!Object.keys(workspaceChanges()).length;
     } catch {
@@ -523,7 +570,7 @@ async function loadProviderKeys() {
     return button;
   }));
   renderLiveSettingsLabels();
-  refreshSettingsControls();
+  refreshProviderControls();
 }
 
 async function loadLiveOwner() {
@@ -597,7 +644,7 @@ export function savePanelTheme() {
 }
 
 async function savePreferences() {
-  if (!liveBootstrap || settingsSave.disabled) return;
+  if (settingsSave.disabled) return;
   let changes;
   try {
     changes = workspaceChanges(true);
@@ -612,6 +659,21 @@ async function savePreferences() {
   try {
     if (Object.keys(changes).length) {
       const {settings:saved} = await api.save(changes);
+      if (!liveBootstrap) {
+        try {
+          updateLiveBootstrap(await api.bootstrap());
+          settingsStatus.textContent = t("Settings saved.");
+        } catch (error) {
+          if (!showUnavailableSavedModel(error)) {
+            unavailableSavedModel = undefined;
+            liveProblem = "Could not connect to Souz.";
+            modelPicker.replaceChildren(new Option("", ""));
+            renderLiveSettingsLabels();
+            settingsStatus.textContent = t("Model saved. Reload the page to refresh settings.");
+          }
+        }
+        return;
+      }
       liveBootstrap.settings = saved;
       applySavedInterfaceLanguage(saved.interfaceLanguage);
       rememberFeaturePreferences(saved, changes);
@@ -622,7 +684,9 @@ async function savePreferences() {
     renderLiveSettingsLabels();
     settingsStatus.textContent = t("Settings saved.");
   } catch (error) {
-    if (!showUnavailableSavedModel(error))
+    if (unavailableSavedModel && errorCode(error) === "invalid_request")
+      settingsStatus.textContent = t("Unknown or unavailable model. Choose another model or check its alias.");
+    else if (!showUnavailableSavedModel(error))
       settingsStatus.textContent = t("Could not save settings.") + " · " + t(errorMessage(error));
   } finally {
     savingPreferences = false;
@@ -635,9 +699,12 @@ settingsSave.onclick = savePreferences;
 settingsReset.onclick = () => {
   modelPicker.value = selectedLiveModel();
   syncWorkspaceSelect(modelPicker);
-  applySavedInterfaceLanguage(liveBootstrap!.settings.interfaceLanguage);
-  applyTheme(savedTheme);
-  settingsForms.forEach(showPreferences);
+  modelAlias.value = "";
+  if (liveBootstrap) {
+    applySavedInterfaceLanguage(liveBootstrap.settings.interfaceLanguage);
+    applyTheme(savedTheme);
+    settingsForms.forEach(showPreferences);
+  }
   refreshSettingsFooter(true);
 };
 window.addEventListener("storage", (event) => {
@@ -660,7 +727,7 @@ polzaSearchAction.onclick = () => {
 };
 for (const event of ["input", "change"]) {
   settingsView.addEventListener(event, (e) => {
-    if (!(e.target instanceof Element ? e.target.closest<HTMLElement>("[data-live-preferences], #workspace-model, [data-theme-picker]") : null)) return;
+    if (!(e.target instanceof Element ? e.target.closest<HTMLElement>("[data-live-preferences], #workspace-model, #model-alias, [data-theme-picker]") : null)) return;
     refreshSettingsFooter(true);
   });
 }

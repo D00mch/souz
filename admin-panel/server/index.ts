@@ -1,12 +1,12 @@
 import { z } from "zod";
 import { resolve } from "node:path";
-import { cancellation, createChat, errorCode, events, execution, failure, messages, settings, settingsPatch,
+import { activeStandModelLabels, cancellation, createChat, errorCode, events, execution, failure, messages, settings, settingsPatch,
   submitMessage, uuidPattern as uuid, tester as testerSchema, threadStatus as statusSchema, type Tester, type Bootstrap } from "../shared/panel.ts";
 import { souzBootstrap } from "./protocol.ts";
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { RequestError, panelOrigins, readJson } from "./http.ts";
-import { activeStandConnections, activeStandModelLabels, checkStandConnection, checkStandConnectionDraft, saveStandConnection, standConnectionState } from "./stand-connections.ts";
+import { activeStandConnections, checkStandConnection, checkStandConnectionDraft, saveStandConnection, standConnectionState } from "./stand-connections.ts";
 import { souzChats } from "./souz-chat.ts";
 import { polzaSearchAvailable, webSearchTool } from "./web-search.ts";
 import { demoTrainTool } from "./demo-trains.ts";
