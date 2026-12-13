@@ -1,6 +1,6 @@
 import { preference, remember, reviewStoragePrefix } from "./context.ts";
 import { element } from "./dom.ts";
-import { isTerminal, terminalEvents, threadStatusLabels, type Run, type Detail } from "./runs.ts";
+import { completeTokenTotal, isTerminal, terminalEvents, threadStatusLabels, type Run, type Detail } from "./runs.ts";
 import { displayRunSettings } from "./workspace.ts";
 import { t, language, duration } from "./locale.ts";
 import { missingClientContext, renderRunResult } from "./analysis.ts";
@@ -110,10 +110,7 @@ function renderRunMetrics(run:Run) {
   const remaining = run.pendingDetails?.length;
   detailButton.hidden = !remaining;
   detailButton.disabled = !isTerminal(run);
-  if (remaining) {
-    detailButton.textContent = t("Load more usage") + " (" + remaining + ")";
-    element("#review-tokens").textContent = "—";
-  }
+  if (remaining) detailButton.textContent = t("Load more usage") + " (" + remaining + ")";
   const tableViewport = callList.querySelector<HTMLElement>(".table-wrap");
   if (tableViewport) {
     tableViewport.tabIndex = 0;
@@ -125,7 +122,7 @@ function renderRunMetrics(run:Run) {
 }
 
 function renderLiveUsage(run:Run) {
-  element("#review-tokens").textContent = numberText(run.liveTokenTotal);
+  element("#review-tokens").textContent = numberText(completeTokenTotal(run));
   const rows = new Map<number, {time?:number} & Partial<Run["liveTurns"][number]>>((run.executions ?? []).map((execution, index) => [index + 1, {
     time:executionDuration(execution),
   }]));

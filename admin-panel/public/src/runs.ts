@@ -58,7 +58,7 @@ const run = z.object({
   lastClientEventId:z.string().optional(), dialogueLocale:z.string().optional(),
   messages:z.array(z.object({who:z.string(), text:z.string(), at:z.number(), intermediate:z.boolean().optional()})),
   events:z.array(trace), outcomes:z.array(outcome).optional(),
-  liveTurns:z.array(usage), liveTokenTotal:z.number().optional(), executions:z.array(detail).optional(),
+  liveTurns:z.array(usage), executions:z.array(detail).optional(),
   pendingDetails:z.array(z.int().positive()).optional(),
 });
 export const manualRun = run.extend({
@@ -74,7 +74,12 @@ export type ManualRun = z.infer<typeof manualRun>;
 export type ScenarioRun = z.infer<typeof scenarioRun>;
 export type Run = ManualRun | ScenarioRun;
 export type Summary = Pick<ScenarioRun, "manual" | "id" | "started" | "key" | "state" | "elapsed" |
-  "effectiveModel" | "graded" | "verdict" | "liveTokenTotal">;
+  "effectiveModel" | "graded" | "verdict"> & {liveTokenTotal?:number};
+
+export function completeTokenTotal(run:Run) {
+  if (!run.liveTurns.length || run.liveTurns.length !== run.executions?.length) return;
+  return run.liveTurns.reduce((sum, usage) => sum + usage.total, 0);
+}
 
 export function isTerminal(run?:Run):run is Run & {state:Outcome["state"]} {
   return !!run && run.state !== "running" && run.state !== "waiting";

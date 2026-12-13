@@ -13,13 +13,48 @@ export function httpRequest(owner:string, origin:string):Request {
       method, headers:body && {"Content-Type":"application/json"}, body:body && JSON.stringify(body),
       signal:signal ? AbortSignal.any([signal, deadline]) : deadline,
     });
-    const data:unknown = await response.json();
     if (!response.ok) {
-      const problem = panelError.safeParse(data).data;
-      throw Object.assign(new Error(problem?.detail || problem?.error || "backend_unavailable"), {code:problem?.error});
+      const problem = panelError.safeParse(await response.json().catch(() => null)).data;
+      throw Object.assign(new Error(problem?.detail || problem?.error || "backend_unavailable"),
+        {code:problem?.error, status:response.status});
     }
-    return data;
+    return response.json();
   };
+}
+
+function transientFailure(error:unknown) {
+  if (!(error instanceof Error)) return false;
+  if ("status" in error && typeof error.status === "number")
+    return error.status === 408 || error.status === 429 || error.status >= 500;
+  return error instanceof TypeError || error.name === "TimeoutError";
+}
+
+function retryDelay(ms:number, signal:AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    signal.throwIfAborted();
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", cancel);
+      resolve();
+    }, ms);
+    function cancel() {
+      clearTimeout(timer);
+      reject(signal.reason);
+    }
+    signal.addEventListener("abort", cancel, {once:true});
+  });
+}
+
+const executionRetryDelays = [500, 1000];
+async function readExecution(request:Request, path:string, signal:AbortSignal) {
+  for (let attempt = 0; ; attempt++) {
+    signal.throwIfAborted();
+    try {
+      return execution.parse(await request(path, "GET", undefined, signal));
+    } catch (error) {
+      if (attempt >= executionRetryDelays.length || !transientFailure(error)) throw error;
+      await retryDelay(executionRetryDelays[attempt], signal);
+    }
+  }
 }
 
 const id = z.object({id:z.string()});
@@ -50,8 +85,7 @@ export function panelApi(request:Request) {
       events.parse(await request(path + "events?" + query, "GET", undefined, signal)),
     messages:async (path:string, query:URLSearchParams, signal:AbortSignal) =>
       messages.parse(await request(path + "messages?" + query, "GET", undefined, signal)),
-    execution:async (path:string, signal:AbortSignal) =>
-      execution.parse(await request(path, "GET", undefined, signal)),
+    execution:(path:string, signal:AbortSignal) => readExecution(request, path, signal),
   };
 }
 export type PanelApi = ReturnType<typeof panelApi>;

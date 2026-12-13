@@ -6,7 +6,7 @@ import { chatPages } from "../public/src/pages.ts";
 import { loadExecutionDetails, restoreChatExecutions } from "../public/src/executions.ts";
 import { advanceLive, queueLiveMessage } from "../public/src/live-turn.ts";
 import { panelStorage } from "../public/src/storage.ts";
-import type { ScenarioRun } from "../public/src/runs.ts";
+import { completeTokenTotal, type ScenarioRun } from "../public/src/runs.ts";
 
 import { createdAt, message, running } from "./fixtures.ts";
 
@@ -39,7 +39,8 @@ test("250 turns use paged history, a cached usage record and bounded detail batc
   await loadExecutionDetails(api, run, 20, signal);
   assert.equal(requests, 30);
   assert.equal(peak, 4);
-  assert.equal(run.liveTokenTotal, 47);
+  assert.equal(run.liveTurns.reduce((sum, usage) => sum + usage.total, 0), 47);
+  assert.equal(completeTokenTotal(run), undefined);
   assert.equal(run.pendingDetails?.length, 228);
 });
 

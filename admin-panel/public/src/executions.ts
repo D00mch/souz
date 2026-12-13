@@ -2,11 +2,6 @@ import type { ChatEvent, Execution } from "../../shared/panel.ts";
 import type { PanelApi } from "./api.ts";
 import { terminalEvents, type Detail, type ManualRun, type Run, type Trace } from "./runs.ts";
 
-function addUsage(run:Run, usage:Run["liveTurns"][number]) {
-  run.liveTurns.push(usage);
-  run.liveTokenTotal = (run.liveTokenTotal ?? 0) + usage.total;
-}
-
 function applyExecution(run:Run, turn:number, data:Execution|null, terminal?:Trace) {
   const detail = run.executions![turn - 1];
   if (data) {
@@ -18,7 +13,7 @@ function applyExecution(run:Run, turn:number, data:Execution|null, terminal?:Tra
   }
   const usage = data?.usage ?? terminal?.data;
   if (usage?.totalTokens != null) {
-    addUsage(run, {turn, input:usage.promptTokens, output:usage.completionTokens,
+    run.liveTurns.push({turn, input:usage.promptTokens, output:usage.completionTokens,
       cached:usage.precachedTokens, total:usage.totalTokens});
   } else if (!data && run.manual) {
     detail.incomplete = true;
@@ -47,7 +42,7 @@ export function restoreChatExecutions(run:ManualRun, events:ChatEvent[], details
     const entry = cached.get(detail.id);
     const turn = run.executions.push(entry?.execution ?? detail);
     if (!entry) run.pendingDetails.push(turn);
-    if (entry?.usage) addUsage(run, {...entry.usage, turn});
+    if (entry?.usage) run.liveTurns.push({...entry.usage, turn});
   }
 }
 

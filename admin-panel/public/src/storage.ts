@@ -1,11 +1,16 @@
 import { z } from "zod";
-import { chatReference, inspection, isTerminal, manualRun, scenarioKey, scenarioRun,
+import { chatReference, completeTokenTotal, inspection, isTerminal, manualRun, scenarioKey, scenarioRun,
   type ChatReference, type ManualRun, type ScenarioKey, type ScenarioRun, type Summary } from "./runs.ts";
 
 const session = z.object({run:manualRun.optional(), requestedModel:z.string()});
 const active = z.object({selectedKey:scenarioKey, activeRuns:z.array(z.unknown())});
 type Area = "sessionStorage" | "localStorage";
 type Store = {getItem:(key:string)=>string|null, setItem:(key:string, value:string)=>void, removeItem:(key:string)=>void};
+
+function summarize(run:ScenarioRun):Summary {
+  const {id, started, key, state, elapsed, effectiveModel, graded, verdict} = run;
+  return {id, started, key, state, elapsed, effectiveModel, graded, verdict, liveTokenTotal:completeTokenTotal(run)};
+}
 
 export function panelStorage(owner:string, area:(name:Area)=>Store, warn:()=>void) {
   const prefix = "souz.review.v1.live-" + owner + ".";
@@ -91,7 +96,7 @@ export function panelStorage(owner:string, area:(name:Area)=>Store, warn:()=>voi
     return key.startsWith(archivePrefix) || key.startsWith(chatPrefix) || key.startsWith(inspectionPrefix);
   }
   function readHistory(includeChats = true) {
-    const archive:Summary[] = [...fallbackRuns.values()];
+    const archive = [...fallbackRuns.values()].map(summarize);
     const chats = new Map(fallbackChats);
     let bytes = 0;
     try {
@@ -102,9 +107,7 @@ export function panelStorage(owner:string, area:(name:Area)=>Store, warn:()=>voi
         bytes += 2 * (key.length + value.length);
         if (key.startsWith(archivePrefix)) {
           const run = findArchivedRun(key.slice(archivePrefix.length), value);
-          if (!run) continue;
-          const {id, started, key:scenario, state, elapsed, effectiveModel, graded, verdict, liveTokenTotal} = run;
-          archive.push({id, started, key:scenario, state, elapsed, effectiveModel, graded, verdict, liveTokenTotal});
+          if (run) archive.push(summarize(run));
         } else if (key.startsWith(chatPrefix)) {
           const chat = findArchivedChat(key.slice(chatPrefix.length), value);
           if (chat) chats.set(chat.id, chat);

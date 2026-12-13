@@ -90,6 +90,8 @@ The guided tour opens after first entry and shows the side menu, chat, run inspe
 
 **History** lists chats started in this browser alongside scenario runs. The browser keeps chat references, captured live events, the latest settings snapshot and up to 500 execution summaries per chat. Opening a chat loads its messages and events from Souz and fetches at most one missing execution summary. In **LLM calls**, use **Load more usage** for up to 20 older summaries at a time. The total stays blank while summaries are missing.
 
+The panel retries transient failures when reading execution details after 500 ms and then 1 second. It never resends a message to recover usage. If any turn lacks usage, the inspector shows **—** for the total and keeps the available per-turn numbers. **Statistics** excludes that run only from the average token count.
+
 **Stop** waits for confirmation from Souz once submission has started. The panel stops polling after 15 minutes per turn, with up to 60 seconds after a stop request and up to 30 seconds for recovering a missing final reply within that limit. A timeout does not guarantee that the backend stopped the agent. Check the conversation in **History** before retrying.
 
 **Clear history** removes the selected tester's browser history, including the scenario runs used in Statistics. Souz retains chats and executions in PostgreSQL.

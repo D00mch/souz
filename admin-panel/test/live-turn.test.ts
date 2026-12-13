@@ -1,21 +1,51 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setImmediate } from "node:timers/promises";
 import { panelApi } from "../public/src/api.ts";
 import { advanceLive } from "../public/src/live-turn.ts";
-import type { ManualRun, ScenarioRun } from "../public/src/runs.ts";
+import { completeTokenTotal, type Run, type ScenarioRun } from "../public/src/runs.ts";
 import { proposedTurn, scriptedReply } from "../public/src/scenarios.ts";
 
 import { createdAt, message, running } from "./fixtures.ts";
 
 function advance(request:Parameters<typeof panelApi>[0]) {
   const api = panelApi(request);
-  return (run:ManualRun) => advanceLive(run, {api, recordStep() {}, scheduleStep() {}, archiveChat() {},
+  return (run:Run) => advanceLive(run, {api, recordStep() {}, scheduleStep() {}, archiveChat() {},
     panelWebSearchEnabled:()=>false, runName:()=>"Chat"});
 }
 
 function terminal(type:string) {
   return {items:[{type, seq:1, executionId:"thread", createdAt, payload:{}}]};
 }
+
+test("scenario retries usage reads without resubmitting turns or reporting a partial total", async t => {
+  t.mock.timers.enable({apis:["setTimeout"]});
+  const run:ScenarioRun = {...running(), manual:false, key:"demo-trains-success", autoReply:true};
+  const reads = [0, 0, 0];
+  let submitted = 0;
+  const step = advance(async path => {
+    if (path.endsWith("/messages")) return {execution:{id:String(++submitted)}};
+    if (path.includes("/events?")) return {items:[{type:"thread.completed", seq:submitted,
+      executionId:String(submitted), createdAt, payload:{response:"OK"}}]};
+    const attempt = ++reads[submitted - 1];
+    if (submitted === 2 || (submitted === 1 && attempt < 3)) throw new TypeError("Failed to fetch");
+    return {usage:{totalTokens:1000}};
+  });
+  for (const total of [1000, undefined, undefined]) {
+    const turn = step(run);
+    await setImmediate();
+    for (const ms of [500, 1000]) {
+      t.mock.timers.tick(ms);
+      await setImmediate();
+    }
+    await turn;
+    assert.equal(completeTokenTotal(run), total);
+  }
+  assert.equal(submitted, 3);
+  assert.deepEqual(reads, [3, 3, 1]);
+  assert.equal(run.state, "completed");
+  assert.deepEqual(run.liveTurns.map(usage => usage.turn), [1, 3]);
+});
 
 test("scenario replay uses recorded answers, then respects manual mode and the three-turn limit", () => {
   const run:ScenarioRun = {...running(), manual:false, key:"demo-trains-success", state:"waiting",
