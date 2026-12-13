@@ -1,9 +1,10 @@
 # Souz admin panel
 
-The panel server runs on Node.js 24 and serves the browser UI from the same origin.
+The panel server runs on Node.js 24 and serves the browser UI and `/api` from the same origin.
 
 - [`server/`](server/) contains the HTTP proxy, Souz WebSocket client and panel-supplied tools.
-- [`public/`](public/) contains the browser entry point, JavaScript, styles and images.
+- [`public/`](public/) contains the Vite entry point, TypeScript modules, styles and static images.
+- [`shared/`](shared/) contains panel contracts and runtime validation. Souz wire formats live in [`server/protocol.ts`](server/protocol.ts).
 - [`compose.yaml`](compose.yaml) and [`backend-connections.sh`](backend-connections.sh) start the panel alongside local Souz and apply saved model connections at backend startup.
 
 ## Local setup
@@ -16,7 +17,7 @@ docker compose --env-file /path/to/private.env -p souz -f compose.yaml -f admin-
 
 The environment file contains `SOUZ_BACKEND_PROXY_TOKEN` and `SOUZ_PANEL_DEFAULT_TESTER_ID`. Keep it outside Git. For an existing deployment, retain its database connection settings and master key when recreating the containers.
 
-Open [the local admin panel](http://127.0.0.1:18116/). It uses the existing Souz database and backend state volumes. The panel, backend and PostgreSQL publish ports on loopback. The panel assumes a trusted local operator with access to the configured tester identities.
+Open [the local admin panel](http://127.0.0.1:18116/). Compose builds the TypeScript server and Vite assets inside the panel image. No host npm install is required. The panel uses the existing Souz database and backend state volumes. The panel, backend and PostgreSQL publish ports on loopback. The panel assumes a trusted local operator with access to the configured tester identities.
 
 Local HTTP works without certificates at `http://localhost:18116` and `http://127.0.0.1:18116`. For an internal HTTPS reverse proxy, set `PANEL_PUBLIC_ORIGIN=https://panel.example.test` to the exact browser origin, preserve the original Host and Origin headers, and restrict access at the proxy. The panel has no user login. Anyone with access can use the configured tester identities and manage shared model connections.
 
@@ -24,7 +25,26 @@ Local HTTP works without certificates at `http://localhost:18116` and `http://12
 
 To reuse a user on the stand, set `SOUZ_PANEL_DEFAULT_TESTER_ID` to their Souz user ID and `SOUZ_PANEL_DEFAULT_TESTER_NAME` to the display name. Keep the ID across restarts. The browser uses it to scope run history.
 
-For provider configuration, see the [backend model and key setup](../README.md#local-backend-model-and-key-setup). To use an already built image from a separate checkout, set `SOUZ_ADMIN_BACKEND_IMAGE` and `SOUZ_PANEL_SOURCE` and start with `--no-build`.
+For provider configuration, see the [backend model and key setup](../README.md#local-backend-model-and-key-setup). To reuse a local backend image, set `SOUZ_ADMIN_BACKEND_IMAGE` to its tag. Set `SOUZ_PANEL_SOURCE` to the checkout root containing `admin-panel/` to build the panel and mount the backend launcher from a different checkout. Run the same Compose command with `build panel` followed by `up -d --no-build`. Rebuild the panel image after changing its sources. For a separate stand, use a unique Compose project, `SOUZ_DOCKER_SUBNET`, `SOUZ_PANEL_HOST_PORT`, `SOUZ_BACKEND_HOST_PORT` and `SOUZ_POSTGRES_HOST_PORT`.
+
+## Development and verification
+
+Run these commands from the repository root with Node.js 24. The test runner imports TypeScript directly. Type checking is a separate step for browser modules, Node.js modules and tests.
+
+```bash
+npm ci --prefix admin-panel
+npm run typecheck --prefix admin-panel
+npm test --prefix admin-panel
+npm run build --prefix admin-panel
+```
+
+For a standalone panel, start Souz separately and export `SOUZ_BACKEND_PROXY_TOKEN` and `PANEL_DEFAULT_TESTER_ID` in the server shell. The latter corresponds to `SOUZ_PANEL_DEFAULT_TESTER_ID` in Compose. Set `SOUZ_BACKEND_URL` if Souz is outside `http://127.0.0.1:8080`. Use `PANEL_PORT` to change the local listener. The default tester registry is `admin-panel/.testers.json`.
+
+```bash
+npm start --prefix admin-panel
+```
+
+For development, run `npm run dev --prefix admin-panel` to watch and rebuild the UI. After the first build, run `npm run dev:server --prefix admin-panel` in a second terminal to watch the server sources. Open the Node.js URL above and reload after browser changes. Both workflows serve only `dist/public/` as browser assets. The production server uses compiled ESM in `dist/server/`.
 
 ## Test users and runs
 

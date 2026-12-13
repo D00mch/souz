@@ -25,16 +25,15 @@ services:
       retries: 55
 
   panel:
-    image: node:24-alpine
+    build: ${SOUZ_PANEL_SOURCE:-.}/admin-panel
     init: true
-    command: ["node", "/panel/server/index.mjs"]
     depends_on:
       backend:
         condition: service_healthy
     environment:
       SOUZ_BACKEND_URL: http://backend:8080
       SOUZ_BACKEND_PROXY_TOKEN: ${SOUZ_BACKEND_PROXY_TOKEN:?Set a shared proxy token for Souz and the panel}
-      PANEL_PORT: "18116"
+      PANEL_PORT: "${SOUZ_PANEL_HOST_PORT:-18116}"
       PANEL_HOST: 0.0.0.0
       PANEL_PUBLIC_ORIGIN: ${PANEL_PUBLIC_ORIGIN:-}
       PANEL_HTTP_MODEL_URLS: ${PANEL_HTTP_MODEL_URLS:-}
@@ -44,9 +43,8 @@ services:
       PANEL_CONNECTIONS_DIR: /panel-connections
       PANEL_CONNECTIONS_SECRET_DIR: /panel-connection-secrets
     ports:
-      - "127.0.0.1:18116:18116"
+      - "127.0.0.1:${SOUZ_PANEL_HOST_PORT:-18116}:${SOUZ_PANEL_HOST_PORT:-18116}"
     volumes:
-      - ${SOUZ_PANEL_SOURCE:-.}/admin-panel:/panel:ro
       - panel-state:/state:ro
       - connections:/panel-connections
       - connection-secrets:/panel-connection-secrets

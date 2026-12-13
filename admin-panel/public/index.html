@@ -1,27 +1,18 @@
 <!doctype html>
-<html lang="en" data-local-owner="">
+<html lang="en" data-theme="light" data-local-owner="__PANEL_OWNER__">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Scenarios · Souz</title>
-    <script src="/js/theme.js"></script>
+    <script>
+      try {
+        const theme = localStorage.getItem("souz.panel.theme");
+        if (theme === "dark" || theme === "soyuz") document.documentElement.dataset.theme = theme;
+      } catch { /* Use the default light theme. */ }
+    </script>
     <link rel="stylesheet" href="/css/panel.css" />
     <link rel="stylesheet" href="/css/themes.css" />
-    <script src="/js/locale.js" defer></script>
-    <script src="/js/metrics.js" defer></script>
-    <script src="/js/scenarios.js" defer></script>
-    <script src="/js/history.js" defer></script>
-    <script src="/js/workspace.js" defer></script>
-    <script src="/js/tour.js" defer></script>
-    <script src="/js/workspace-picker.js" defer></script>
-    <script src="/js/message-markdown.js" defer></script>
-    <script src="/js/analysis.js" defer></script>
-    <script src="/js/souz-client.js" defer></script>
-    <script src="/js/live-turn.js" defer></script>
-    <script src="/js/stand-connections.js" defer></script>
-    <script src="/js/chat.js" defer></script>
-    <script src="/js/app.js" defer></script>
-    <script src="/js/onboarding.js" defer></script>
+    <script type="module" src="/js/app.ts"></script>
   </head>
   <body>
     <header class="topbar">
