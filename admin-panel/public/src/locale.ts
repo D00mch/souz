@@ -1,3 +1,5 @@
+import { scenarios, type ScenarioKey, type Summary } from "./runs.ts";
+
 const russian:Record<string,string> = {
   "Enter demo profile": "Войти в демо профиль",
   "Saving language…": "Сохраняем язык…",
@@ -313,6 +315,8 @@ export let language = navigator.language.startsWith("ru") ? "ru" : "en";
 export const t = (label:string) =>
   language === "ru" && Object.hasOwn(russian, label) ? russian[label] : label;
 export const modelLabels = new Map<string,string>();
+export const scenarioName = (key:ScenarioKey) => t(scenarios[key].name);
+export const runName = (run:Summary | {manual:true}) => run.manual ? t("Chat") : scenarioName(run.key);
 export const modelLabel = (model:string) => modelLabels.get(model) ?? t(model);
 export const locale = () => (language === "ru" ? "ru-RU" : "en-US");
 export const duration = (ms?:number|null) =>

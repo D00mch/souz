@@ -1,8 +1,7 @@
 import { preference, remember, reviewStoragePrefix } from "./context.ts";
 import { element } from "./dom.ts";
 import { isTerminal, threadStatusLabels, type Run } from "./runs.ts";
-import { t, locale, modelLabel } from "./locale.ts";
-import { runName } from "./scenarios.ts";
+import { t, locale, modelLabel, runName } from "./locale.ts";
 
 export const providerNames:Record<string,string> = {openai:"OpenAI", anthropic:"Anthropic", qwen:"Qwen", ai_tunnel:"AI Tunnel"};
 export const settingsPrefix = reviewStoragePrefix + "settings.";

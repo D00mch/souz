@@ -47,8 +47,7 @@ test("quota failures bound both archives and remove stale pending submissions", 
   const store = panelStorage("tester", () => ({
     getItem:()=>null, setItem() { throw new Error("full"); }, removeItem(key) { removed.push(key); },
   }), () => {});
-  const scenario:ScenarioRun = {...running(), manual:false, key:"demo-trains-success", parts:[{turns:["test"]}],
-    inputs:[[]], autoReply:true};
+  const scenario:ScenarioRun = {...running(), manual:false, key:"demo-trains-success", autoReply:true};
   for (let i = 0; i < 200; i++) {
     store.saveArchive({...scenario, id:crypto.randomUUID()});
     store.saveChatReference(running());

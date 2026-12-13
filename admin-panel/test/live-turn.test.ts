@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { panelApi } from "../public/src/api.ts";
 import { advanceLive } from "../public/src/live-turn.ts";
-import type { ManualRun } from "../public/src/runs.ts";
+import type { ManualRun, ScenarioRun } from "../public/src/runs.ts";
+import { proposedTurn, scriptedReply } from "../public/src/scenarios.ts";
 
 import { createdAt, message, running } from "./fixtures.ts";
 
@@ -15,6 +16,22 @@ function advance(request:Parameters<typeof panelApi>[0]) {
 function terminal(type:string) {
   return {items:[{type, seq:1, executionId:"thread", createdAt, payload:{}}]};
 }
+
+test("scenario replay uses recorded answers, then respects manual mode and the three-turn limit", () => {
+  const run:ScenarioRun = {...running(), manual:false, key:"demo-trains-success", state:"waiting",
+    pendingTurn:undefined, autoReply:false, recordedReplies:["My own reply"],
+    executions:[{id:"one", status:"completed"}]};
+  assert.equal(scriptedReply(run), "My own reply");
+  run.executions!.push({id:"two", status:"completed"});
+  assert.equal(scriptedReply(run), undefined);
+  assert.ok(proposedTurn(run));
+  run.autoReply = true;
+  assert.equal(scriptedReply(run), proposedTurn(run));
+  run.key = "demo-trains-error";
+  assert.match(scriptedReply(run)!, /availability/);
+  run.executions!.push({id:"three", status:"completed"});
+  assert.equal(scriptedReply(run), undefined);
+});
 
 test("Stop retries the lost submit ACK with the same ID and waits for confirmed cancellation", async () => {
   const run = running();

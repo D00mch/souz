@@ -1,15 +1,15 @@
 import { api, liveOwner, storage, reloading, preference, remember, reviewStoragePrefix, type Section } from "./context.ts";
 import { element } from "./dom.ts";
-import { proposedTurn, nextRecordedInput, isTerminal, scenarioKey, type ScenarioKey, type ScenarioRun, type Run } from "./runs.ts";
-import { advanceLive, advancingRuns, replyLive, queueLiveMessage } from "./live-turn.ts";
+import { isTerminal, scenarioKey, type ScenarioKey, type ScenarioRun, type Run } from "./runs.ts";
+import { advanceLive, advancingRuns, queueLiveMessage } from "./live-turn.ts";
 import { errorCode } from "../../shared/panel.ts";
 import { setupWorkspacePicker, setupSelects, syncWorkspaceSelects } from "./workspace-picker.ts";
 import { settingsView, savedInterfaceLanguage, saveInterfaceLanguage } from "./workspace.ts";
-import { t, language, applyLanguage } from "./locale.ts";
+import { t, language, applyLanguage, scenarioName, runName } from "./locale.ts";
 import { applyTheme, setupTheme } from "./theme.ts";
 import { setupGuide } from "./onboarding.ts";
 import { liveBootstrap, liveProblem, panelWebSearchEnabled, renderLiveSettingsLabels, selectedLiveModel, canLaunchLive, savePanelTheme, setupSettings, loadSettings } from "./souz-client.ts";
-import { reviewName, runName, scenarioTurns } from "./scenarios.ts";
+import { scenarioOpening, proposedTurn, scriptedReply } from "./scenarios.ts";
 import { renderAnalysis, statisticsView } from "./analysis.ts";
 import { renderHistory, historyView, runStamp, setupHistory } from "./history.ts";
 import { archiveCaption, messages, fitReply, replyInput, replySubmit, replyForm, stopButton, suggestReply, setComposerMode, renderMessages } from "./composer.ts";
@@ -88,14 +88,14 @@ function preview(option:HTMLElement) {
 }
 function renderScenarioPicker() {
   closeList();
-  scenarioValue.textContent = openedRecord ? runName(openedRecord) : reviewName(selectedScenario);
+  scenarioValue.textContent = openedRecord ? runName(openedRecord) : scenarioName(selectedScenario);
   list.replaceChildren(...scenarioKey.options.map((key) => {
     const option = document.createElement("div");
     option.id = "option-" + key;
     option.dataset.scenario = key;
     option.setAttribute("role", "option");
     option.setAttribute("aria-selected", String(key === selectedScenario));
-    option.textContent = reviewName(key);
+    option.textContent = scenarioName(key);
     return option;
   }));
 }
@@ -121,7 +121,7 @@ peek.onpointerenter = () => clearTimeout(closeTimer);
 peek.onpointerleave = leavePeek;
 
 const launchButton = element<HTMLButtonElement>("#launch-run");
-let previewTurns:string[]|undefined;
+let previewOpening:string|undefined;
 const launchStatus = element("#launch-status");
 const reviewRuns = new Map<ScenarioKey,ScenarioRun>();
 const timers = new Map<string,number>();
@@ -137,13 +137,13 @@ autoReplies.onclick = () => {
 
 function renderConversation(run?:ScenarioRun) {
   element("#conversation-heading").textContent = t(run ? "Conversation" : "Conversation before launch");
-  previewTurns = run ? undefined : scenarioTurns(selectedScenario);
+  previewOpening = run ? undefined : scenarioOpening();
   renderMessages(run || {
-    messages: [{who:"You", text:previewTurns![0], at:0}],
+    messages: [{who:"You", text:previewOpening!, at:0}],
     dialogueLocale: "ru",
   });
   const active = !!run && !isTerminal(run);
-  const canReply = run?.state === "waiting" && !hasScriptedReply(run);
+  const canReply = run?.state === "waiting" && !scriptedReply(run);
   setComposerMode(false, { showReply:active, canReply });
   if (active) {
     if (replyInput.dataset.run !== run.id) {
@@ -206,10 +206,6 @@ function setReviewLanguage(next:string) {
   syncWorkspaceSelects();
 }
 
-function hasScriptedReply(run:Run) {
-  return !run.manual && (run.autoReply || !!nextRecordedInput(run)) && !!proposedTurn(run);
-}
-
 function recordStep(run:Run) {
   if (run.manual) {
     rememberChatOutcome(run);
@@ -220,6 +216,7 @@ function recordStep(run:Run) {
     return;
   }
   if (isTerminal(run)) {
+    delete run.recordedReplies;
     storage.saveArchive(run);
     if (!historyView.hidden) renderHistory();
     if (!statisticsView.hidden) renderAnalysis();
@@ -230,7 +227,7 @@ function recordStep(run:Run) {
 }
 
 function scheduleStep(run:Run) {
-  if (isTerminal(run) || (run.state !== "running" && !hasScriptedReply(run))) return;
+  if (run.state !== "running" && !scriptedReply(run)) return;
   if (advancingRuns.has(run.id) || timers.has(run.id)) return;
   timers.set(run.id, setTimeout(() => {
     timers.delete(run.id);
@@ -272,7 +269,7 @@ replyForm.onsubmit = (e) => {
     return;
   }
   const run = reviewRuns.get(selectedScenario);
-  if (openedRecord || !run || run.state !== "waiting" || hasScriptedReply(run)) return;
+  if (openedRecord || !run || run.state !== "waiting" || scriptedReply(run)) return;
   const value = replyInput.value.trim();
   if (!value) {
     replyInput.setCustomValidity(t("Enter a reply."));
@@ -280,7 +277,7 @@ replyForm.onsubmit = (e) => {
     return;
   }
   run.elapsed = Date.now() - run.started;
-  replyLive(run, value);
+  queueLiveMessage(run, value);
   recordStep(run);
 };
 
@@ -290,7 +287,7 @@ function launchRun(source?:ScenarioRun) {
   const prior = reviewRuns.get(key);
   if (prior && !isTerminal(prior)) return;
   const started = Date.now();
-  const turns = source?.parts[0].turns ?? previewTurns ?? scenarioTurns(key, started);
+  const [opening, ...replies] = source?.messages.filter(message => message.who === "You").map(message => message.text) ?? [];
   const {locale, timeZone} = source?.liveOptions ?? liveBootstrap.settings;
   const run:ScenarioRun = {
     key, state:"running",
@@ -300,14 +297,14 @@ function launchRun(source?:ScenarioRun) {
     owner: liveOwner,
     ownerLabel: liveBootstrap.user.label,
     started, elapsed:0, dialogueLocale:"ru",
-    messages:[], events:[], results:[], liveTurns:[],
-    parts:[{turns}], inputs:[[]], playback:source?.inputs,
+    messages:[], events:[], liveTurns:[],
+    recordedReplies:replies.length ? replies : undefined,
     autoReply: source?.autoReply ?? preferAutoReplies,
   };
   openedRecord = null;
-  queueLiveMessage(run, turns[0]);
+  queueLiveMessage(run, opening ?? previewOpening ?? scenarioOpening(started));
   reviewRuns.set(key, run);
-  if (!source && previewTurns) messages.dataset.run = run.id;
+  if (!source && previewOpening) messages.dataset.run = run.id;
   recordStep(run);
 }
 

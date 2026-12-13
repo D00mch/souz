@@ -1,8 +1,7 @@
 import { storage, remember } from "./context.ts";
 import { element } from "./dom.ts";
 import { type ScenarioRun } from "./runs.ts";
-import { t, locale } from "./locale.ts";
-import { runName } from "./scenarios.ts";
+import { t, locale, runName } from "./locale.ts";
 import { renderAnalysis, statisticsView } from "./analysis.ts";
 
 const {storedHistoryKey, historyClearedKey} = storage;

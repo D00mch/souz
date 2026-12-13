@@ -2,7 +2,8 @@ import { z } from "zod";
 import { errorCode, errorMessage, type ChatEvent } from "../../shared/panel.ts";
 import type { PanelApi } from "./api.ts";
 import { finishExecution } from "./executions.ts";
-import { isTerminal, nextRecordedInput, proposedTurn, terminalEvents, type ManualRun, type PendingTurn,
+import { proposedTurn, scriptedReply } from "./scenarios.ts";
+import { isTerminal, terminalEvents, type ManualRun, type PendingTurn,
   type Run, type ScenarioRun } from "./runs.ts";
 
 type TurnActions = {
@@ -16,13 +17,8 @@ const clientEventIds = new WeakMap<Run, Set<string>>();
 const turnTimeout = 15 * 60_000;
 const recoveryTimeout = 30_000;
 
-export function replyLive(run:ScenarioRun, content:string) {
-  run.inputs[0].push({text:content});
-  queueLiveMessage(run, content);
-  delete run.draft;
-}
-
 export function queueLiveMessage(run:Run, content:string) {
+  if (!run.manual) delete run.draft;
   run.messages.push({who:"You", text:content, at:run.elapsed});
   run.pendingTurn = {content, clientMessageId:crypto.randomUUID(), deadline:Date.now() + turnTimeout,
     eventOffset:run.events.length};
@@ -133,9 +129,9 @@ export async function advanceLive(run:Run, actions:TurnActions) {
   let unchanged = false;
   try {
     if (!run.manual && run.state === "waiting") {
-      const input = nextRecordedInput(run)?.text ?? proposedTurn(run);
+      const input = scriptedReply(run);
       if (!input || run.stopRequested) return;
-      replyLive(run, input);
+      queueLiveMessage(run, input);
       recordStep(run);
     }
     const turn = run.pendingTurn;
@@ -242,7 +238,6 @@ export async function advanceLive(run:Run, actions:TurnActions) {
     } else if (!run.manual && proposedTurn(run)) {
       run.state = "waiting";
     } else {
-      run.results = [{observed:response}];
       if (run.manual) run.state = "completed";
       else finishDemoTrainRun(run, response);
     }

@@ -57,7 +57,7 @@ const run = z.object({
   stopRequested:z.boolean().optional(), liveError:z.string().optional(), cursor:z.int().optional(),
   lastClientEventId:z.string().optional(), dialogueLocale:z.string().optional(),
   messages:z.array(z.object({who:z.string(), text:z.string(), at:z.number(), intermediate:z.boolean().optional()})),
-  events:z.array(trace), results:z.array(z.object({observed:z.string()})), outcomes:z.array(outcome).optional(),
+  events:z.array(trace), outcomes:z.array(outcome).optional(),
   liveTurns:z.array(usage), liveTokenTotal:z.number().optional(), executions:z.array(detail).optional(),
   pendingDetails:z.array(z.int().positive()).optional(),
 });
@@ -65,10 +65,9 @@ export const manualRun = run.extend({
   manual:z.literal(true), latestUserSettings:inspectionSettings.nullish(),
   state:z.enum(["running", ...terminalState.options]),
 }).refine(value => value.state !== "running" || !!value.pendingTurn);
-const inputs = z.array(z.array(z.object({text:z.string()})));
 export const scenarioRun = run.extend({
-  manual:z.literal(false).optional(), key:scenarioKey, parts:z.array(z.object({turns:z.array(z.string()).min(1)})).min(1),
-  inputs:inputs.min(1), playback:inputs.optional(), autoReply:z.boolean(),
+  manual:z.literal(false).optional(), key:scenarioKey, autoReply:z.boolean(),
+  recordedReplies:z.array(z.string()).optional(),
   draft:z.string().optional(), graded:z.boolean().optional(), verdict:z.enum(["pass","fail"]).optional(),
 }).refine(value => value.state !== "running" || !!value.pendingTurn);
 export type ManualRun = z.infer<typeof manualRun>;
@@ -79,11 +78,4 @@ export type Summary = Pick<ScenarioRun, "manual" | "id" | "started" | "key" | "s
 
 export function isTerminal(run?:Run):run is Run & {state:Outcome["state"]} {
   return !!run && run.state !== "running" && run.state !== "waiting";
-}
-
-export function proposedTurn(run:ScenarioRun) {
-  return run.parts[0].turns[run.inputs[0].length + 1];
-}
-export function nextRecordedInput(run:ScenarioRun) {
-  return run.playback?.[0]?.[run.inputs[0].length];
 }

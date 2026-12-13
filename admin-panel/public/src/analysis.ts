@@ -3,9 +3,8 @@ import { element } from "./dom.ts";
 import { scenarioKey, scenarios, type Run, type Summary, type Trace } from "./runs.ts";
 import { resultPreview } from "./live-turn.ts";
 import { syncWorkspaceSelect } from "./workspace-picker.ts";
-import { t, language } from "./locale.ts";
+import { t, language, scenarioName } from "./locale.ts";
 import { renderAssistantMarkdown } from "./message-markdown.ts";
-import { reviewName } from "./scenarios.ts";
 import { aggregateRuns, renderStatsTable, changeSort, sortModels } from "./metrics.ts";
 
 export const statisticsView = element("#view-statistics");
@@ -28,9 +27,7 @@ export function missingClientContext(entry:Trace) {
 
 export function renderRunResult(run:Run) {
   const expected = run.manual ? undefined : scenarios[run.key].expected;
-  const answers = run.results.map((result) => result.observed?.trim()).filter(Boolean);
-  const observed = answers.length ? answers.join("\n\n") :
-    run.messages.findLast((entry) => entry.who === "Souz" && !entry.intermediate && entry.at > 0)?.text.trim();
+  const observed = run.messages.findLast((entry) => entry.who === "Souz" && !entry.intermediate)?.text.trim();
   element("#review-expected").textContent = expected ? t(expected) : "—";
 
   const result = element("#review-observed");
@@ -70,7 +67,7 @@ function fillFilter(select:HTMLSelectElement, entries:[string,string][], first:s
 }
 
 export function renderAnalysis() {
-  fillFilter(scenarioFilter, scenarioKey.options.map((key) => [key, reviewName(key)]), "All scenarios");
+  fillFilter(scenarioFilter, scenarioKey.options.map((key) => [key, scenarioName(key)]), "All scenarios");
   fillFilter(periodFilter, Object.entries(analysisPeriods).map(([id, {label}]) => [id, t(label)]), "All time");
   renderStatsTable(aggregateRuns(analysisItems(storage.readHistory(false).archive)).sort(sortModels),
     element("#analysis-head"), element("#analysis-body"));

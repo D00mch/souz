@@ -109,14 +109,12 @@ export async function openArchivedChat(entry:ChatReference, navigateReview:(sect
       manual:true, id:crypto.randomUUID(), chatId:entry.id,
       owner:liveOwner, ownerLabel:liveBootstrap?.user.label, model:entry.model, liveOptions:entry.liveOptions, webSearch:entry.webSearch,
       started:entry.started, elapsed:0, state:"completed", events:[], liveTurns:[],
-      latestUserSettings:inspection.latestUserSettings, results:[],
+      latestUserSettings:inspection.latestUserSettings,
       messages:stored.filter(({role}) => role === "user" || role === "assistant")
         .map(({role, content, createdAt}) => ({
           who:role === "user" ? "You" : "Souz", text:content, at:Math.max(0, Date.parse(createdAt) - entry.started),
         })),
     };
-    const latestReply = run.messages.findLast(({who}) => who === "Souz");
-    run.results = latestReply ? [{observed:latestReply.text}] : [];
     appendLiveEvents(run, events);
     const savedLiveEvents = inspection.liveEvents ?? [];
     run.events.push(...savedLiveEvents);
@@ -211,7 +209,7 @@ export function sendManualMessage(content:string, recordStep:(run:Run)=>void) {
     manualChat = {
       manual:true, id:crypto.randomUUID(),
       owner:liveOwner, ownerLabel:liveBootstrap.user.label, model, liveOptions:{locale, timeZone},
-      started:Date.now(), elapsed:0, state:"running", messages:[], events:[], results:[], liveTurns:[],
+      started:Date.now(), elapsed:0, state:"running", messages:[], events:[], liveTurns:[],
     };
   }
   rememberChatOutcome(manualChat);
