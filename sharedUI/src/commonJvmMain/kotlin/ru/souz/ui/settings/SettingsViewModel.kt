@@ -199,10 +199,7 @@ class SettingsViewModel(
                 setState { copy(codexOAuthState = CodexOAuthUiState.Idle) }
             }
             DisconnectCodex -> {
-                keysProvider.codexAccessToken = null
-                keysProvider.codexRefreshToken = null
-                keysProvider.codexAccountId = null
-                keysProvider.codexExpiresAt = null
+                keysProvider.codexCredentials = null
                 viewModelScope.launch { refreshFromProvider() }
                 setState { copy(codexConnected = false, codexOAuthState = CodexOAuthUiState.Idle) }
             }

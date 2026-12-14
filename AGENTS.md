@@ -11,7 +11,7 @@ Souz is a Kotlin Multiplatform AI assistant with desktop and backend hosts over 
 
 - [Client tools and live commands](backend/docs/public-client-websocket.md)
 - [Model routing](agent/docs/execution-lifecycle.md#model-routing) and [public waiting messages](backend/docs/execution-openapi-and-events.md#safe-change-guidance)
-- [Server context configuration](backend/docs/named-llm-connections.md) and [context budget and compaction](agent/docs/skills-oriented-graph.md#invariant)
+- [Named models, provider cascades and server context](backend/docs/named-llm-connections.md) and [context budget and compaction](agent/docs/skills-oriented-graph.md#invariant)
 - [Subagent lifecycle](agent/docs/subagents.md) and [read-only Skill inventory](sharedLogic/docs/runtime-sandbox-and-skills.md#invariants)
 - [Desktop chat and prompt ownership](sharedUI/docs/chat-execution.md), [clipboard transactions](desktopApp/docs/clipboard-transactions.md), and [local model profiles](native/docs/model-assets-and-context-budget.md#desktop-text-models)
 - [Voice transcription](docs/voice-transcription.md)

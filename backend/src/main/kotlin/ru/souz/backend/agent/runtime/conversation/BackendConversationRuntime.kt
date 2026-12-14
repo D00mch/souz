@@ -71,6 +71,7 @@ internal class BackendConversationRuntime(
                 settings = seedContext.settings.copy(
                     // On classifier failure, a provider model ID could match the simple route's public selector.
                     model = if (request.routing == null) seedContext.settings.model else request.model,
+                    provider = executionApi.currentRoute().provider,
                     reasoningEffort = request.reasoningEffort,
                     routing = request.routing,
                 ),

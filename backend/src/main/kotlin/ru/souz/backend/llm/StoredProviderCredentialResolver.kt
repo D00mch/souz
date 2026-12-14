@@ -14,15 +14,9 @@ class StoredProviderCredentialResolver(
         provider: LlmProvider,
     ): ResolvedProviderCredential? {
         if (provider == LlmProvider.CODEX) {
-            return baseSettingsProvider.codexAccessToken
-                .takeIf { baseSettingsProvider.hasCompleteCodexOAuthCredentials() }
-                ?.let { accessToken ->
-                    ResolvedProviderCredential(
-                        provider = provider,
-                        apiKey = accessToken,
-                        source = CredentialSource.SERVER_MANAGED,
-                    )
-                }
+            return baseSettingsProvider.codexCredentials?.let {
+                ResolvedProviderCredential(provider, it.accessToken, CredentialSource.SERVER_MANAGED)
+            }
         }
         if (provider !in BackendLlmSupport.userManagedKeyProviders) {
             return null
