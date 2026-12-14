@@ -10,6 +10,8 @@ import kotlin.test.assertNull
 import ru.souz.backend.http.BackendV1Exception
 import kotlinx.coroutines.test.runTest
 import ru.souz.backend.config.BackendFeatureFlags
+import ru.souz.backend.config.NamedLlmConfig
+import ru.souz.backend.config.NamedLlmModel
 import ru.souz.backend.keys.model.UserProviderKey
 import ru.souz.backend.keys.repository.UserProviderKeyRepository
 import ru.souz.backend.settings.model.UserSettings
@@ -67,9 +69,9 @@ class EffectiveSettingsResolverTest {
             Case(QwenMax.alias, selected = named, listings = 1, named = true),
             Case(null, selected = named, listings = 1, newUser = true, named = true, region = "en"),
             Case(QwenMax.alias, selected = LocalQwen3_4B_Instruct_2507.alias, listings = 1, local = true, named = true),
-            Case(null, selected = QwenMax.alias, listings = 1, unavailableLocalDefault = true, fallbacks = emptyList()),
+            Case(null, selected = QwenMax.alias, listings = 1, unavailableLocalDefault = true),
             Case(null, selected = AiTunnelClaudeHaiku.alias, listings = 1, region = "en", keys = setOf(AI_TUNNEL),
-                local = true, fallbacks = listOf(AiTunnelClaudeHaiku.alias, LocalQwen3_4B_Instruct_2507.alias)),
+                local = true),
             Case(named, selected = named, listings = 0, named = true),
             Case(QwenMax.alias, requestModel = named, selected = named, listings = 0, named = true),
             Case(QwenMax.alias, selected = QwenMax.alias, listings = 1, region = "en", customOpenAi = true, keys = setOf(QWEN)),
@@ -91,7 +93,7 @@ class EffectiveSettingsResolverTest {
             Case(null, selected = OpenAICompatibleCustom.alias, listings = 1, region = "en", customOpenAi = true, keys = setOf(OPENAI)),
             Case(
                 null, selected = OpenAICompatibleCustom.alias, listings = 1, region = "en", customOpenAi = true,
-                keys = setOf(OPENAI, ANTHROPIC), named = true, fallbacks = listOf("custom-model", AnthropicHaiku45.alias, named),
+                keys = setOf(OPENAI, ANTHROPIC), named = true,
             ),
             Case(QwenMax.alias, selected = QwenMax.alias, listings = 0, supplied = setOf(QWEN)),
             Case(AiTunnelClaudeHaiku.alias, selected = QwenMax.alias, listings = 0, keys = setOf(AI_TUNNEL), supplied = emptySet()),
@@ -105,7 +107,7 @@ class EffectiveSettingsResolverTest {
             ),
             Case(null, selected = LLMModel.CodexGpt56Sol.alias, listings = 0, codex = true, serverDefault = LLMModel.CodexGpt56Sol),
             Case(null, selected = QwenMax.alias, listings = 0, keys = setOf(OPENAI), serverKeys = setOf(QWEN), serverDefault = QwenMax),
-            Case(null, selected = QwenMax.alias, listings = 1, newUser = true, fallbacks = emptyList()),
+            Case(null, selected = QwenMax.alias, listings = 1, newUser = true),
             Case(null, selected = QwenMax.alias, listings = 1, newUser = true, codexToken = true),
             Case(null, selected = OpenAIGpt5Mini.alias, listings = 1, keys = setOf(OPENAI), serverKeys = setOf(QWEN), newUser = true),
             Case(
@@ -143,7 +145,8 @@ class EffectiveSettingsResolverTest {
             override fun defaultGigaModel() = LocalQwen3_4B_Instruct_2507.takeIf { case.local || case.unavailableLocalDefault }
             override fun isProviderAvailable() = case.local
         }
-        val settings = BackendSettingsProvider(MapBackendServerPreferenceStore(), localModels, MapBackendConfigSource(env, emptyMap()))
+        val models = if (case.named) mapOf("test-chat" to NamedLlmModel.OpenAI("chat", "https://local", "key")) else emptyMap()
+        val settings = BackendSettingsProvider(MapBackendServerPreferenceStore(), localModels, MapBackendConfigSource(env, emptyMap()), NamedLlmConfig(models))
         val settingsRepository = mockk<UserSettingsRepository>()
         coEvery { settingsRepository.get(USER) } returns
             if (case.newUser) null else UserSettings(USER, defaultModel = case.model)
@@ -155,7 +158,6 @@ class EffectiveSettingsResolverTest {
             }
         }
         val resolver = EffectiveSettingsResolver(
-            namedModelNames = if (case.named) setOf("test-chat") else emptySet(),
             baseSettingsProvider = settings,
             userSettingsRepository = settingsRepository,
             userProviderKeyRepository = keyRepository,
@@ -166,12 +168,11 @@ class EffectiveSettingsResolverTest {
         assertEquals(case.newUser, created != null)
         assertNull(created?.defaultModel, "New settings inherit the model until the user selects one")
         assertEquals(!case.newUser && case.model != null, resolved.hasSavedDefaultModel)
-        val selection = case.copy(selected = resolved.defaultModel, listings = listings)
-        return selection.copy(fallbacks = if (case.fallbacks == null) null else resolver.fallbackModels(USER))
+        return case.copy(selected = resolved.defaultModel, listings = listings)
     }
 }
 
-/** Resolution inputs with the expected selected model, stored key listings and fallback chain. */
+/** Resolution inputs with the expected selected model, stored key listings. */
 private data class Case(
     val model: String?,
     val requestModel: String? = null,
@@ -189,7 +190,6 @@ private data class Case(
     val newUser: Boolean = false,
     val named: Boolean = false,
     val serverDefault: LLMModel? = null,
-    val fallbacks: List<String>? = null,
 )
 
 private const val USER = "user-1"

@@ -105,6 +105,7 @@ internal object SecretPrefsCodec {
         AI_TUNNEL_KEY,
         ANTHROPIC_KEY,
         OPENAI_KEY,
+        SettingsProviderImpl.CODEX_OAUTH,
         CODEX_ACCESS_TOKEN,
         CODEX_REFRESH_TOKEN,
         CODEX_ACCOUNT_ID,

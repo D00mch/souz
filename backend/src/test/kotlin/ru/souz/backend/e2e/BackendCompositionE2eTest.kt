@@ -26,6 +26,7 @@ import ru.souz.backend.common.BackendLlmSupport
 import ru.souz.backend.config.BackendConfigSource
 import ru.souz.backend.config.BackendFeatureFlags
 import ru.souz.backend.http.BackendHttpRoutes
+import ru.souz.backend.llm.NAMED_LLM_CONFIG
 import ru.souz.backend.llm.withNamedLlmConfig
 import ru.souz.llms.LLMModel
 import ru.souz.llms.http.ProviderHttpClients
@@ -34,7 +35,12 @@ import ru.souz.llms.restJsonMapper
 
 class BackendCompositionE2eTest {
     @Test
-    fun `named-only deployment supports first message overrides and persisted selections`() = withNamedLlmConfig { source ->
+    fun `named-only deployment supports first message overrides and persisted selections`() = withNamedLlmConfig(
+        NAMED_LLM_CONFIG.replace("\"models\": {", """
+          "cascades":{"mixed":["swift","tv-agent"],"native":["swift","CodexGpt61Sol"]},
+          "models":{"swift":{"provider":"codex","modelId":"fast"},
+        """),
+    ) { source ->
         val http = HttpClient(MockEngine { request ->
             val body = restJsonMapper.readTree(request.body.toByteArray())
             assertEquals("shared-model", body["model"].asText())
@@ -60,7 +66,8 @@ class BackendCompositionE2eTest {
             }.status)
             val bootstrap = client.get(BackendHttpRoutes.BOOTSTRAP) { trusted(userId) }.jsonBody()
             val serverModels = bootstrap["capabilities"]["models"].filter { it["serverManagedKey"].asBoolean() }
-            assertEquals(listOf("test-chat", "tv-agent"), serverModels.map { it["model"].asText() })
+            assertEquals(listOf("test-chat", "tv-agent", "mixed"), serverModels.map { it["model"].asText() })
+            assertEquals("codex", serverModels.last()["provider"].asText())
             val chatId = createPublicChat(userId)
             val first = client.post(BackendHttpRoutes.chatMessages(chatId)) {
                 trusted(userId); jsonBody("""{"content":"First message"}""")
@@ -71,7 +78,23 @@ class BackendCompositionE2eTest {
                 client.get(BackendHttpRoutes.chatMessages(chatId)) { trusted(userId) }.jsonBody()["items"]
                     .takeIf { it.last()["content"].asText() == "named answer" }
             }
-            for ((model, status) in listOf("missing-model" to HttpStatusCode.BadRequest, "tv-agent" to HttpStatusCode.OK)) {
+            val socketChat = createPublicChat(userId, requestId = "ws-override")
+            withPublicSocket(socketChat) { socket ->
+                socket.send(Frame.Text(messageFrame(socketChat, userId, "named-ws").replace(E2E_LOCAL_MODEL.alias, "mixed")))
+                val ack = readJson(socket)
+                assertEquals("accepted", ack["status"].asText())
+                assertEquals("thread.status", readJson(socket)["type"].asText())
+                assertEquals("thread.completed", readJson(socket)["type"].asText())
+                val execution = client.get(BackendHttpRoutes.execution(socketChat, ack["thread"]["id"].asText())) {
+                    trusted(userId)
+                }
+                assertEquals(HttpStatusCode.OK, execution.status)
+                val result = execution.jsonBody()
+                assertEquals("completed", result["status"].asText())
+                assertEquals("mixed", result["model"].asText())
+                assertTrue(result["usage"]["totalTokens"].asInt() > 0)
+            }
+            for ((model, status) in listOf("missing-model" to HttpStatusCode.BadRequest, "swift" to HttpStatusCode.BadRequest, "mixed" to HttpStatusCode.OK)) {
                 assertEquals(status, client.patch(BackendHttpRoutes.SETTINGS) {
                     trusted(userId); jsonBody("""{"defaultModel":"$model"}""")
                 }.status)
@@ -84,27 +107,11 @@ class BackendCompositionE2eTest {
                 client.get(BackendHttpRoutes.chatMessages(overrideChat)) { trusted(userId) }.jsonBody()["items"]
                     .takeIf { it.last()["content"].asText() == "named answer" }
             }
-            val socketChat = createPublicChat(userId, requestId = "ws-override")
-            withPublicSocket(socketChat) { socket ->
-                socket.send(Frame.Text(messageFrame(socketChat, userId, "named-ws").replace(E2E_LOCAL_MODEL.alias, "test-chat")))
-                val ack = readJson(socket)
-                assertEquals("accepted", ack["status"].asText())
-                assertEquals("thread.status", readJson(socket)["type"].asText())
-                assertEquals("thread.completed", readJson(socket)["type"].asText())
-                val execution = client.get(BackendHttpRoutes.execution(socketChat, ack["thread"]["id"].asText())) {
-                    trusted(userId)
-                }
-                assertEquals(HttpStatusCode.OK, execution.status)
-                val result = execution.jsonBody()
-                assertEquals("completed", result["status"].asText())
-                assertEquals("test-chat", result["model"].asText())
-                assertTrue(result["usage"]["totalTokens"].asInt() > 0)
-            }
             withPeerBackend { peer ->
                 val persisted = peer.json.readTree(peer.client.get(BackendHttpRoutes.ONBOARDING_STATE) { trusted(userId) }.bodyAsText())
                 assertTrue(persisted["completed"].asBoolean())
                 assertFalse(persisted["required"].asBoolean())
-                assertEquals("tv-agent", persisted["currentSettings"]["defaultModel"].asText())
+                assertEquals("mixed", persisted["currentSettings"]["defaultModel"].asText())
                 assertEquals("test-chat", peer.backend.executionRepository.listByChat(userId, UUID.fromString(chatId)).single().model)
                 assertEquals("test-chat", peer.client.get(BackendHttpRoutes.HEALTH).jsonBody()["model"].asText())
             }

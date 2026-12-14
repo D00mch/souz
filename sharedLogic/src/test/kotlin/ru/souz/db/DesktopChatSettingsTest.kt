@@ -10,17 +10,20 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import ru.souz.llms.LLMModel
 import ru.souz.llms.LlmProvider
 import ru.souz.llms.local.LocalProviderAvailability
 
 class DesktopChatSettingsTest {
     private val stored = mutableMapOf<String, String>()
+    private val prefs = mockk<Preferences>()
     private val localModels = mockk<LocalProviderAvailability>()
 
     @BeforeTest
     fun setUp() {
-        val prefs = mockk<Preferences>()
         every { prefs.get(any(), any()) } answers { stored[firstArg()] ?: secondArg() }
         mockkObject(ConfigStore)
         every { ConfigStore.prefs } returns prefs
@@ -31,6 +34,43 @@ class DesktopChatSettingsTest {
 
     @AfterTest
     fun tearDown() = unmockkObject(ConfigStore)
+
+    @Test
+    fun `Codex migration rotates one encrypted snapshot and disconnect suppresses legacy credentials`() {
+        val masterKey = "SOUZ_MASTER_KEY"
+        val previous = System.getProperty(masterKey)
+        System.setProperty(masterKey, "desktop-codex-fixture")
+        try {
+            every { prefs.put(any(), any()) } answers { stored[firstArg()] = secondArg() }
+            every { ConfigStore.rm(any()) } answers { stored.remove(firstArg()); Unit }
+            every { ConfigStore.contains(any()) } answers { stored[firstArg()]?.isNotBlank() == true }
+            every { ConfigStore.put(any(), any()) } answers {
+                stored[firstArg()] = SecretPrefsCodec.encodeForStorage(firstArg(), secondArg<String>())
+            }
+            val legacy = mapOf(
+                SettingsProviderImpl.CODEX_ACCESS_TOKEN to "old-access",
+                SettingsProviderImpl.CODEX_REFRESH_TOKEN to "old-refresh",
+                SettingsProviderImpl.CODEX_ACCOUNT_ID to "old-account",
+                SettingsProviderImpl.CODEX_EXPIRES_AT to "1000",
+            )
+            stored.putAll(legacy)
+            val settings = SettingsProviderImpl(ConfigStore, localModels)
+            assertEquals("old-access", settings.codexCredentials?.accessToken)
+            stored.remove(SettingsProviderImpl.CODEX_ACCOUNT_ID)
+            assertNull(settings.codexCredentials)
+            stored.putAll(legacy)
+            settings.codexCredentials = CodexCredentials("new-access", "new-refresh", "new-account", 2000)
+            assertTrue(stored.getValue(SettingsProviderImpl.CODEX_OAUTH).startsWith("enc:v1:"))
+            assertFalse(legacy.keys.any(stored::containsKey))
+            assertEquals("new-refresh", SettingsProviderImpl(ConfigStore, localModels).codexCredentials?.refreshToken)
+            settings.codexCredentials = null
+            stored.putAll(legacy) // An interrupted retirement cannot resurrect the old login.
+            assertNull(SettingsProviderImpl(ConfigStore, localModels).codexCredentials)
+            assertFalse(settings.hasKey(LlmProvider.CODEX))
+        } finally {
+            if (previous == null) System.clearProperty(masterKey) else System.setProperty(masterKey, previous)
+        }
+    }
 
     @Test
     fun `stored cloud model aliases survive language changes and reloads`() {

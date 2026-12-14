@@ -7,25 +7,23 @@ import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.*
 import io.ktor.utils.io.readUTF8Line
 import java.util.Base64
-import ru.souz.db.SettingsProvider
 import ru.souz.llms.restJsonMapper
 import ru.souz.llms.runtime.*
 
 /** A single provider attempt: a failed or incomplete stream must not repeat a paid operation. */
 class CodexImageGenerationGateway(
-    private val settings: SettingsProvider,
     private val oauth: CodexOAuthService,
     private val client: HttpClient,
 ) : ImageGenerationGateway {
     override suspend fun generate(input: ImageGenerationInput): GeneratedImage {
         require(input.prompt.isNotBlank() && input.prompt.length <= MAX_IMAGE_PROMPT_LENGTH) { "image_prompt_invalid" }
         val model = requireNotNull(input.model)
-        val token = oauth.refreshTokenIfNeeded()
-        return client.preparePost("https://chatgpt.com/backend-api/codex/responses") {
+        val credentials = oauth.credentialsFor()
+        return client.preparePost(oauth.endpoints.responsesUrl) {
             timeout { requestTimeoutMillis = 180_000 }
             contentType(ContentType.Application.Json)
-            header(HttpHeaders.Authorization, "Bearer $token")
-            header("Chatgpt-Account-Id", settings.codexAccountId.orEmpty())
+            header(HttpHeaders.Authorization, "Bearer ${credentials.accessToken}")
+            header("Chatgpt-Account-Id", credentials.accountId)
             header("originator", "codex_cli_rs")
             header("OpenAI-Beta", "responses=experimental")
             setBody(restJsonMapper.writeValueAsString(mapOf(

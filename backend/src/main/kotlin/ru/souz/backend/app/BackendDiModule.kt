@@ -329,7 +329,6 @@ fun backendDiModule(
     }
     bindSingleton {
         EffectiveSettingsResolver(
-            namedModelNames = instance<NamedLlmConfig>().models.keys,
             baseSettingsProvider = instance(),
             userSettingsRepository = instance(),
             userProviderKeyRepository = instance(),
@@ -415,7 +414,6 @@ fun backendDiModule(
             complexityClassifier = instance<NamedLlmConfig>().routing?.let { instance<TaskComplexityClassifier>() },
             baseSettingsProvider = instance(),
             credentialResolver = instance(),
-            effectiveSettingsResolver = instance(),
             retryPolicy = appConfig.providerRetryPolicy,
             attachmentHistoryLimit = appConfig.attachmentHistoryLimit,
             imageModel = instance(),
@@ -552,7 +550,7 @@ fun backendDiModule(
     }
     bindSingleton {
         PublicClientService(
-            namedModelNames = instance<NamedLlmConfig>().models.keys,
+            namedModelNames = instance<NamedLlmConfig>().selections.keys,
             clientImages = instanceOrNull(),
             chatRepository = instance(),
             executionRepository = instance(),
