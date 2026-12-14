@@ -20,7 +20,7 @@ type Channel = {
   resume(afterSeq:number):Promise<Ack> | undefined;
 };
 type Chat = {
-  events:ChatEvent[], cursor:number, searchThread?:string, ready?:Promise<Channel>,
+  events:ChatEvent[], cursor:number, webSearchEnabled?:boolean, ready?:Promise<Channel>,
   timeout?:NodeJS.Timeout, retire?:()=>void,
 };
 type Tool = {
@@ -45,7 +45,7 @@ export function souzChats(backend:string, verifyOwner:(owner:Owner, id:string)=>
     }
     const setWebSearch = (id:string|undefined, allowed?:boolean) => {
       if (!id || allowed === undefined) return;
-      chat.searchThread = allowed ? id : undefined;
+      chat.webSearchEnabled = allowed;
     };
     setWebSearch(threadId, webSearchEnabled);
     if (chat.ready) return chat.ready;
@@ -153,7 +153,6 @@ export function souzChats(backend:string, verifyOwner:(owner:Owner, id:string)=>
         if (frame.seq !== null) {
           chat.cursor = Math.max(chat.cursor, frame.seq);
           if (["thread.completed", "thread.failed", "thread.cancelled"].includes(frame.type)) {
-            if (chat.searchThread === frame.threadId) delete chat.searchThread;
             for (const [id, call] of toolResults)
               if (call.threadId === frame.threadId) releaseTool(id);
           }
@@ -190,7 +189,8 @@ export function souzChats(backend:string, verifyOwner:(owner:Owner, id:string)=>
         record({type:frame.type, executionId:frame.threadId, createdAt:frame.createdAt,
           payload:{...summary, query:name === webSearchTool.name && typeof args?.query === "string" ? args.query : undefined, deadlineAt}});
         let result:ToolResult;
-        const webSearchAllowed = chat.searchThread === frame.threadId;
+        // Cross-channel calls carry a correlation UUID, independent of this chat's local turn.
+        const webSearchAllowed = chat.webSearchEnabled === true;
         if (name === webSearchTool.name && webSearchAllowed) result = await searchWithPolza(args?.query, call.controller.signal);
         else if (name === demoTrainTool.name) result = runDemoTrainTool(args);
         else if (name === "orion.tools.list") {

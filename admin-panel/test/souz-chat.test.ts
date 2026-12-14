@@ -1,8 +1,26 @@
 import assert from "node:assert/strict";
-import test, {type TestContext} from "node:test";
+import test, {after, type TestContext} from "node:test";
+import {once} from "node:events";
+import {mkdir, mkdtemp, rm, writeFile} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
 import {setImmediate as tick} from "node:timers/promises";
 import type {Command} from "../server/protocol.ts";
-import {souzChats} from "../server/souz-chat.ts";
+
+const directory = await mkdtemp(join(tmpdir(), "souz-chat-test-"));
+after(() => rm(directory, {recursive:true, force:true}));
+const connections = join(directory, "connections");
+const secrets = join(directory, "secrets");
+// Capture only synthetic connection paths when the server modules initialize.
+const environment = {...process.env};
+process.env.PANEL_CONNECTIONS_DIR = connections;
+process.env.PANEL_CONNECTIONS_SECRET_DIR = secrets;
+const {souzChats} = await import("../server/souz-chat.ts");
+for (const name of ["PANEL_CONNECTIONS_DIR", "PANEL_CONNECTIONS_SECRET_DIR"]) {
+  if (environment[name] === undefined) delete process.env[name];
+  else process.env[name] = environment[name];
+}
+const {checkStandConnectionDraft, saveStandConnection, standConnectionState} = await import("../server/stand-connections.ts");
 
 const tester = {id:"owner"};
 const chatId = "chat";
@@ -14,17 +32,23 @@ const submit = {
 } satisfies Command;
 
 function mockChats(t:TestContext) {
-  t.mock.timers.enable({apis:["setTimeout", "Date"]});
+  t.mock.timers.enable({apis:["setTimeout", "Date"], now:Date.parse("2026-12-10T00:00:00Z")});
   const sockets:FakeSocket[] = [];
   class FakeSocket extends EventTarget {
     readyState = 1;
-    frames:{kind:string, requestId:string, afterSeq?:number, error?:{code:string}}[] = [];
+    frames:{kind:string, requestId:string, afterSeq?:number, error?:{code:string},
+      chatId?:string, threadId?:string, toolCallId?:string, status?:string, result?:object}[] = [];
     constructor() {
       super();
       sockets.push(this);
       queueMicrotask(() => this.dispatchEvent(new Event("open")));
     }
-    send(data:string) { this.frames.push(JSON.parse(data)); }
+    send(data:string) { this.frames.push(JSON.parse(data)); this.dispatchEvent(new Event("sent")); }
+    async result(toolCallId:string) {
+      const find = () => this.frames.find(frame => frame.kind === "tool.result" && frame.toolCallId === toolCallId);
+      while (!find()) await once(this, "sent", {signal:AbortSignal.timeout(2000)});
+      return find()!;
+    }
     close() { this.readyState = 3; this.dispatchEvent(new Event("close")); }
     receive(frame:object) {
       this.dispatchEvent(new MessageEvent("message", {data:JSON.stringify({chatId, createdAt:new Date().toISOString(), payload:{}, ...frame})}));
@@ -145,4 +169,89 @@ test("shutdown closes sockets, rejects pending work and blocks new connections",
   assert.deepEqual(chats.events(tester, chatId), []);
   await assert.rejects(chats.send(tester, chatId, submit), /chat_socket_unavailable/);
   assert.equal(sockets.length, 1);
+});
+
+test("opted-in search serves cross-channel correlation IDs during and after a local turn", async t => {
+  const {sockets, chats} = mockChats(t);
+  await mkdir(connections);
+  await mkdir(secrets);
+  await writeFile(join(connections, "applied"), "base");
+  const documents = [{url:"https://source.example.test/", title:"Fixture", text:"Synthetic search excerpt."}];
+  let searches = 0;
+  t.mock.method(globalThis, "fetch", async (url:string, init:RequestInit) => {
+    assert.equal(url, "https://polza.ai/api/v1/chat/completions");
+    assert.equal((init.headers as Record<string, string>).Authorization, "Bearer synthetic-panel-key");
+    const body = JSON.parse(String(init.body));
+    if (body.web_search_options) {
+      searches++;
+      assert.equal(body.messages.at(-1).content, "Synthetic query");
+    }
+    return Response.json({choices:[{message:{annotations:[{
+      url:documents[0].url, title:documents[0].title, content:documents[0].text,
+    }]}}]});
+  });
+  const draft = {baseUrl:"https://polza.ai/api/v1", modelId:"fixture", apiKey:"synthetic-panel-key", disableThinking:false};
+  const checked = await checkStandConnectionDraft(draft, tester.id, new AbortController().signal);
+  assert.ok("receipt" in checked && checked.receipt);
+  assert.deepEqual(await saveStandConnection("POST", undefined, {...draft, receipt:checked.receipt}, tester.id), {saved:true});
+  const state = await standConnectionState();
+  await writeFile(join(connections, "applied"), state.desiredRevision!);
+
+  const pending = chats.send(tester, chatId, submit, true);
+  await tick();
+  let [socket] = sockets;
+  socket.accept();
+  await pending;
+  const invoke = async (toolCallId:string, name:string, threadId:string) => {
+    socket.receive({kind:"event", seq:null, threadId, type:"tool.call.started",
+      payload:{toolCallId, name, arguments:{query:"Synthetic query"}}});
+    const result = await socket.result(toolCallId);
+    assert.equal(result.chatId, chatId);
+    assert.equal(result.threadId, threadId);
+    socket.receive({kind:"ack", status:"accepted", threadId, toolCallId});
+    return result;
+  };
+  const discovery = await invoke("discover", "orion.tools.list", "cross-channel-discovery");
+  assert.equal(discovery.status, "succeeded");
+  assert.deepEqual(discovery.result, {tools:[(await import("../server/web-search.ts")).webSearchTool]});
+  for (const [id, threadId] of [["local", "t"], ["cross", "cross-channel-1"], ["after", "cross-channel-2"]]) {
+    if (id === "after") socket.receive({kind:"event", seq:1, threadId:"t", type:"thread.completed"});
+    const result = await invoke(id, "web.search", threadId);
+    assert.equal(result.status, "succeeded");
+    assert.deepEqual(result.result, {documents});
+  }
+  socket.close();
+  const resumed = chats.resume(tester, chatId, 1, "t", true);
+  await tick();
+  socket = sockets[1];
+  socket.accept();
+  await resumed;
+  assert.equal((await invoke("reconnected", "web.search", "cross-channel-reconnected")).status, "succeeded");
+  assert.equal(searches, 4);
+  await chats.resume(tester, chatId, 1, "t", false);
+  assert.equal((await invoke("disabled", "web.search", "cross-channel-3")).error?.code, "client_tool_unavailable");
+  assert.deepEqual((await invoke("disabled-discovery", "orion.tools.list", "cross-channel-4")).result, {tools:[]});
+  assert.equal(searches, 4);
+});
+
+test("search stays disabled by default and a rejected submission cannot authorize it", async t => {
+  const {sockets, chats} = mockChats(t);
+  t.mock.method(globalThis, "fetch", () => assert.fail("Disabled search must not contact a provider."));
+  const pending = chats.send(tester, chatId, submit);
+  await tick();
+  const [socket] = sockets;
+  socket.accept();
+  await pending;
+  const invoke = async (id:string) => {
+    socket.receive({kind:"event", seq:null, threadId:"cross-channel", type:"tool.call.started",
+      payload:{toolCallId:id, name:"web.search", arguments:{query:"Synthetic query"}}});
+    assert.equal((await socket.result(id)).error?.code, "client_tool_unavailable");
+    socket.receive({kind:"ack", status:"accepted", threadId:"cross-channel", toolCallId:id});
+  };
+  await invoke("default");
+  const rejected = assert.rejects(chats.send(tester, chatId, {...submit, requestId:"rejected"}, true), /rejected/);
+  await tick();
+  socket.receive({kind:"ack", status:"rejected", requestId:"rejected"});
+  await rejected;
+  await invoke("after-rejection");
 });

@@ -6,6 +6,8 @@ The browser sends panel HTTP requests. The panel server creates chats over HTTP 
 
 The inspector combines durable events and execution usage from Souz with transient events received by the panel's WebSocket client. A server tool can be absent from the client trace. When debugging a missing client tool event, check the chat's declared tools, the WebSocket frames for that thread, and the separate persisted event list.
 
+Web search authorization belongs to the connected panel chat and survives completion of its local turn. An opted-in chat can serve searches from other conversations of the same owner. Cross-channel tool calls use a correlation UUID in `threadId`; echo it in the result independently of the panel's local execution ID. An explicit disabled search preference blocks search and omits it from discovery.
+
 ## Configuration readiness
 
 The Compose launcher waits up to 60 seconds for a new revision and 90 seconds for the last stable revision. A failed new revision triggers one fallback to the stable revision. The panel Compose override limits backend failure restarts to three.
