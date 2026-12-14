@@ -2,6 +2,7 @@ package ru.souz.backend.e2e
 
 import io.ktor.client.request.get
 import io.ktor.client.request.patch
+import io.ktor.client.request.post
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
@@ -33,6 +34,45 @@ class BackendMcpE2eTest {
 
     @Test
     fun `MCP tools execute in the same run after negative classification and explicit discovery`() = mcpScenario(preload = false)
+
+    @Test
+    fun `MCP connection check reports auth and closes successful sessions without changing settings`() {
+        val mcp = McpE2eServer("{}", "{}", initializeFailures = mapOf(
+            "/protected" to HttpStatusCode.Unauthorized,
+            "/forbidden" to HttpStatusCode.Forbidden,
+            "/down" to HttpStatusCode.ServiceUnavailable,
+        ))
+        backendE2eTest("e2e_mcp_check", providerClients = mcp.providerClients, configureApp = { it.copy(mcpProfiles = profiles()) }) {
+            val saved = TARGETS.first()
+            assertEquals(HttpStatusCode.OK, saveMcp(mapOf(saved.id to saved.settings)).status)
+            suspend fun check(target: Target, owner: String = OWNER): HttpResponse = client.post(BackendHttpRoutes.MCP_CHECK) {
+                trusted(owner)
+                jsonBody(json.writeValueAsString(mapOf("serverId" to target.id, "server" to target.settings)))
+            }
+            val results = linkedMapOf(
+                saved to "AVAILABLE",
+                Target("protected") to "AUTHORIZATION_REQUIRED",
+                Target("forbidden") to "ACCESS_DENIED",
+                Target("down") to "UNAVAILABLE",
+                HOME.copy(profile = null) to "AUTHORIZATION_REQUIRED",
+                HOME to "AVAILABLE",
+            )
+            for ((target, status) in results) {
+                val response = check(target)
+                assertEquals(HttpStatusCode.OK, response.status)
+                assertEquals(status, response.jsonBody().path("status").asText())
+                assertNoCredentials(response.bodyAsText())
+            }
+            val unauthorized = check(HOME, "different-mcp-owner")
+            assertEquals("AUTHORIZATION_REQUIRED", unauthorized.jsonBody().path("status").asText())
+            val settings = client.get(BackendHttpRoutes.SETTINGS) { trusted(OWNER) }.jsonBody()
+            assertEquals(setOf(saved.id), settings.at("/settings/mcp").fieldNames().asSequence().toSet())
+            assertEquals(listOf("initialize", "notifications/initialized", "DELETE"),
+                mcp.requests.filter { it.path == "/home" }.map { it.method })
+            assertTrue(mcp.requests.filter { it.path == "/home" }.all { it.authorization == "Bearer ${HOME.token}" })
+            assertTrue(mcp.requests.none { it.method.startsWith("tools/") })
+        }
+    }
 
     private fun mcpScenario(preload: Boolean) {
         val mcp = mcpServer()
