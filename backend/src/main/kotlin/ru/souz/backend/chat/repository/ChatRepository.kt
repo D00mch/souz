@@ -3,7 +3,7 @@ package ru.souz.backend.chat.repository
 import java.time.Instant
 import java.util.UUID
 import ru.souz.backend.chat.model.Chat
-import ru.souz.backend.client.ClientToolChannel
+import ru.souz.backend.client.ClientToolCatalogue
 import ru.souz.backend.client.ClientToolDefinition
 import ru.souz.backend.settings.model.PersonalityParameters
 
@@ -26,13 +26,8 @@ interface ChatRepository {
     suspend fun listClientChannels(userId: String): List<Chat>
     /** Only matching owned public channels in the supplied set, without loading catalogues. */
     suspend fun clientToolReceivers(userId: String, chatIds: List<UUID>, toolName: String): List<Chat>
-    /** Visit each owned, unarchived live public channel, optionally projecting just one tool. */
-    suspend fun forEachClientToolCatalogue(
-        userId: String,
-        liveIds: List<UUID>,
-        toolName: String? = null,
-        visit: (List<ClientToolDefinition>, ClientToolChannel) -> Unit,
-    )
+    /** A name narrows the definitions while retaining all eligible live channels for discovery. */
+    suspend fun clientToolCatalogues(userId: String, liveIds: List<UUID>, toolName: String? = null): List<ClientToolCatalogue>
     suspend fun replaceDiscoveredClientTools(userId: String, chatId: UUID, tools: List<ClientToolDefinition>)
     suspend fun get(userId: String, chatId: UUID): Chat?
     suspend fun getById(chatId: UUID): Chat?

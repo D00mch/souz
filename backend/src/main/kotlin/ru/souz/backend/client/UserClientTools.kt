@@ -20,6 +20,8 @@ data class ClientToolChannel(
     val discoveryComplete: Boolean,
 )
 
+data class ClientToolCatalogue(val channel: ClientToolChannel, val tools: List<ClientToolDefinition>)
+
 internal class UserClientTool(val definition: ClientToolDefinition) {
     val channels = sortedMapOf<UUID, ClientToolChannel>(compareBy { it.toString() })
 }
@@ -32,7 +34,7 @@ internal suspend fun ChatRepository.userClientTools(
 ): Map<String, UserClientTool> {
     val selected = sortedMapOf<String, UserClientTool>()
     val unavailable = excludedNames.toMutableSet()
-    forEachClientToolCatalogue(userId, events.liveChatIds(userId), toolName) { tools, channel ->
+    for ((channel, tools) in clientToolCatalogues(userId, events.liveChatIds(userId), toolName)) {
         for (definition in tools.filter { it.name != CLIENT_TOOL_DISCOVERY_NAME } + discoveryTool) {
             val name = definition.name
             if (name in unavailable || isHostSkillId(name)) continue

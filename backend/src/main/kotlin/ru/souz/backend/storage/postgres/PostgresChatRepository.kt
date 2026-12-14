@@ -10,6 +10,7 @@ import ru.souz.backend.chat.model.Chat
 import ru.souz.backend.chat.repository.ChatRequestConflictException
 import ru.souz.backend.chat.repository.ChatRepository
 import ru.souz.backend.client.CLIENT_TOOL_DISCOVERY_NAME
+import ru.souz.backend.client.ClientToolCatalogue
 import ru.souz.backend.client.ClientToolChannel
 import ru.souz.backend.client.ClientToolDefinition
 import ru.souz.backend.client.supportedClientTypes
@@ -123,21 +124,15 @@ class PostgresChatRepository(
         }
     }
 
-    override suspend fun forEachClientToolCatalogue(
-        userId: String,
-        liveIds: List<UUID>,
-        toolName: String?,
-        visit: (List<ClientToolDefinition>, ClientToolChannel) -> Unit,
-    ) {
-        if (liveIds.isEmpty()) return
+    override suspend fun clientToolCatalogues(userId: String, liveIds: List<UUID>, toolName: String?): List<ClientToolCatalogue> {
+        if (liveIds.isEmpty()) return emptyList()
         val context = currentCoroutineContext()
         val tools = when (toolName) {
             null -> EFFECTIVE_TOOLS
             CLIENT_TOOL_DISCOVERY_NAME -> "null::jsonb" // Supplied by the server on every public channel.
             else -> "jsonb_path_query_first($EFFECTIVE_TOOLS, '$[*] ? (@.name == \$name)', jsonb_build_object('name', ?::text))"
         }
-        // PostgreSQL JDBC requires a transaction and a positive fetch size for cursor reads.
-        dataSource.write { connection ->
+        return dataSource.read { connection ->
             connection.prepareStatement(
                 """
                 with channels as (
@@ -148,21 +143,22 @@ class PostgresChatRepository(
                 from channels
                 """.trimIndent()
             ).use { statement ->
-                statement.fetchSize = 8
                 statement.setString(1, userId)
                 statement.setArray(2, connection.createArrayOf("text", supportedClientTypes.toTypedArray()))
                 statement.setArray(3, connection.createArrayOf("uuid", liveIds.toTypedArray()))
                 if (toolName != null && toolName != CLIENT_TOOL_DISCOVERY_NAME) statement.setString(4, toolName)
                 statement.executeQuery().use { rows ->
-                    while (rows.next()) {
-                        context.ensureActive()
-                        val raw = rows.getString("tools")
-                        val definitions = if (toolName == null) {
-                            restJsonMapper.readValue<List<ClientToolDefinition>>(raw).distinctBy { it.name }
-                        } else listOfNotNull(raw?.let { restJsonMapper.readValue<ClientToolDefinition>(it) })
-                        visit(definitions, ClientToolChannel(
-                            rows.getObject("id", UUID::class.java), rows.getString("label"), rows.getBoolean("discovery_complete"),
-                        ))
+                    buildList {
+                        while (rows.next()) {
+                            context.ensureActive()
+                            val channel = ClientToolChannel(rows.getObject("id", UUID::class.java),
+                                rows.getString("label"), rows.getBoolean("discovery_complete"))
+                            val raw = rows.getString("tools")
+                            val definitions = if (toolName == null) {
+                                restJsonMapper.readValue<List<ClientToolDefinition>>(raw).distinctBy { it.name }
+                            } else listOfNotNull(raw?.let { restJsonMapper.readValue<ClientToolDefinition>(it) })
+                            add(ClientToolCatalogue(channel, definitions))
+                        }
                     }
                 }
             }

@@ -5,6 +5,7 @@ import io.mockk.every
 import io.mockk.mockk
 import java.util.UUID
 import ru.souz.backend.chat.repository.ChatRepository
+import ru.souz.backend.client.ClientToolCatalogue
 import ru.souz.backend.client.ClientToolChannel
 import ru.souz.backend.client.ClientToolDefinition
 import ru.souz.llms.LLMRequest
@@ -72,9 +73,7 @@ internal suspend fun scenarioProductionCatalog(
         ClientToolDefinition(it, "Invoke $it", LLMRequest.Parameters("object"))
     }
     val chats = mockk<ChatRepository> {
-        coEvery { forEachClientToolCatalogue(userId, listOf(channel.id), null, any()) } answers {
-            arg<(List<ClientToolDefinition>, ClientToolChannel) -> Unit>(3)(declarations, channel)
-        }
+        coEvery { clientToolCatalogues(userId, listOf(channel.id)) } returns listOf(ClientToolCatalogue(channel, declarations))
     }
     val clientSkills = BackendClientSkills(mockk(), mockk {
         every { liveChatIds(userId) } returns listOf(channel.id)

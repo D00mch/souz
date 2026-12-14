@@ -389,7 +389,7 @@ class PostgresRepositoriesTest {
                 }
             })
             assertTrue(observed.clientToolReceivers(owner, emptyList(), PERSONALITY_SYNC_COMMAND).isEmpty())
-            observed.forEachClientToolCatalogue(owner, emptyList()) { _, _ -> error("No live channels") }
+            assertTrue(observed.clientToolCatalogues(owner, emptyList()).isEmpty())
             val ids = listOf(declared, discovered, unsupported, archived, internal, foreign).map { it.id }
             assertEquals(expected, observed.clientToolReceivers(owner, ids, PERSONALITY_SYNC_COMMAND).map { it.id }.toSet())
             assertEquals(1, queries)
