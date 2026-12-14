@@ -165,24 +165,24 @@ internal class ClientRestTransport(
         }
     }
 
+    private suspend fun sendProgress(event: AgentLiveEvent) {
+        try {
+            val threadId = event.executionId ?: return
+            val target = delivery.activeTurn(threadId, event.createdAt) ?: return
+            val client = webhookClients[target.integrationId] ?: return
+            val order = registry.nextProgressOrder(threadId, target.turnId) ?: return
+            val text = (event.payload as AssistantMessagePayload).content
+            send(client, ClientRestEvent(target.turnId, false, text, order = order), Duration.ofSeconds(1))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            logger.debug("Client progress could not be sent")
+        }
+    }
+
     fun start(scope: CoroutineScope) {
         if (webhookClients.isEmpty()) return
-        scope.launch {
-            for (event in progress) {
-                try {
-                    val threadId = event.executionId ?: continue
-                    val target = delivery.activeTurn(threadId, event.createdAt) ?: continue
-                    val client = webhookClients[target.integrationId] ?: continue
-                    val order = registry.nextProgressOrder(threadId, target.turnId) ?: continue
-                    val text = (event.payload as AssistantMessagePayload).content
-                    send(client, ClientRestEvent(target.turnId, false, text, order = order), Duration.ofSeconds(1))
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    logger.debug("Client progress could not be sent")
-                }
-            }
-        }
+        scope.launch { for (event in progress) sendProgress(event) }
         scope.launch {
             while (isActive) {
                 try {
