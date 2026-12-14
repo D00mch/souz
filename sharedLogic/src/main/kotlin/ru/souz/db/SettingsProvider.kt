@@ -1,11 +1,15 @@
 package ru.souz.db
 
 import ru.souz.agent.spi.AgentSettingsProvider
+import ru.souz.llms.codex.CodexEndpoints
 import ru.souz.llms.EmbeddingsModel
 import ru.souz.llms.LLMModel
 import ru.souz.llms.LlmProvider
 
 const val DEFAULT_REQUEST_TIMEOUT_MILLIS = 400_000L
+
+/** Read and rotate one login at a time. Never include tokens in a generated toString. */
+class CodexCredentials(val accessToken: String, val refreshToken: String, val accountId: String, val expiresAt: Long)
 
 interface SettingsProvider : AgentSettingsProvider {
     val subagentModels: Map<String, LlmProvider> get() = emptyMap()
@@ -26,10 +30,8 @@ interface SettingsProvider : AgentSettingsProvider {
     val openaiSummarizationBaseUrl: String? get() = null
     val openaiSummarizationModel: String? get() = null
     val openaiSummarizationParameters: String? get() = null
-    var codexAccessToken: String?
-    var codexRefreshToken: String?
-    var codexAccountId: String?
-    var codexExpiresAt: Long?
+    val codexEndpoints: CodexEndpoints get() = CodexEndpoints()
+    var codexCredentials: CodexCredentials?
     var useFewShotExamples: Boolean
     var requestTimeoutMillis: Long
     var forbiddenFolders: List<String>
@@ -41,7 +43,7 @@ interface SettingsProvider : AgentSettingsProvider {
         LlmProvider.AI_TUNNEL -> !aiTunnelKey.isNullOrBlank()
         LlmProvider.ANTHROPIC -> !anthropicKey.isNullOrBlank()
         LlmProvider.OPENAI -> !openaiKey.isNullOrBlank()
-        LlmProvider.CODEX -> !codexAccessToken.isNullOrBlank()
+        LlmProvider.CODEX -> codexCredentials != null
     }
 
 }

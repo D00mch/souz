@@ -36,6 +36,7 @@ class OpenAICompatibleChatAPI(
     apiKey: String? = null,
     private val baseUrl: String? = null,
     private val requestParameters: String? = null,
+    private val timeoutMillis: Long? = null,
 ) : LLMChatAPI {
     init {
         require(provider == LlmProvider.OPENAI || provider == LlmProvider.AI_TUNNEL || provider == LlmProvider.QWEN) {
@@ -186,7 +187,7 @@ class OpenAICompatibleChatAPI(
         header(HttpHeaders.ContentType, ContentType.Application.Json)
         header(HttpHeaders.Accept, ContentType.Application.Json)
         header(HttpHeaders.Authorization, "Bearer $apiKey")
-        timeout { requestTimeoutMillis = settingsProvider.requestTimeoutMillis }
+        timeout { requestTimeoutMillis = timeoutMillis ?: settingsProvider.requestTimeoutMillis }
     }
 
     private fun buildChatRequest(body: LLMRequest.Chat, stream: Boolean): Map<String, Any> {

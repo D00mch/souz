@@ -5,14 +5,13 @@ import ru.souz.backend.common.supportsChatModel
 import ru.souz.backend.config.BackendFeatureFlags
 import ru.souz.backend.http.toDto
 import ru.souz.backend.keys.repository.UserProviderKeyRepository
-import ru.souz.backend.llm.hasCompleteCodexOAuthCredentials
 import ru.souz.backend.security.RequestIdentity
 import ru.souz.backend.settings.service.UserSettingsService
-import ru.souz.db.SettingsProvider
+import ru.souz.backend.settings.service.BackendSettingsProvider
 import ru.souz.llms.LlmProvider
 
 class BackendBootstrapService(
-    private val settingsProvider: SettingsProvider,
+    private val settingsProvider: BackendSettingsProvider,
     private val userSettingsService: UserSettingsService,
     private val featureFlags: BackendFeatureFlags,
     private val userProviderKeyRepository: UserProviderKeyRepository,
@@ -24,7 +23,8 @@ class BackendBootstrapService(
                 key.provider.takeIf { it in BackendLlmSupport.userManagedKeyProviders }
             }
         val settings = userSettingsService.get(identity.userId, userManagedProviders, advertisedToolNames)
-        val codexAvailable = settingsProvider.hasCompleteCodexOAuthCredentials()
+        val codexAvailable = settingsProvider.hasKey(LlmProvider.CODEX)
+        val catalog = settingsProvider.namedModels
         return BootstrapResponse(
             user = BootstrapUser(id = identity.userId),
             features = featureFlags,
@@ -40,8 +40,9 @@ class BackendBootstrapService(
                             serverManagedKey = model.provider == LlmProvider.CODEX || settingsProvider.hasKey(model.provider),
                             userManagedKey = model.provider in userManagedProviders,
                         )
-                    } + userSettingsService.namedModelNames.map {
-                        BootstrapModelCapability(provider = "openai", model = it, serverManagedKey = true, userManagedKey = false)
+                    } + catalog.selections.mapNotNull { (name, stages) ->
+                        if (!codexAvailable && catalog.requiresCodex(name)) return@mapNotNull null
+                        BootstrapModelCapability(stages.first().provider.name.lowercase(), name, serverManagedKey = true, userManagedKey = false)
                     },
                 tools = advertisedToolNames.map { toolName ->
                     BootstrapToolCapability(name = toolName, enabled = true)

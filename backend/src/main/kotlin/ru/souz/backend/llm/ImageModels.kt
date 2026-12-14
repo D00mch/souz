@@ -2,6 +2,7 @@ package ru.souz.backend.llm
 
 import ru.souz.backend.common.BackendConfigurationException
 import ru.souz.backend.config.NamedLlmConfig
+import ru.souz.backend.config.NamedLlmModel
 import ru.souz.backend.hooks.HookLlmBudget
 import ru.souz.backend.hooks.HookLlmBudget.Companion.withProviderCall
 import ru.souz.db.SettingsProvider
@@ -29,7 +30,7 @@ internal fun validateVisionModel(selection: String?, models: NamedLlmConfig) {
 
 /** Validated at host startup; credentials and accounting are supplied per execution. */
 internal class ImageModelRoute(selection: String, models: NamedLlmConfig) {
-    private val named = models.models[selection]
+    private val named = models.models[selection] as? NamedLlmModel.OpenAI
     private val builtin = findLLMModel(selection)
     private val provider = when {
         named != null || selection in OpenAIImageGenerationGateway.SUPPORTED_MODELS -> LlmProvider.OPENAI
@@ -52,7 +53,7 @@ internal class ImageModelRoute(selection: String, models: NamedLlmConfig) {
         budget: HookLlmBudget?,
     ): ImageGenerationGateway {
         val gateway = if (provider == LlmProvider.CODEX) {
-            CodexImageGenerationGateway(settings, oauth, clients.standard)
+            CodexImageGenerationGateway(oauth, clients.standard)
         } else {
             OpenAIImageGenerationGateway(
                 settings,

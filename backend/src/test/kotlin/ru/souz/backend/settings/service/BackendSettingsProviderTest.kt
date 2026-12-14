@@ -12,7 +12,8 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import ru.souz.backend.config.BackendConfigSource
-import ru.souz.backend.llm.hasCompleteCodexOAuthCredentials
+import ru.souz.backend.config.NamedLlmModel
+import ru.souz.db.CodexCredentials
 import ru.souz.backend.settings.repository.BackendServerPreferenceStore
 import ru.souz.llms.LLMModel
 import ru.souz.llms.LlmProvider
@@ -76,7 +77,7 @@ class BackendSettingsProviderTest {
             assertEquals("""{"top_p":0.8}""", settings.openaiSummarizationParameters)
             assertEquals(mapOf(LLMModel.CodexGpt56Sol.alias to "low"), source.loadNamedModels().reasoningEfforts)
         }
-        withNamedLlmConfig { source -> assertNull(source.loadNamedModels().models.getValue("test-chat").parameters) }
+        withNamedLlmConfig { source -> assertNull((source.loadNamedModels().models.getValue("test-chat") as NamedLlmModel.OpenAI).parameters) }
         for (port in listOf(1, 65535)) {
             withNamedLlmConfig(valid.replace("router.test/v1", "router.test:$port/v1")) { source ->
                 val settings = BackendSettingsProvider(MapBackendServerPreferenceStore(), source)
@@ -156,30 +157,41 @@ class BackendSettingsProviderTest {
     }
 
     @Test
-    fun `codex oauth values use postgres store before deploy config`() {
+    fun `Codex requires a complete login and ignores rejected deployment credentials until replaced`() {
         val store = MapBackendServerPreferenceStore()
-        val provider = provider(
-            store = store,
-            env = mapOf(
-                "CODEX_ACCESS_TOKEN" to "env-access",
-                "CODEX_REFRESH_TOKEN" to "env-refresh",
-                "CODEX_ACCOUNT_ID" to "env-account",
-                "CODEX_EXPIRES_AT" to "1800000000",
-            ),
-        )
+        val env = mapOf("CODEX_ACCESS_TOKEN" to "access", "CODEX_REFRESH_TOKEN" to "refresh",
+            "CODEX_ACCOUNT_ID" to "account", "CODEX_EXPIRES_AT" to "1800000000")
+        for (key in env.keys) assertNull(provider(env = env - key).codexCredentials)
+        val settings = provider(store, env)
+        assertTrue(settings.hasKey(LlmProvider.CODEX))
+        settings.codexCredentials = CodexCredentials("rotated", "new", "account", Long.MAX_VALUE)
+        assertEquals("rotated", provider(store, env).codexCredentials?.accessToken)
+        settings.codexCredentials = null
+        assertNull(provider(store, env).codexCredentials)
+        assertEquals("replacement", provider(store, env + ("CODEX_REFRESH_TOKEN" to "replacement")).codexCredentials?.refreshToken)
+    }
 
-        assertEquals("env-access", provider.codexAccessToken)
-        assertTrue(provider.hasCompleteCodexOAuthCredentials())
-
-        provider.codexAccessToken = "stored-access"
-
-        assertEquals("stored-access", store.values.getValue("CODEX_ACCESS_TOKEN"))
-        assertEquals("stored-access", provider.codexAccessToken)
-
-        provider.codexAccessToken = null
-
-        assertEquals("", store.values.getValue("CODEX_ACCESS_TOKEN"))
-        assertNull(provider.codexAccessToken)
+    @Test
+    fun `cascades validate canonical stages and provider specific fields at startup`() {
+        val json = """{
+            "models":{"swift":{"provider":"codex","modelId":"custom","timeoutMs":1200}},
+            "cascades":{"pair":["swift","CodexGpt61Sol"]},
+            "subagentModels":["pair"],"routing":{"simple":{"model":"swift"},"complex":{"model":"pair"}}
+        }"""
+        withNamedLlmConfig(json) { source ->
+            val settings = BackendSettingsProvider(MapBackendServerPreferenceStore(), source)
+            assertEquals(LlmProvider.CODEX, settings.subagentModels["pair"])
+            assertEquals(RoutedModel("pair", LlmProvider.CODEX), settings.namedModels.routing?.complex)
+        }
+        for (invalid in listOf(
+            json.replace("1200", "0"), json.replace("1200", "300001"), json.replace("1200", "1.5"),
+            json.replace("CodexGpt61Sol", "pair"), json.replace("CodexGpt61Sol", "QwenMax"),
+            json.replace("\"swift\",", "\"gpt-6.1-sol\","), json.replace("pair", "swift"),
+            json.replace("\"timeoutMs\":1200", "\"parameters\":{}"),
+            json.replace("\"timeoutMs\":1200", "\"serviceTier\":\"invalid\""),
+            json.replace("\"timeoutMs\":1200", "\"authBaseUrl\":\"https://user@host\""),
+            json.replace("\"subagentModels\"", "\"summarization\":{\"model\":\"swift\"},\"subagentModels\""),
+        )) withNamedLlmConfig(invalid) { source -> assertFailsWith<IllegalArgumentException>(invalid) { source.loadNamedModels() } }
     }
 
     @Test
@@ -235,15 +247,5 @@ internal class MapBackendConfigSource(
 }
 
 internal class MapBackendServerPreferenceStore : BackendServerPreferenceStore {
-    val values = mutableMapOf<String, String>()
-
-    override fun get(key: String): String? = values[key]
-
-    override fun put(key: String, value: String) {
-        values[key] = value
-    }
-
-    override fun remove(key: String) {
-        values.remove(key)
-    }
+    override var codexState = emptyMap<String, String>()
 }

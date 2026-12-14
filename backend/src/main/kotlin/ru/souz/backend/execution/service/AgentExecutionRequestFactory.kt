@@ -18,7 +18,6 @@ import ru.souz.backend.settings.service.EffectiveSettingsResolver
 import ru.souz.backend.settings.service.UserSettingsOverrides
 import ru.souz.llms.FileContent
 import ru.souz.llms.findLLMModel
-import ru.souz.llms.LlmProvider
 import ru.souz.llms.restJsonMapper
 import ru.souz.backend.client.ClientThreadRuntimeRegistry
 import ru.souz.backend.common.BackendLlmSupport
@@ -67,7 +66,8 @@ internal class AgentExecutionRequestFactory(
                 tools.keys.any { it.startsWith("plugin.${binding.id}.") && it in effectiveSettings.enabledTools }
             } == true
         }
-        val provider = findLLMModel(effectiveSettings.defaultModel)?.provider ?: LlmProvider.OPENAI
+        val provider = effectiveSettingsResolver.namedModels.selections[effectiveSettings.defaultModel]?.first()?.provider
+            ?: requireNotNull(findLLMModel(effectiveSettings.defaultModel)).provider
         if (provider !in BackendLlmSupport.chatProviders) {
             throw unsupportedBackendModel()
         }
