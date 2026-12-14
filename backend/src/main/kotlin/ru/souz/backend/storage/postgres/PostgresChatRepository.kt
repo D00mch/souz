@@ -9,7 +9,6 @@ import kotlinx.coroutines.ensureActive
 import ru.souz.backend.chat.model.Chat
 import ru.souz.backend.chat.repository.ChatRequestConflictException
 import ru.souz.backend.chat.repository.ChatRepository
-import ru.souz.backend.client.CLIENT_TOOL_DISCOVERY_NAME
 import ru.souz.backend.client.ClientToolCatalogue
 import ru.souz.backend.client.ClientToolChannel
 import ru.souz.backend.client.ClientToolDefinition
@@ -124,14 +123,9 @@ class PostgresChatRepository(
         }
     }
 
-    override suspend fun clientToolCatalogues(userId: String, liveIds: List<UUID>, toolName: String?): List<ClientToolCatalogue> {
+    override suspend fun clientToolCatalogues(userId: String, liveIds: List<UUID>): List<ClientToolCatalogue> {
         if (liveIds.isEmpty()) return emptyList()
         val context = currentCoroutineContext()
-        val tools = when (toolName) {
-            null -> EFFECTIVE_TOOLS
-            CLIENT_TOOL_DISCOVERY_NAME -> "null::jsonb" // Supplied by the server on every public channel.
-            else -> "jsonb_path_query_first($EFFECTIVE_TOOLS, '$[*] ? (@.name == \$name)', jsonb_build_object('name', ?::text))"
-        }
         return dataSource.read { connection ->
             connection.prepareStatement(
                 """
@@ -139,25 +133,23 @@ class PostgresChatRepository(
                     select id, coalesce(title, client_type) as label, client_tools, $DISCOVERED_TOOLS as discovered
                     from chats where $LIVE_CHANNELS
                 )
-                select id, label, discovered is not null as discovery_complete, $tools as tools
+                select id, label, discovered is not null as discovery_complete,
+                       coalesce(discovered || client_tools, client_tools) as tools
                 from channels
                 """.trimIndent()
             ).use { statement ->
                 statement.setString(1, userId)
                 statement.setArray(2, connection.createArrayOf("text", supportedClientTypes.toTypedArray()))
                 statement.setArray(3, connection.createArrayOf("uuid", liveIds.toTypedArray()))
-                if (toolName != null && toolName != CLIENT_TOOL_DISCOVERY_NAME) statement.setString(4, toolName)
                 statement.executeQuery().use { rows ->
                     buildList {
                         while (rows.next()) {
                             context.ensureActive()
                             val channel = ClientToolChannel(rows.getObject("id", UUID::class.java),
                                 rows.getString("label"), rows.getBoolean("discovery_complete"))
-                            val raw = rows.getString("tools")
-                            val definitions = if (toolName == null) {
-                                restJsonMapper.readValue<List<ClientToolDefinition>>(raw).distinctBy { it.name }
-                            } else listOfNotNull(raw?.let { restJsonMapper.readValue<ClientToolDefinition>(it) })
-                            add(ClientToolCatalogue(channel, definitions))
+                            // Discovered definitions precede and override matching declarations.
+                            val tools = restJsonMapper.readValue<List<ClientToolDefinition>>(rows.getString("tools"))
+                            add(ClientToolCatalogue(channel, tools.distinctBy { it.name }))
                         }
                     }
                 }
@@ -315,5 +307,3 @@ private const val PUBLIC_CHANNELS = "user_id = ? and not archived and client_typ
 private const val LIVE_CHANNELS = "$PUBLIC_CHANNELS and id = any(?)"
 private const val DISCOVERED_TOOLS =
     "case when lower(discovered_client_tools->>'channelId') = id::text then discovered_client_tools->'tools' end"
-// First definition wins, so discovery overrides declarations and an empty discovery restores them.
-private const val EFFECTIVE_TOOLS = "case when discovered is null then client_tools else discovered || client_tools end"

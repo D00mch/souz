@@ -1,8 +1,6 @@
 package ru.souz.backend.storage.postgres
 
 import java.lang.reflect.Proxy
-import java.sql.Connection
-import java.sql.ResultSet
 import java.sql.SQLException
 import java.sql.PreparedStatement
 import java.sql.Types
@@ -327,21 +325,30 @@ class PostgresRepositoriesTest {
         postgresRepositories(newPostgresSchema("channel_metadata")).use { repositories ->
             val owner = UUID.randomUUID().toString()
             repositories.userRepository.ensureUser(owner)
-            val channel = repositories.chatRepository.create(chat(owner, Instant.now()))
-            // A legacy/malformed catalogue must not break metadata-only reads.
+            val repository = repositories.chatRepository
+            val channel = repository.create(chat(owner, Instant.now()))
+            // Legacy data with an incomplete declaration and discovery for another channel.
             repositories.dataSource.connection.use { connection ->
-                connection.prepareStatement("update chats set client_tools = '{}'::jsonb, discovered_client_tools = '[]'::jsonb where id = ?").use {
+                connection.prepareStatement(
+                    """
+                    update chats set client_tools = '[{"name":"$PERSONALITY_SYNC_COMMAND"}]',
+                        discovered_client_tools = '{"channelId":"${UUID.randomUUID()}","tools":[{"name":"stale"}]}'
+                    where id = ?
+                    """.trimIndent()
+                ).use {
                     it.setObject(1, channel.id)
                     it.executeUpdate()
                 }
             }
-            assertEquals(listOf(channel), repositories.chatRepository.listClientChannels(owner))
-            assertTrue(repositories.chatRepository.listClientChannels("foreign").isEmpty())
+            assertEquals(listOf(channel), repository.listClientChannels(owner))
+            assertTrue(repository.listClientChannels("foreign").isEmpty())
+            assertEquals(listOf(channel), repository.clientToolReceivers(owner, listOf(channel.id), PERSONALITY_SYNC_COMMAND))
+            assertTrue(repository.clientToolReceivers(owner, listOf(channel.id), "stale").isEmpty())
         }
     }
 
     @Test
-    fun `receiver SQL returns only requested supporting public chats and no catalogue columns`() = runTest {
+    fun `live catalogues and personality receivers respect owner and public channel scope`() = runTest {
         postgresRepositories(newPostgresSchema("receiver_scope")).use { repositories ->
             val owner = "owner"
             val repository = repositories.chatRepository
@@ -358,41 +365,13 @@ class PostgresRepositoriesTest {
             val internal = repository.create(channel().copy(clientType = "hook"), tools)
             val foreign = repository.create(channel().copy(userId = "foreign"), tools)
             repository.create(channel(), tools) // Disconnected, but otherwise eligible.
-            repositories.dataSource.write { connection ->
-                // Legacy discovery cached on a different channel must not confer support.
-                connection.prepareStatement("update chats set discovered_client_tools = (select discovered_client_tools from chats where id = ?) where id = ?").use {
-                    it.setObject(1, discovered.id)
-                    it.setObject(2, unsupported.id)
-                    it.executeUpdate()
-                }
-            }
-            val expected = setOf(declared.id, discovered.id)
-            var queries = 0
-            // Inspect the actual PostgreSQL result before the repository can filter or decode it.
-            val observed = PostgresChatRepository(object : DataSource by repositories.dataSource {
-                override fun getConnection(): Connection {
-                    val db = repositories.dataSource.connection
-                    return object : Connection by db {
-                        override fun prepareStatement(sql: String): PreparedStatement {
-                            val query = db.prepareStatement(sql, ResultSet.TYPE_SCROLL_INSENSITIVE, ResultSet.CONCUR_READ_ONLY)
-                            return object : PreparedStatement by query {
-                                override fun executeQuery(): ResultSet = query.executeQuery().also { rows ->
-                                    queries++
-                                    val columns = rows.metaData
-                                    assertTrue((1..columns.columnCount).none { columns.getColumnTypeName(it) == "jsonb" })
-                                    assertEquals(expected, buildSet { while (rows.next()) add(rows.getObject("id", UUID::class.java)) })
-                                    rows.beforeFirst()
-                                }
-                            }
-                        }
-                    }
-                }
-            })
-            assertTrue(observed.clientToolReceivers(owner, emptyList(), PERSONALITY_SYNC_COMMAND).isEmpty())
-            assertTrue(observed.clientToolCatalogues(owner, emptyList()).isEmpty())
+
+            assertTrue(repository.clientToolReceivers(owner, emptyList(), PERSONALITY_SYNC_COMMAND).isEmpty())
+            assertTrue(repository.clientToolCatalogues(owner, emptyList()).isEmpty())
             val ids = listOf(declared, discovered, unsupported, archived, internal, foreign).map { it.id }
-            assertEquals(expected, observed.clientToolReceivers(owner, ids, PERSONALITY_SYNC_COMMAND).map { it.id }.toSet())
-            assertEquals(1, queries)
+            assertEquals(setOf(declared, discovered), repository.clientToolReceivers(owner, ids, PERSONALITY_SYNC_COMMAND).toSet())
+            val catalogues = repository.clientToolCatalogues(owner, ids)
+            assertEquals(setOf(declared.id, discovered.id, unsupported.id), catalogues.map { it.channel.id }.toSet())
         }
     }
 

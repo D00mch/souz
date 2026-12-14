@@ -26,8 +26,7 @@ interface ChatRepository {
     suspend fun listClientChannels(userId: String): List<Chat>
     /** Only matching owned public channels in the supplied set, without loading catalogues. */
     suspend fun clientToolReceivers(userId: String, chatIds: List<UUID>, toolName: String): List<Chat>
-    /** A name narrows the definitions while retaining all eligible live channels for discovery. */
-    suspend fun clientToolCatalogues(userId: String, liveIds: List<UUID>, toolName: String? = null): List<ClientToolCatalogue>
+    suspend fun clientToolCatalogues(userId: String, liveIds: List<UUID>): List<ClientToolCatalogue>
     suspend fun replaceDiscoveredClientTools(userId: String, chatId: UUID, tools: List<ClientToolDefinition>)
     suspend fun get(userId: String, chatId: UUID): Chat?
     suspend fun getById(chatId: UUID): Chat?
