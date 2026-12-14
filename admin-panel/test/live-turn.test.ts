@@ -181,3 +181,32 @@ test("Disconnect removes a running turn's latched search preference from subsequ
   assert.doesNotMatch(polls[1], /webSearch=true/);
   assert.equal(run.pendingTurn!.webSearch, false);
 });
+
+for (const optedIn of [true, false]) {
+  test(`restored search opt-in ${optedIn} survives polling before bootstrap completes`, async () => {
+    const run = running();
+    run.webSearch = run.pendingTurn!.webSearch = optedIn;
+    run.pendingTurn!.submitted = true;
+    run.pendingTurn!.executionId = "thread";
+    let enabled:boolean|undefined;
+    const polls:URLSearchParams[] = [];
+    const api = panelApi(async path => {
+      assert.match(path, /\/events\?/); // Recovery polls the accepted turn without resubmitting it.
+      polls.push(new URL(path, "http://localhost/").searchParams);
+      return {items:[], threadStatus:{threadId:"thread", alive:true, status:"running"}};
+    });
+    const step = () => advanceLive(run, {api, recordStep() {}, scheduleStep() {}, archiveChat() {},
+      panelWebSearchEnabled:() => enabled, runName:() => "Chat"});
+    // Two status polls happen while the bootstrap request is still in flight.
+    for (const available of [undefined, undefined, true, false, true]) {
+      enabled = available;
+      run.pendingTurn!.nextStatusCheck = 0;
+      await step();
+      const expected = optedIn && polls.length <= 3;
+      assert.equal(polls.at(-1)!.get("webSearch"), expected ? "true" : null);
+      assert.equal(run.pendingTurn!.webSearch, expected);
+      assert.equal(run.state, "running");
+    }
+    assert.equal(polls.length, 5);
+  });
+}

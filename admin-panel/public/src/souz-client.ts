@@ -163,7 +163,8 @@ function renderPolzaSearchSetting() {
 }
 
 export function panelWebSearchEnabled() {
-  return savedPolzaSearch && liveBootstrap?.features?.polzaWebSearch === true;
+  // Missing bootstrap leaves availability unknown; it does not revoke a saved opt-in.
+  return savedPolzaSearch && liveBootstrap?.features.polzaWebSearch;
 }
 
 function refreshProviderControls() {

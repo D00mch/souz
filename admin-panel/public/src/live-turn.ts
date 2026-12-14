@@ -8,7 +8,7 @@ import { isTerminal, terminalEvents, type ManualRun, type PendingTurn,
 
 type TurnActions = {
   api:PanelApi, recordStep:(run:Run)=>void, scheduleStep:(run:Run)=>void,
-  panelWebSearchEnabled:()=>boolean, runName:(run:Run)=>string,
+  panelWebSearchEnabled:()=>boolean|undefined, runName:(run:Run)=>string,
   archiveChat:(run:ManualRun)=>void,
 };
 
@@ -48,13 +48,13 @@ function isLiveConnectionError(error:unknown) {
     .includes(errorCode(error) ?? error.message);
 }
 
-async function readLiveEvents(api:PanelApi, run:Run, turn:PendingTurn, signal:AbortSignal, searchEnabled:boolean) {
+async function readLiveEvents(api:PanelApi, run:Run, turn:PendingTurn, signal:AbortSignal, searchEnabled:boolean|undefined) {
   const checkStatus = Date.now() >= (turn.nextStatusCheck ?? 0) && turn.executionId;
   const query = new URLSearchParams({afterSeq:String(run.cursor ?? 0)});
   if (run.lastClientEventId) query.set("afterClientEvent", run.lastClientEventId);
   if (checkStatus) {
     query.set("threadId", checkStatus);
-    if (turn.webSearch && searchEnabled) query.set("webSearch", "true");
+    if (turn.webSearch && searchEnabled !== false) query.set("webSearch", "true");
   }
   const {items, clientEvents = [], threadStatus} = await api.events("chats/" + run.chatId + "/", query, signal);
   if (checkStatus) {
@@ -144,8 +144,8 @@ export async function advanceLive(run:Run, actions:TurnActions) {
     }
     const signal = remainingTime(turn);
     const demoTrains = !run.manual;
-    run.webSearch ??= !demoTrains && (!!run.chatId || panelWebSearchEnabled());
-    turn.webSearch = (turn.webSearch ?? run.webSearch) && panelWebSearchEnabled();
+    run.webSearch ??= !demoTrains && (!!run.chatId || panelWebSearchEnabled() === true);
+    turn.webSearch = (turn.webSearch ?? run.webSearch) && panelWebSearchEnabled() !== false;
     if (!run.chatId) {
       const chat = await api.create({requestId:run.id, title:runName(run).slice(0,160), demoTrains,
         webSearch:run.webSearch}, signal);
@@ -170,7 +170,7 @@ export async function advanceLive(run:Run, actions:TurnActions) {
       }
       const result = await api.submit(path, {
         content:turn.content, clientMessageId:turn.clientMessageId, model:run.model,
-        options:run.liveOptions, webSearch:turn.webSearch && panelWebSearchEnabled(),
+        options:run.liveOptions, webSearch:turn.webSearch && panelWebSearchEnabled() !== false,
       }, signal);
       turn.executionId = result.execution.id;
       if (run.manual) {
