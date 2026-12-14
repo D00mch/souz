@@ -6,6 +6,7 @@ import java.util.UUID
 import ru.souz.backend.client.PublicPayloadHash
 import ru.souz.backend.client.ClientToolDefinition
 import ru.souz.backend.client.normalizeClientTools
+import ru.souz.backend.client.REST_TOOL_DISCOVERY_NAME
 import ru.souz.backend.chat.model.Chat
 import ru.souz.backend.chat.repository.ChatRequestConflictException
 import ru.souz.backend.chat.repository.ChatRepository
@@ -65,9 +66,12 @@ class ChatService(
         title: String?,
         tools: List<ClientToolDefinition> = emptyList(),
         parameters: Map<String, String> = emptyMap(),
+        clientIntegrationId: String? = null,
     ): CreateClientChatResult {
         val normalizedTitle = title?.trim()?.takeIf { it.isNotEmpty() }
-        val normalizedTools = tools.normalizeClientTools(serverToolNames)
+        val normalizedTools = tools.normalizeClientTools(
+            if (clientIntegrationId == null) serverToolNames else serverToolNames + REST_TOOL_DISCOVERY_NAME,
+        )
         if (parameters.size > 128 || parameters.any { (key, value) -> key.length > 256 || value.length > PersonalitySnapshot.MAX_PROMPT_LENGTH } ||
             parameters["your_name"]?.contains('\u0000') == true
         ) {
@@ -83,6 +87,7 @@ class ChatService(
             put("clientType", clientType)
             put("title", normalizedTitle)
             if (parameters.isNotEmpty()) put("parameters", parameters)
+            if (clientIntegrationId != null) put("clientIntegrationId", clientIntegrationId)
             if (normalizedTools.isNotEmpty()) put("tools", normalizedTools)
         })
         var existing = chatRepository.findByRequestId(userId, requestId)
@@ -99,6 +104,7 @@ class ChatService(
                 requestId = requestId,
                 payloadHash = payloadHash,
                 yourName = parameters["your_name"],
+                clientIntegrationId = clientIntegrationId,
             )
             try {
                 return CreateClientChatResult(chatRepository.create(chat, normalizedTools, initial), duplicate = false)

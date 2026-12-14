@@ -133,6 +133,7 @@ class McpHttpSession private constructor(
             url: String,
             timeoutMillis: Long = McpLimits.REQUEST_TIMEOUT_MS,
             bearerToken: String? = null,
+            requestHeaders: Map<String, String> = emptyMap(),
         ): McpHttpSession {
             require(timeoutMillis > 0) { "MCP request timeout must be positive." }
             val authenticatedEndpoint = bearerToken?.let {
@@ -147,6 +148,7 @@ class McpHttpSession private constructor(
                 authenticatedEndpoint ?: url,
                 maxInlineSseEventSize = McpLimits.RESPONSE_BYTES.toInt(),
                 requestBuilder = {
+                    requestHeaders.forEach { (name, value) -> headers.append(name, value) }
                     if (bearerToken != null) {
                         require(McpNetworkPolicy.normalizedEndpoint(this.url.buildString()) == authenticatedEndpoint) {
                             "MCP authorization destination does not match the session."

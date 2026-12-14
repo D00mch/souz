@@ -1,11 +1,14 @@
 package ru.souz.backend.app
 
+import ru.souz.backend.client.ClientRestTransport
+import ru.souz.backend.storage.postgres.PostgresClientDelivery
 import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.databind.SerializationFeature
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.zaxxer.hikari.HikariDataSource
 import java.time.Clock
+import java.util.UUID
 import ru.souz.backend.plugins.*
 import org.kodein.di.DI
 import org.kodein.di.bindSingleton
@@ -233,6 +236,7 @@ fun backendDiModule(
     bindSingleton<ClientRequestRepository> {
         PostgresClientRequestRepository(
             dataSource = instance(),
+            localRuntimeOwner = instance<ClientThreadRuntimeRegistry>().runtimeOwner,
             captureHistoryMemory = appConfig.hindsightApiUrl != null,
             clock = instance(),
             metrics = instance(),
@@ -260,6 +264,7 @@ fun backendDiModule(
             },
             closeProviderClients = {
                 instance<ProviderHttpClients>().close()
+                instance<ClientRestTransport>().close()
                 instanceOrNull<ClientImages>()?.close()
             },
             closeSkillOAuthClients = {
@@ -280,7 +285,12 @@ fun backendDiModule(
         )
     }
     bindSingleton { AgentEventBus(instance()) }
-    bindSingleton { ClientThreadRuntimeRegistry() }
+    bindSingleton { PostgresClientDelivery(instance<HikariDataSource>()) }
+    bindSingleton { ClientRestTransport(appConfig.clientRest, instance(), instance()) }
+    bindSingleton {
+        appConfig.clientRest.ownerOrigin?.let { ClientThreadRuntimeRegistry("$it#${UUID.randomUUID()}") }
+            ?: ClientThreadRuntimeRegistry()
+    }
     bindSingleton {
         UserProviderKeyService(
             repository = instance(),
@@ -292,6 +302,7 @@ fun backendDiModule(
             chatRepository = instance(),
             eventRepository = instance(),
             eventBus = instance(),
+            clientRestProgress = instance<ClientRestTransport>()::onProgress,
         )
     }
     bindSingleton { ExecutionQuotaManager(appConfig.llmLimits) }
@@ -351,8 +362,10 @@ fun backendDiModule(
                 .toolsByCategory.values.flatMap { it.keys }.toSet() + BackendToolCapabilityPolicy.executionBoundToolNames,
         )
     }
-    bindSingleton { LiveClientToolDispatcher(instance(), instance(), instance()) }
-    bindSingleton { PersonalitySync(instance(), instance(), instance(), instance()) }
+    bindSingleton {
+        LiveClientToolDispatcher(instance(), instance(), instance(), clientRest = instance(), clientImages = instanceOrNull())
+    }
+    bindSingleton { PersonalitySync(instance(), instance(), instance()) }
     bindSingleton {
         BackendClientSkills(
             liveTools = instance(),
@@ -576,6 +589,9 @@ fun backendDiModule(
         val settingsResolver = instance<EffectiveSettingsResolver>()
         val userRepository = instance<UserRepository>()
         BackendHttpDependencies(
+            clientRestTransport = instance(),
+            clientDelivery = instance(),
+            jobService = instance(),
             personalitySync = instance(),
             bootstrapService = instance(),
             metrics = instance(),

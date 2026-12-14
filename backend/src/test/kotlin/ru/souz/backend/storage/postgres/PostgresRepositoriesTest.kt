@@ -1,5 +1,6 @@
 package ru.souz.backend.storage.postgres
 
+import com.zaxxer.hikari.HikariDataSource
 import java.lang.reflect.Proxy
 import java.sql.SQLException
 import java.sql.PreparedStatement
@@ -49,6 +50,7 @@ import ru.souz.backend.options.repository.OptionAnswerUpdateResult
 import ru.souz.backend.events.model.AgentEventType
 import ru.souz.backend.events.model.ExecutionCancelledPayload
 import ru.souz.backend.events.model.ExecutionFinishedPayload
+import ru.souz.backend.events.model.ThreadCancelledPayload
 import ru.souz.backend.events.model.ThreadCompletedPayload
 import ru.souz.backend.events.model.ToolCallStartedPayload
 import ru.souz.backend.events.bus.AgentEventBus
@@ -377,7 +379,7 @@ class PostgresRepositoriesTest {
                 repositories.clientRequestRepository.commitHistory(
                     userId = userId,
                     key = historyRequest.key(),
-                    input = ClientHistoryInput(ChatRole.ASSISTANT, "client context"),
+                    inputs = listOf(ClientHistoryInput(ChatRole.ASSISTANT, "client context")),
                     acceptedRequest = historyRequest,
                 )
             )
@@ -401,7 +403,7 @@ class PostgresRepositoriesTest {
                 chatId = chat.id,
                 executionId = execution.id,
                 type = AgentEventType.THREAD_CANCELLED,
-                payload = ru.souz.backend.events.model.ThreadCancelledPayload("user_requested"),
+                payload = ThreadCancelledPayload("user_requested"),
             )
             assertEquals(firstTerminal.id, repeatedTerminal.id)
 
@@ -503,12 +505,12 @@ class PostgresRepositoriesTest {
                 repositories.clientRequestRepository.commitHistory(
                     userId = userId,
                     key = historyRequest.key(),
-                    input = ClientHistoryInput(
+                    inputs = listOf(ClientHistoryInput(
                         role = ChatRole.ASSISTANT,
                         content = "client history",
                         messageId = historyMessageId,
                         createdAt = historyRequest.receivedAt,
-                    ),
+                    )),
                     acceptedRequest = historyRequest,
                 )
             )
@@ -1126,7 +1128,7 @@ class PostgresRepositoriesTest {
             dataSource = dataSource,
             userRepository = PostgresUserRepository(dataSource),
             chatRepository = PostgresChatRepository(dataSource),
-            clientRequestRepository = PostgresClientRequestRepository(dataSource),
+            clientRequestRepository = PostgresClientRequestRepository(dataSource, localRuntimeOwner = "owner"),
             messageRepository = PostgresMessageRepository(dataSource),
             stateRepository = PostgresAgentStateRepository(dataSource),
             executionRepository = PostgresAgentExecutionRepository(dataSource),
@@ -1257,7 +1259,7 @@ class PostgresRepositoriesTest {
 }
 
 private data class PostgresRepositoryBundle(
-    val dataSource: com.zaxxer.hikari.HikariDataSource,
+    val dataSource: HikariDataSource,
     val userRepository: PostgresUserRepository,
     val chatRepository: PostgresChatRepository,
     val clientRequestRepository: PostgresClientRequestRepository,
