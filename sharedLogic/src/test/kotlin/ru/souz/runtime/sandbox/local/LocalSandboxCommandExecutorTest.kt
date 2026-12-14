@@ -5,6 +5,7 @@ import io.mockk.mockk
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -19,7 +20,6 @@ import ru.souz.runtime.sandbox.SandboxCommandRequest
 import ru.souz.runtime.sandbox.SandboxCommandResult
 import ru.souz.runtime.sandbox.SandboxCommandRuntime
 import ru.souz.runtime.sandbox.SandboxScope
-import ru.souz.test.assumeLocalShellScripts
 import ru.souz.tool.BadInputException
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
@@ -33,25 +33,6 @@ import kotlin.test.assertTrue
 class LocalSandboxCommandExecutorTest {
     @TempDir
     lateinit var tempRoot: Path
-
-    @Test
-    fun `executes command inside resolved sandbox working directory`() = runTest {
-        assumeLocalShellScripts()
-        val home = createTempDirectory("sandbox-home-")
-        val workspace = home.resolve("workspace").createDirectories()
-        val sandbox = createSandbox(home)
-
-        val result = sandbox.commandExecutor.execute(
-            SandboxCommandRequest(
-                runtime = SandboxCommandRuntime.BASH,
-                script = "pwd",
-                workingDirectory = "~/workspace",
-            ),
-        )
-
-        assertEquals(0, result.exitCode)
-        assertEquals(workspace.toRealPath().toString(), result.stdout.trim())
-    }
 
     @Test
     fun `rejects working directory outside sandbox`() = runTest {
@@ -73,12 +54,12 @@ class LocalSandboxCommandExecutorTest {
     }
 
     @Test
-    fun `executes script path with args and stdin`() = runTest {
-        assumeLocalShellScripts()
+    fun `executes script path with args and stdin in resolved sandbox working directory`() = runTest {
         val home = createTempDirectory("sandbox-home-")
         val scripts = home.resolve("scripts").createDirectories()
-        val script = scripts.resolve("echo.sh").apply {
-            writeText($$"printf '%s:%s:%s:' \"$PWD\" \"$1\" \"$2\"; cat")
+        val script = scripts.resolve("echo arguments.sh").apply {
+            // Git bash on Windows prints MSYS paths, so the working directory is checked through a file it creates.
+            writeText($$"printf here > marker; printf '%s:%s:' \"$1\" \"$2\"; cat")
         }
         val sandbox = createSandbox(home)
         val input = "Привет\n".repeat(4_000)
@@ -90,11 +71,61 @@ class LocalSandboxCommandExecutorTest {
                 args = listOf("first", "second"),
                 workingDirectory = "~/scripts",
                 stdin = input,
+                // The OS directories only, as a Start-menu app on Windows has: `cat` must still be found.
+                environment = mapOf("PATH" to if (isWindowsHost) "C:\\Windows\\System32;C:\\Windows" else "/usr/bin:/bin"),
             ),
         )
 
-        assertEquals(0, result.exitCode)
-        assertEquals("${scripts.toRealPath()}:first:second:$input", result.stdout)
+        assertEquals(0, result.exitCode, result.stderr)
+        assertEquals("first:second:$input", result.stdout)
+        assertEquals("here", Files.readString(scripts.resolve("marker")))
+    }
+
+    @Test
+    fun `passes inline scripts and arguments with quotes and backslashes intact`() = runTest {
+        val sandbox = createSandbox(createTempDirectory("sandbox-home-"))
+        val arguments = listOf(
+            "", "say \"hi\"", "a\\\\b\\", "{\"json\": [1, \"two\"]}", "Привет \"мир\"", "x".repeat(MSYS_ARGUMENT_LIMIT),
+        )
+
+        for (runtime in listOf(SandboxCommandRuntime.BASH, SandboxCommandRuntime.PYTHON)) {
+            val result = sandbox.commandExecutor.execute(
+                SandboxCommandRequest(
+                    runtime = runtime,
+                    script = if (runtime == SandboxCommandRuntime.BASH) {
+                        $$"printf '%s|' \"$@\""
+                    } else {
+                        "import sys; sys.stdout.buffer.write('|'.join(sys.argv[1:]).encode() + b'|')"
+                    },
+                    args = arguments,
+                ),
+            )
+
+            assertEquals(0, result.exitCode, "$runtime: ${result.stderr}")
+            assertEquals(arguments.joinToString("|", postfix = "|"), result.stdout, "$runtime")
+        }
+
+        if (isWindowsHost) {
+            val tooLong = SandboxCommandRequest(
+                runtime = SandboxCommandRuntime.BASH,
+                script = "true",
+                args = listOf("x".repeat(MSYS_ARGUMENT_LIMIT + 1)),
+            )
+            val error = assertFailsWith<IllegalArgumentException> { sandbox.commandExecutor.execute(tooLong) }
+            assertContains(error.message.orEmpty(), "Git bash on Windows cuts")
+        }
+    }
+
+    @Test
+    fun `finds Git for Windows bash next to git on PATH or in the default install folder`() {
+        val programFiles = createTempDirectory("program-files-")
+        val gitCmd = programFiles.resolve("Git/cmd").createDirectories().apply { resolve("git.exe").writeText("") }
+        val bash = programFiles.resolve("Git/usr/bin").createDirectories().resolve("bash.exe").apply { writeText("") }
+
+        assertEquals(bash.toString(), gitBash(path = gitCmd.toString(), programFiles = null, localAppData = null))
+        assertEquals(bash.toString(), gitBash(path = "", programFiles = programFiles.toString(), localAppData = null))
+        val missing = assertFailsWith<IllegalStateException> { gitBash(path = "", programFiles = null, localAppData = null) }
+        assertContains(missing.message.orEmpty(), "install it from https://git-scm.com/download/win")
     }
 
     @Test
@@ -105,12 +136,7 @@ class LocalSandboxCommandExecutorTest {
         val result = sandbox.commandExecutor.execute(
             SandboxCommandRequest(
                 runtime = SandboxCommandRuntime.BASH,
-                script = $$"""
-                    i=0
-                    while [ "$i" -lt 66000 ]; do printf o; i=$((i + 1)); done
-                    i=0
-                    while [ "$i" -lt 66000 ]; do printf e >&2; i=$((i + 1)); done
-                """.trimIndent(),
+                script = "printf '%66000s' o; printf '%66000s' e >&2",
                 timeoutMillis = 30_000,
             )
         )
@@ -139,7 +165,7 @@ class LocalSandboxCommandExecutorTest {
                     print('done', end='', flush=True)
                 """.trimIndent(),
                 workingDirectory = home.toString(),
-                timeoutMillis = 500,
+                timeoutMillis = if (isWindowsHost) 2_000 else 500,
                 stdin = "x".repeat(90_000),
             ))
 
@@ -163,7 +189,6 @@ class LocalSandboxCommandExecutorTest {
 
     @Test
     fun `timeout and cancellation terminate the process and its children`() = runBlocking {
-        assumeLocalShellScripts()
         for (cancel in listOf(false, true)) for (input in listOf(null, "x".repeat(90_000))) {
             val home = createTempDirectory("sandbox-home-")
             val sandbox = createSandbox(home)
@@ -176,15 +201,16 @@ class LocalSandboxCommandExecutorTest {
                     val execution = async {
                         sandbox.commandExecutor.execute(SandboxCommandRequest(
                             runtime = SandboxCommandRuntime.PROCESS,
-                            command = listOf("bash", "--noprofile", "--norc", "-c",
-                                $$"sleep 30 & printf '%s %s' \"$$\" \"$!\" > pids.tmp; mv pids.tmp pids; wait"),
+                            command = listOf(bash, "--noprofile", "--norc", "-c",
+                                $$"$$HOST_PIDS sleep 30 & host_pids $$ $!; printf '%s %s' $REPLY > pids.tmp; mv pids.tmp pids; wait"),
                             environment = mapOf("BASH_ENV" to "/dev/null"),
-                            workingDirectory = home.toString(), timeoutMillis = if (cancel) null else 1_000, stdin = input,
+                            workingDirectory = home.toString(),
+                            timeoutMillis = if (cancel) null else if (isWindowsHost) 3_000 else 1_000,
+                            stdin = input,
                         )).also { commandResult = it }
                     }
                     // Cancel only after both PIDs are published; allow startup and draining in the test watchdog.
-                    while (!Files.exists(pidFile)) delay(10)
-                    pids = Files.readString(pidFile).split(' ').map(String::toLong)
+                    pids = awaitPublishedPids(pidFile, execution)
                     phase = if (cancel) "cancelling command" else "waiting for command timeout"
                     if (cancel) {
                         assertTrue(execution.isActive)
@@ -214,13 +240,13 @@ class LocalSandboxCommandExecutorTest {
 
     @Test
     fun `terminates the parent before children can resume its startup script`() = runBlocking {
-        assumeLocalShellScripts()
         val home = createTempDirectory("sandbox-startup-")
         val sandbox = createSandbox(home)
         val pidFile = home.resolve("startup-pids")
         val continuedFile = home.resolve("continued")
         val startup = home.resolve("startup.sh").apply {
             writeText($$"""
+                $$HOST_PIDS
                 sleep 30 &
                 first="$!"
                 pids="$$ $first"
@@ -228,26 +254,27 @@ class LocalSandboxCommandExecutorTest {
                     sleep 30 &
                     pids="$pids $!"
                 done
-                printf '%s' "$pids" > startup-pids
+                host_pids $pids
+                printf '%s' "$REPLY" > startup-pids.tmp
+                mv startup-pids.tmp startup-pids
                 wait "$first"
             """.trimIndent())
         }
         var pids = emptyList<Long>()
         try {
-            withTimeout(10_000) {
-                val result = sandbox.commandExecutor.execute(SandboxCommandRequest(
+            withTimeout(20_000) {
+                val request = SandboxCommandRequest(
                     runtime = SandboxCommandRuntime.PROCESS,
-                    command = listOf("bash", "--noprofile", "--norc", "-c", "printf continued > continued"),
+                    command = listOf(bash, "--noprofile", "--norc", "-c", "printf continued > continued"),
                     workingDirectory = home.toString(),
                     environment = mapOf("BASH_ENV" to startup.toString()),
-                    timeoutMillis = 2_000,
-                ))
-                assertTrue(Files.exists(pidFile), "Startup did not publish its process IDs: $result")
-                pids = Files.readString(pidFile).split(' ').map(String::toLong)
+                )
+                val execution = async { sandbox.commandExecutor.execute(request) }
+                pids = awaitPublishedPids(pidFile, execution)
                 assertEquals(65, pids.size)
-                assertTrue(result.timedOut)
-                assertEquals(-1, result.exitCode)
-                assertFalse(Files.exists(continuedFile), "Killing a child resumed the parent after its deadline")
+                assertTrue(execution.isActive)
+                execution.cancelAndJoin()
+                assertFalse(Files.exists(continuedFile), "Killing a child resumed the parent after cancellation")
                 while (pids.any(::isProcessRunning)) delay(10)
             }
         } finally {
@@ -256,6 +283,14 @@ class LocalSandboxCommandExecutorTest {
             }
             pids.filter(::isProcessRunning).forEach { pid -> ProcessHandle.of(pid).ifPresent { it.destroyForcibly() } }
         }
+    }
+
+    private val bash = if (isWindowsHost) gitBash() else "bash"
+
+    private suspend fun awaitPublishedPids(path: Path, execution: Deferred<SandboxCommandResult>): List<Long> {
+        while (execution.isActive && !Files.exists(path)) delay(10)
+        if (!Files.exists(path)) error("Command ended before publishing process IDs: ${execution.await()}")
+        return Files.readString(path).split(' ').map(String::toLong)
     }
 
     private fun isProcessRunning(pid: Long): Boolean {
@@ -267,6 +302,25 @@ class LocalSandboxCommandExecutorTest {
             null
         }
         return state != 'Z'
+    }
+
+    private companion object {
+        /**
+         * `host_pids ID...` sets REPLY to the host process IDs. Git bash on Windows reports MSYS IDs and keeps the host
+         * ones in /proc; a program started in the background gets a new host process under the same MSYS ID shortly
+         * after the forked shell. Wait for sleep to replace that shell before reading its host PID.
+         */
+        const val HOST_PIDS = $$"""
+            host_pids() {
+                REPLY=$*
+                [ -r /proc/$1/winpid ] || return 0
+                REPLY=
+                for p; do
+                    while [[ $p != $$ && $(</proc/$p/exename) != */sleep ]]; do sleep 0.01; done
+                    REPLY=$REPLY${REPLY:+ }$(</proc/$p/winpid)
+                done
+            }
+        """
     }
 
     private fun createSandbox(home: Path) = LocalRuntimeSandbox(
