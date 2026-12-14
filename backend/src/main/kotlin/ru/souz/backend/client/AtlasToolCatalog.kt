@@ -8,6 +8,7 @@ import java.net.http.HttpResponse
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.sync.Mutex
@@ -55,7 +56,7 @@ internal class AtlasToolCatalog(
         return entry.lock.withLock {
             if (Instant.now().isBefore(entry.refreshAt)) return@withLock entry.tools
             entry.tools = try {
-                withTimeoutOrNull(2_000) { load(project) }
+                withTimeoutOrNull(2.seconds) { load(project) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
