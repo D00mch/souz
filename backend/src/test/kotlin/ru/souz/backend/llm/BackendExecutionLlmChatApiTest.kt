@@ -584,7 +584,7 @@ class BackendExecutionLlmChatApiTest {
     fun `named routes isolate connections and parameters in both modes and summaries`() = withNamedLlmConfig(
         NAMED_LLM_CONFIG
             .replace("\"connection\":\"experiment\"", """"connection":"experiment","parameters":{"thinking":{"type":"disabled"},"reasoning_effort":"low"}""")
-            .replace("\"connection\":\"router\"", """"connection":"router","parameters":{"thinking":{"type":"enabled"},"reasoning_effort":"low"}"""),
+            .replace("\"connection\":\"router\"", """"connection":"router","timeoutMs":1200,"parameters":{"thinking":{"type":"enabled"},"reasoning_effort":"low"}"""),
         environment = mapOf("OPENAI_SUMMARIZATION_PARAMETERS" to """{"thinking":{"type":"disabled"},"top_p":0.9}"""),
     ) { source ->
         runTest {
@@ -613,6 +613,7 @@ class BackendExecutionLlmChatApiTest {
                         assertEquals("https://$expected.test/v1/chat/completions", it.url)
                         assertEquals("Bearer " + if (expected == "legacy") "test-key" else "$expected-secret", it.authorization)
                         assertEquals("shared-model", it.body["model"].asText())
+                        assertEquals(if (expected == "router") 1200L else settings.requestTimeoutMillis, it.timeoutMillis)
                         val thinking = when (expected) { "experiment" -> "disabled"; "router" -> "enabled"; else -> null }
                         assertEquals(thinking, it.body.path("thinking").path("type").textValue())
                         assertEquals(request.reasoningEffort ?: "low".takeIf { expected != "legacy" }, it.body.path("reasoning_effort").textValue())
@@ -1060,6 +1061,7 @@ private data class CapturedRequest(
     val url: String,
     val authorization: String?,
     val body: JsonNode,
+    val timeoutMillis: Long? = null,
 )
 
 private fun recordingClient(requests: MutableList<CapturedRequest>): HttpClient =
@@ -1069,6 +1071,7 @@ private fun recordingClient(requests: MutableList<CapturedRequest>): HttpClient 
                 url = request.url.toString(),
                 authorization = request.headers[HttpHeaders.Authorization],
                 body = restJsonMapper.readTree(request.body.toByteArray()),
+                timeoutMillis = request.getCapabilityOrNull(io.ktor.client.plugins.HttpTimeoutCapability)?.requestTimeoutMillis,
             )
             val stream = requests.last().body["stream"]?.asBoolean() == true
             respond(

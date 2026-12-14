@@ -110,7 +110,7 @@ internal class BackendExecutionLlmChatApi(
         if (body.isSummarization && summarizationModel != null) {
             val api = providerApiOverride?.invoke(LlmProvider.OPENAI) ?: OpenAICompatibleChatAPI(
                 provider = LlmProvider.OPENAI,
-                settingsProvider = settingsProvider,
+                settingsProvider = settingsFor(llmConfig.summarization),
                 client = httpClients.openAi,
                 apiKey = settingsProvider.openaiSummarizationApiKey ?: credentialFor(LlmProvider.OPENAI),
                 baseUrl = settingsProvider.openaiSummarizationBaseUrl,
@@ -268,6 +268,11 @@ internal class BackendExecutionLlmChatApi(
         }
     }
 
+    private fun settingsFor(model: NamedLlmModel?): SettingsProvider =
+        model?.timeoutMillis?.let { timeout ->
+            object : SettingsProvider by settingsProvider { override var requestTimeoutMillis = timeout }
+        } ?: settingsProvider
+
     private suspend fun apiFor(provider: LlmProvider, namedModel: NamedLlmModel? = null): LLMChatAPI {
         if (provider == LlmProvider.GIGA) error(BackendLlmSupport.GIGA_UNSUPPORTED_MESSAGE)
         require(provider in BackendLlmSupport.chatProviders) {
@@ -276,9 +281,7 @@ internal class BackendExecutionLlmChatApi(
         return providerStateMutex.withLock {
             val cacheKey = provider to namedModel
             providerApis[cacheKey]?.let { return@withLock it }
-            val requestSettings = namedModel?.timeoutMillis?.let {
-                object : SettingsProvider by settingsProvider { override var requestTimeoutMillis = it }
-            } ?: settingsProvider
+            val requestSettings = settingsFor(namedModel)
             val api = providerApiOverride?.invoke(provider) ?: when (provider) {
                 LlmProvider.OPENAI,
                 LlmProvider.AI_TUNNEL,
