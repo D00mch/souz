@@ -8,6 +8,7 @@ import java.nio.file.Path
 import ru.souz.db.SettingsProvider
 import ru.souz.db.SettingsProviderImpl
 import ru.souz.runtime.sandbox.local.LocalRuntimeSandbox
+import ru.souz.test.createDirectoryLink
 import ru.souz.test.createSymbolicLinkOrSkip
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
@@ -113,6 +114,42 @@ class LocalRuntimeSandboxTest {
         assertTrue(descendants.any { it.path == safeFile.toRealPath().toString() })
         assertFalse(descendants.any { it.rawPath == home.resolve("escape.txt").toString() })
         assertFalse(descendants.any { it.path == outsideFile.toRealPath().toString() })
+    }
+
+    @Test
+    fun `list descendants follows directory links inside sandbox once and skips those outside`() {
+        val home = createTempDirectory("home-").toRealPath()
+        val outside = createTempDirectory("outside-")
+        val inside = home.resolve("inside").createDirectories()
+        inside.resolve("a.txt").writeText("a")
+        outside.resolve("secret.txt").writeText("secret")
+        val links = listOf(
+            createDirectoryLink(home.resolve("inside-link"), inside),
+            createDirectoryLink(home.resolve("outside-link"), outside),
+            createDirectoryLink(inside.resolve("loop-link"), inside),
+        )
+        val sandbox = createSandbox(home, stateRoot = createTempDirectory("state-"))
+
+        try {
+            val descendants = sandbox.fileSystem.listDescendants(
+                root = sandbox.fileSystem.resolveExistingDirectory(home.toString()),
+            )
+
+            assertEquals(
+                listOf(
+                    home.resolve("inside").toString() to inside.toString(),
+                    home.resolve("inside-link").toString() to inside.toString(),
+                    home.resolve("inside-link/a.txt").toString() to inside.resolve("a.txt").toString(),
+                    home.resolve("inside-link/loop-link").toString() to inside.toString(),
+                    home.resolve("inside/a.txt").toString() to inside.resolve("a.txt").toString(),
+                    home.resolve("inside/loop-link").toString() to inside.toString(),
+                ),
+                descendants.map { it.rawPath to it.path }.sortedBy { it.first },
+            )
+        } finally {
+            // The cleanup follows directory links, so remove the links themselves first.
+            links.forEach(Files::delete)
+        }
     }
 
     @Test
