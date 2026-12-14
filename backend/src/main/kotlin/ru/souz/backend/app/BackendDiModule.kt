@@ -343,6 +343,7 @@ fun backendDiModule(
             userSettingsRepository = instance(),
             effectiveSettingsResolver = instance(),
             mcpProfiles = appConfig.mcpProfiles,
+            mcpHttpClient = instance<ProviderHttpClients>().mcp,
         )
     }
     bindSingleton {

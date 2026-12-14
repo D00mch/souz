@@ -104,6 +104,37 @@ class McpHttpClientTest {
                 }
                 assertEquals(listOf("notifications/initialized", "tools/list", "tools/call", "DELETE"), methods)
                 assertEquals(405, http.get(url).status.value)
+                assertEquals("GET", server.takeRequest().method)
+                val beforeCheck = server.requestCount
+                assertEquals(McpConnectionCheck.AVAILABLE, McpHttpSession.check(http, url, McpConnection()))
+                val checkMethods = List(server.requestCount - beforeCheck) { server.takeRequest() }
+                    .filter { it.method != "GET" }.map { request ->
+                        if (request.method == "DELETE") "DELETE"
+                        else restJsonMapper.readTree(request.body!!.utf8()).path("method").asText()
+                    }
+                // Checking uses the same negotiated protocol and closes without discovering or invoking tools.
+                assertEquals(listOf("initialize", "notifications/initialized", "DELETE"), checkMethods)
+            }
+        }
+    }
+
+    @TestFactory
+    fun `connection checks classify HTTP failures without replaying initialization`() = listOf(
+        401 to McpConnectionCheck.AUTHORIZATION_REQUIRED,
+        403 to McpConnectionCheck.ACCESS_DENIED,
+        503 to McpConnectionCheck.UNAVAILABLE,
+    ).map { (status, expected) ->
+        dynamicTest("HTTP $status returns $expected") {
+            runBlocking {
+                MockWebServer().use { server ->
+                    server.start(InetAddress.getByName("127.0.0.1"), 0)
+                    server.enqueue(MockResponse(code = status))
+                    val url = "http://127.0.0.1:${server.port}/mcp"
+                    createMcpHttpClient(McpNetworkPolicy(setOf(url))).use { http ->
+                        assertEquals(expected, McpHttpSession.check(http, url, McpConnection()))
+                    }
+                    assertEquals(1, server.requestCount)
+                }
             }
         }
     }

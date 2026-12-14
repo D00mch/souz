@@ -53,7 +53,8 @@ class EffectiveSettingsResolverTest {
             assertEquals("enabledTools names must total at most 16384 UTF-8 bytes.", error.message)
         }
         assertFailsWith<BackendV1Exception> {
-            UserSettingsService(repository, resolver).patch(USER, UserSettingsOverrides(enabledTools = names))
+            UserSettingsService(repository, resolver, mockk(), mockk())
+                .patch(USER, UserSettingsOverrides(enabledTools = names))
         }
         coVerify(exactly = 0) { repository.save(any()) }
     }
