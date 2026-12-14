@@ -2,17 +2,19 @@ package ru.souz.service.mcp
 
 import com.fasterxml.jackson.databind.JsonNode
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.slf4j.LoggerFactory
 import ru.souz.llms.restJsonMapper
-import java.io.BufferedReader
+import ru.souz.runtime.sandbox.local.WindowsJob
 import java.io.BufferedWriter
 import java.io.EOFException
-import java.io.File
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 
@@ -25,7 +27,10 @@ class McpStdioSession(
     private val l = LoggerFactory.getLogger(McpStdioSession::class.java)
     private val process: Process
     private val stdin: BufferedWriter
-    private val stdout: BufferedReader
+    // ioMutex allows one outstanding request. Keep unsolicited notifications out of the response slot.
+    private val responses = Channel<JsonNode>(capacity = 1)
+    private val windowsJob: WindowsJob?
+    private val closed = AtomicBoolean()
     private val requestSeq = AtomicLong(1L)
     private val ioMutex = Mutex()
     private val initMutex = Mutex()
@@ -38,21 +43,32 @@ class McpStdioSession(
     private var initialized = false
 
     init {
-        val baseCommand = config.command?.trim().orEmpty()
-        require(baseCommand.isNotBlank()) { "MCP stdio server ${config.name} has empty command" }
-        val command = ArrayList<String>(1 + config.args.size).apply {
-            add(baseCommand)
-            addAll(config.args)
+        val builder = config.stdioProcessBuilder()
+        windowsJob = WindowsJob.create()
+        process = try {
+            builder.start().also { windowsJob?.assign(it) }
+        } catch (error: Exception) {
+            windowsJob?.close()
+            throw error
         }
-        process = ProcessBuilder(command).apply {
-            if (!config.cwd.isNullOrBlank()) {
-                directory(File(config.cwd))
-            }
-            environment().putAll(config.env)
-        }.start()
 
         stdin = process.outputStream.bufferedWriter(Charsets.UTF_8)
-        stdout = process.inputStream.bufferedReader(Charsets.UTF_8)
+        thread(name = "mcp-${config.name}-stdout", isDaemon = true) {
+            val failure = runCatching {
+                process.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+                    runBlocking {
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            val node = runCatching { restJsonMapper.readTree(line) }
+                                .onFailure { l.warn("Invalid MCP output from {}", config.name) }
+                                .getOrNull() ?: continue
+                            if (node.hasNonNull("id") && !node.has("method")) responses.send(node)
+                        }
+                    }
+                }
+            }.exceptionOrNull()
+            responses.close(failure)
+        }
 
         thread(
             name = "mcp-${config.name}-stderr",
@@ -141,22 +157,11 @@ class McpStdioSession(
     private suspend fun readResponse(requestId: Long): JsonNode = withTimeout(timeoutMillis) {
         lateinit var result: JsonNode
         while (true) {
-            val line = withContext(Dispatchers.IO) {
-                stdout.readLine()
-            } ?: throw EOFException(
+            val response = responses.receiveCatching()
+            val node = response.getOrNull() ?: throw (response.exceptionOrNull() ?: EOFException(
                 "MCP server ${config.name} closed stdout while waiting for response to $requestId"
-            )
-            val node = runCatching { restJsonMapper.readTree(line) }
-                .onFailure { l.warn("Unexpected error on reading response line, id: $requestId", it) }
-                .getOrNull() ?: continue
-            val idNode = node.path("id")
-            if (idNode.isMissingNode || idNode.isNull) continue
-            val matched = when {
-                idNode.isNumber -> idNode.asLong() == requestId
-                idNode.isTextual -> idNode.asText() == requestId.toString()
-                else -> false
-            }
-            if (!matched) continue
+            ))
+            if (node.path("id").asText() != requestId.toString()) continue
 
             val errorNode = node.path("error")
             if (!errorNode.isMissingNode && !errorNode.isNull) {
@@ -176,13 +181,21 @@ class McpStdioSession(
     }
 
     override fun close() {
-        runCatching { stdin.close() }
-        runCatching { stdout.close() }
-        if (process.isAlive) {
-            process.destroy()
-            if (!process.waitFor(300, TimeUnit.MILLISECONDS)) {
-                process.destroyForcibly()
-            }
+        if (!closed.compareAndSet(false, true)) return
+        responses.cancel()
+        val parent = process.toHandle()
+        val children = parent.descendants().use { it.toList() }
+        try {
+            // Stop the process tree before closing pipes that may still be held by a child.
+            windowsJob?.terminate()
+            parent.destroy()
+            children.forEach(ProcessHandle::destroy)
+            process.waitFor(300, TimeUnit.MILLISECONDS)
+        } finally {
+            parent.destroyForcibly()
+            children.filter(ProcessHandle::isAlive).forEach(ProcessHandle::destroyForcibly)
+            windowsJob?.close()
+            runCatching { stdin.close() }
         }
     }
 }

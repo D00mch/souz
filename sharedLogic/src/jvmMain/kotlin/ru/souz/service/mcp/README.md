@@ -32,6 +32,10 @@ Supported JSON format:
 }
 ```
 
+On Windows, desktop stdio resolves executable paths and `.cmd` / `.bat` wrappers on the configured PATH. Native executables receive the original argument list. Batch wrappers use the Windows command interpreter. Use a native executable if an argument contains a double quote or newline. Refreshing the server list or closing Souz stops the Windows process tree.
+
+Desktop stdio discards a failed session without replaying the tool call. A lost response can mean the server already performed the action. The next explicit call starts a new session.
+
 For HTTP servers protected by OAuth (including Notion MCP), souz:
 - discovers OAuth endpoints automatically (Protected Resource Metadata -> Authorization Server Metadata),
 - opens browser login automatically,
