@@ -2,6 +2,7 @@ package ru.souz.backend.e2e
 
 import io.ktor.client.request.get
 import io.ktor.client.request.patch
+import io.ktor.client.request.post
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
@@ -84,6 +85,51 @@ class BackendMcpE2eTest {
 
     @Test
     fun `MCP tools execute in the same run after negative classification and explicit discovery`() = mcpScenario(preload = false)
+
+    @Test
+    fun `MCP connection check reports auth and closes successful sessions without changing settings`() {
+        val mcp = McpE2eServer("{}", "{}", initializeFailures = mapOf(
+            "/protected" to HttpStatusCode.Unauthorized,
+            "/forbidden" to HttpStatusCode.Forbidden,
+            "/down" to HttpStatusCode.ServiceUnavailable,
+        ))
+        backendE2eTest("e2e_mcp_check", providerClients = mcp.providerClients, configureApp = { it.copy(mcpProfiles = profiles()) }) {
+            val saved = TARGETS.first()
+            assertEquals(HttpStatusCode.OK, saveMcp(mapOf(saved.id to saved.settings)).status)
+            suspend fun check(target: Target, owner: String = OWNER): HttpResponse = client.post(BackendHttpRoutes.MCP_CHECK) {
+                trusted(owner)
+                jsonBody(json.writeValueAsString(mapOf("serverId" to target.id, "server" to target.settings)))
+            }
+            val results = linkedMapOf(
+                saved to "AVAILABLE",
+                Target("protected") to "AUTHORIZATION_REQUIRED",
+                Target("forbidden") to "ACCESS_DENIED",
+                Target("down") to "UNAVAILABLE",
+                HOME.copy(profile = null) to "AUTHORIZATION_REQUIRED",
+                HOME to "AVAILABLE",
+            )
+            for ((target, status) in results) {
+                val response = check(target)
+                assertEquals(HttpStatusCode.OK, response.status)
+                assertEquals(status, response.jsonBody().path("status").asText())
+                assertNoCredentials(response.bodyAsText())
+            }
+            val unauthorized = check(HOME, "different-mcp-owner")
+            assertEquals("AUTHORIZATION_REQUIRED", unauthorized.jsonBody().path("status").asText())
+            val oversized = client.post(BackendHttpRoutes.MCP_CHECK) {
+                trusted(OWNER)
+                jsonBody(json.writeValueAsString(mapOf("serverId" to saved.id,
+                    "server" to saved.settings + ("description" to "x".repeat(65_536)))))
+            }
+            assertEquals(HttpStatusCode.PayloadTooLarge, oversized.status)
+            val settings = client.get(BackendHttpRoutes.SETTINGS) { trusted(OWNER) }.jsonBody()
+            assertEquals(setOf(saved.id), settings.at("/settings/mcp").fieldNames().asSequence().toSet())
+            assertEquals(listOf("initialize", "notifications/initialized", "DELETE"),
+                mcp.requests.filter { it.path == "/home" }.map { it.method })
+            assertTrue(mcp.requests.filter { it.path == "/home" }.all { it.authorization == "Bearer ${HOME.token}" })
+            assertTrue(mcp.requests.none { it.method.startsWith("tools/") })
+        }
+    }
 
     private fun mcpScenario(preload: Boolean) {
         val mcp = mcpServer()
@@ -213,6 +259,11 @@ class BackendMcpE2eTest {
                 val fromPeer = peer.client.get(BackendHttpRoutes.SETTINGS) { trusted(OWNER) }.bodyAsText()
                 assertEquals(expected, restJsonMapper.readTree(fromPeer).at("/settings/mcp"))
             }
+            assertEquals(HttpStatusCode.OK, saveMcp(mapOf("home" to openHome + ("enabled" to false))).status)
+            for (url in invalidUrls) {
+                assertEquals(HttpStatusCode.BadRequest,
+                    saveMcp(mapOf("home" to openHome + mapOf("enabled" to false, "url" to url))).status)
+            }
             val normalizedUrl = "HTTPS://bücher.example:443/unused/../mcp tools"
             val accepted = saveMcp(mapOf(
                 "normalized" to open + ("url" to "  $normalizedUrl  "),
@@ -285,7 +336,7 @@ class BackendMcpE2eTest {
     }
 
     private suspend fun BackendE2eScope.saveMcp(
-        servers: Map<String, Map<String, String>>,
+        servers: Map<String, Map<String, Any>>,
         owner: String = OWNER,
     ): HttpResponse = client.patch(BackendHttpRoutes.SETTINGS) {
         trusted(owner)

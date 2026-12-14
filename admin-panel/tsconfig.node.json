@@ -1,0 +1,9 @@
+{
+  "compilerOptions": {
+    "strict": true, "target": "ES2024", "lib": ["ES2024"],
+    "module": "NodeNext", "types": ["node"], "rewriteRelativeImportExtensions": true,
+    "rootDir": ".", "outDir": "dist", "erasableSyntaxOnly": true,
+    "noUnusedLocals": true, "noUnusedParameters": true
+  },
+  "include": ["server", "shared"]
+}
