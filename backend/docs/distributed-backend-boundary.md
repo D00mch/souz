@@ -8,7 +8,7 @@ Run [thread recovery](../src/main/kotlin/ru/souz/backend/client/ClientThreadReco
 
 Ordinary trusted-proxy HTTP executions and [scheduled-task occurrences](scheduled-tasks.md) have process-local runtimes without renewable execution leases. [Job claims](../../job-impl/docs/job-ownership.md), [hook receipts](hooks.md), and [JVM plugin leases and pins](jvm-plugins.md) protect only the jobs, receipts, and invocations they own.
 
-Enable server-managed Codex OAuth on one process only. Each provider attempt reads the single JSONB row in [`codex_oauth_state`](../src/main/resources/db/migration/V32__codex_oauth_state.sql). An empty table uses the deployment credentials. Rotation atomically replaces the row with the complete login in plaintext. Terminal rejection replaces it with a SHA-256 fingerprint of the configured refresh token. To reconnect, replace all four deployment fields together, including the refresh token, and restart the backend.
+Enable server-managed Codex OAuth on one process only. Each provider attempt reads the single JSONB row in [`codex_oauth_state`](../src/main/resources/db/migration/V32__codex_oauth_state.sql). Its value is an AES-GCM encrypted string protected by `SOUZ_MASTER_KEY`, kept outside PostgreSQL and its backups. Keep this key stable across restarts. An empty table uses the deployment credentials. Rotation atomically replaces the row with the complete encrypted login. Terminal rejection replaces it with an encrypted SHA-256 fingerprint of the configured refresh token. To reconnect, replace all four deployment fields together, including the refresh token, and restart the backend.
 
 ## Why it is fragile
 
