@@ -66,7 +66,7 @@ internal class PersonalitySync(
     }
 
     private suspend fun eligibleChannels(userId: String, preferred: UUID?): List<Chat> =
-        chats.clientToolChannels(userId)
+        dispatcher.withAtlasTools(chats.clientToolChannels(userId))
             .filter { channel -> channel.tools.any { it.name == PERSONALITY_SYNC_COMMAND } &&
                 dispatcher.available(channel, PERSONALITY_SYNC_COMMAND) }
             .map { it.chat }
