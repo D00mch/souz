@@ -9,7 +9,6 @@ import org.slf4j.LoggerFactory
 import ru.souz.backend.chat.model.Chat
 import ru.souz.backend.chat.repository.ChatRepository
 import ru.souz.backend.client.LiveClientToolDispatcher
-import ru.souz.backend.events.service.AgentEventService
 import ru.souz.backend.settings.model.PersonalitySnapshot
 import ru.souz.backend.settings.repository.UserSettingsRepository
 import ru.souz.llms.restJsonMapper
@@ -19,7 +18,6 @@ internal const val PERSONALITY_SYNC_COMMAND = "prompt.personality.set"
 internal class PersonalitySync(
     private val settings: UserSettingsRepository,
     private val chats: ChatRepository,
-    private val events: AgentEventService,
     private val dispatcher: LiveClientToolDispatcher,
 ) {
     suspend fun connected(chat: Chat) {
@@ -68,8 +66,9 @@ internal class PersonalitySync(
     }
 
     private suspend fun eligibleChannels(userId: String, preferred: UUID?): List<Chat> =
-        chats.clientToolChannels(userId)
-            .filter { (chat, tools) -> tools.any { it.name == PERSONALITY_SYNC_COMMAND } && events.hasLiveSubscriber(userId, chat.id) }
+        dispatcher.withAtlasTools(chats.clientToolChannels(userId))
+            .filter { channel -> channel.tools.any { it.name == PERSONALITY_SYNC_COMMAND } &&
+                dispatcher.available(channel, PERSONALITY_SYNC_COMMAND) }
             .map { it.chat }
             .sortedWith(compareBy({ it.id != preferred }, { it.id.toString() }))
 

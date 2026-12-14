@@ -54,6 +54,8 @@ internal class ClientThreadRuntimeRegistry(
         val latestDevice: ClientDevice,
         val terminal: Boolean = false,
         val removed: CompletableDeferred<Unit> = CompletableDeferred(),
+        val progressTurnId: UUID? = null,
+        val progressOrder: Long = 0,
     )
 
     private val mutex = Mutex()
@@ -184,6 +186,13 @@ internal class ClientThreadRuntimeRegistry(
 
     suspend fun currentDevice(threadId: UUID): ClientDevice? = mutex.withLock {
         states[threadId]?.takeUnless { it.terminal }?.latestDevice
+    }
+
+    suspend fun nextProgressOrder(threadId: UUID, turnId: UUID): Long? = mutex.withLock {
+        val state = states[threadId]?.takeUnless { it.terminal } ?: return@withLock null
+        val order = if (state.progressTurnId == turnId) state.progressOrder + 1 else 1L
+        states[threadId] = state.copy(progressTurnId = turnId, progressOrder = order)
+        order
     }
 
     private fun storeOrRemove(threadId: UUID, state: State) {

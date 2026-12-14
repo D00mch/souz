@@ -60,10 +60,20 @@ interface AgentExecutionRepository {
         limit: Int = DEFAULT_LIMIT,
     ): List<AgentExecution>
 
+    suspend fun listClientThreads(
+        userId: String,
+        integrationId: String,
+        activeAt: Instant?,
+        before: ClientThreadCursor?,
+        limit: Int,
+    ): List<AgentExecution>
+
     companion object {
         const val DEFAULT_LIMIT: Int = 50
     }
 }
+
+data class ClientThreadCursor(val startedAt: Instant, val threadId: UUID)
 
 data class CommittedAgentTurn(
     val execution: AgentExecution,
