@@ -187,7 +187,7 @@ private class ClientWebSocketSkill(
     }
 
     private suspend fun invokeClient(functionCall: LLMResponse.FunctionCall, meta: ToolInvocationMeta): ClientToolOutcome {
-        val tools = chatRepository.userClientTools(meta.userId, eventService, toolName = fn.name)
+        val tools = chatRepository.userClientTools(meta.userId, eventService)
         val current = tools[fn.name]?.takeIf { it.definition == registered.definition }
             ?: return failed("client_tool_unavailable", "This tool is unavailable or its definition has changed. Do not rediscover solely because a tool is absent from a completed channel catalogue.")
         val explicit = "channelId" in functionCall.arguments
