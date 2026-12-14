@@ -165,6 +165,12 @@ class BackendSettingsProviderTest {
         for (key in env.keys) assertNull(provider(env = env - key).codexCredentials)
         val settings = provider(store, env)
         assertTrue(settings.hasKey(LlmProvider.CODEX))
+        for (key in env.keys) {
+            store.codexState = env - key
+            assertNull(provider(store, env).codexCredentials, "Stored login missing $key must not use a deployment field")
+            store.codexState = env + (key to " ")
+            assertNull(provider(store, env).codexCredentials, "Stored login with blank $key must not use a deployment field")
+        }
         settings.codexCredentials = CodexCredentials("rotated", "new", "account", Long.MAX_VALUE)
         assertEquals("rotated", provider(store, env).codexCredentials?.accessToken)
         settings.codexCredentials = null

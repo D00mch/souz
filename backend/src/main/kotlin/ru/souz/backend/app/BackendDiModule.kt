@@ -220,10 +220,7 @@ fun backendDiModule(
     bindSingleton<JobService> { instance<PostgresJobService>() }
     bindSingleton { PostgresReadinessProbe(instance<HikariDataSource>()) }
     bindSingleton<BackendServerPreferenceStore> {
-        PostgresBackendServerPreferenceStore(
-            dataSource = instance(),
-            masterKey = appConfig.masterKey ?: error("Master key is required."),
-        )
+        PostgresBackendServerPreferenceStore(instance())
     }
     bindSingleton { SystemBackendConfigSource.loadNamedModels() }
     bindSingleton { ImageModelRoute(appConfig.imageModel, instance()) }

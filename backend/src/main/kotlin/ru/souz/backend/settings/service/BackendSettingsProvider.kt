@@ -134,10 +134,10 @@ class BackendSettingsProvider(
     override var codexCredentials: CodexCredentials?
         get() {
             val stored = preferenceStore.codexState
-            val rejected = stored[REJECTED_FINGERPRINT] ?: stored["CODEX_REJECTED_DEPLOY_REFRESH_TOKEN"]?.sha256Hex()
+            val rejected = stored[REJECTED_FINGERPRINT]
             if (rejected != null && rejected == deploymentFingerprint()) return null
-            // A legacy rejection may coexist with a partly cleared login. Never reuse its fields.
-            fun field(key: String) = (stored[key].takeIf { rejected == null } ?: configured(key))?.takeIf(String::isNotBlank)
+            val useDeployment = stored.isEmpty() || rejected != null
+            fun field(key: String) = if (useDeployment) configured(key) else stored[key]?.takeIf(String::isNotBlank)
             return CodexCredentials(
                 field(CODEX_ACCESS_TOKEN) ?: return null,
                 field(CODEX_REFRESH_TOKEN) ?: return null,
