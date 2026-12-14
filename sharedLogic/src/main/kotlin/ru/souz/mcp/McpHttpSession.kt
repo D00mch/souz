@@ -2,11 +2,14 @@ package ru.souz.mcp
 
 import com.fasterxml.jackson.databind.JsonNode
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.ResponseException
 import io.ktor.client.plugins.timeout
 import io.ktor.client.request.bearerAuth
 import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
 import io.modelcontextprotocol.kotlin.sdk.client.Client
 import io.modelcontextprotocol.kotlin.sdk.client.StreamableHttpClientTransport
+import io.modelcontextprotocol.kotlin.sdk.client.StreamableHttpError
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
 import io.modelcontextprotocol.kotlin.sdk.types.Implementation
 import io.modelcontextprotocol.kotlin.sdk.types.ListToolsRequest
@@ -35,6 +38,10 @@ data class McpToolDefinition(
 }
 
 class McpTimeoutException : Exception("MCP request timed out; the remote outcome may be unknown.")
+
+enum class McpConnectionCheck {
+    AVAILABLE, AUTHORIZATION_REQUIRED, ACCESS_DENIED, UNAVAILABLE,
+}
 
 /** One execution's MCP session. The host owns the borrowed HTTP client. */
 class McpHttpSession private constructor(
@@ -127,6 +134,26 @@ class McpHttpSession private constructor(
 
     companion object {
         private val logger = LoggerFactory.getLogger(McpHttpSession::class.java)
+
+        suspend fun check(httpClient: HttpClient, url: String, connection: McpConnection): McpConnectionCheck = try {
+            connect(httpClient, url, timeoutMillis = 5_000, bearerToken = connection.bearerToken).close()
+            McpConnectionCheck.AVAILABLE
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            val statusCode = generateSequence<Throwable>(failure) { it.cause }.firstNotNullOfOrNull {
+                when (it) {
+                    is StreamableHttpError -> it.code
+                    is ResponseException -> it.response.status.value
+                    else -> null
+                }
+            }
+            when (statusCode) {
+                HttpStatusCode.Unauthorized.value -> McpConnectionCheck.AUTHORIZATION_REQUIRED
+                HttpStatusCode.Forbidden.value -> McpConnectionCheck.ACCESS_DENIED
+                else -> McpConnectionCheck.UNAVAILABLE
+            }
+        }
 
         suspend fun connect(
             httpClient: HttpClient,

@@ -6,12 +6,14 @@ import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.patch
+import io.ktor.server.routing.post
 import ru.souz.backend.http.BackendHttpDependencies
 import ru.souz.backend.http.BackendHttpRoutes
 import ru.souz.backend.http.BackendOpenApiSchemas
 import ru.souz.backend.http.BackendOpenApiTags
 import ru.souz.backend.http.BackendV1SettingsResponse
 import ru.souz.backend.http.BackendV1SettingsPatchRequest
+import ru.souz.backend.http.BackendV1McpServerDto
 import ru.souz.backend.http.describeV1
 import ru.souz.backend.http.jsonBody
 import ru.souz.backend.http.jsonResponse
@@ -19,8 +21,13 @@ import ru.souz.backend.http.receiveOrV1BadRequest
 import ru.souz.backend.http.requireJsonContentV1
 import ru.souz.backend.http.requireUserIdFromTrustedProxy
 import ru.souz.backend.http.toDto
+import ru.souz.backend.http.toUserMcpServer
 import ru.souz.backend.http.toUserSettingsOverrides
 import ru.souz.backend.http.v1ErrorResponses
+import ru.souz.mcp.McpConnectionCheck
+
+internal data class McpCheckRequest(val serverId: String, val server: BackendV1McpServerDto)
+internal data class McpCheckResponse(val status: McpConnectionCheck)
 
 internal fun Route.settingsRoutes(deps: BackendHttpDependencies) {
     get(BackendHttpRoutes.SETTINGS) {
@@ -35,6 +42,27 @@ internal fun Route.settingsRoutes(deps: BackendHttpDependencies) {
         responses {
             jsonResponse<BackendV1SettingsResponse>(HttpStatusCode.OK, "Effective user settings.")
             v1ErrorResponses()
+        }
+    }
+
+    post(BackendHttpRoutes.MCP_CHECK) {
+        val userId = call.requireUserIdFromTrustedProxy()
+        call.requireJsonContentV1()
+        val request = call.receiveOrV1BadRequest<McpCheckRequest>()
+        val status = deps.userSettingsService.checkMcpServer(userId, request.serverId, request.server.toUserMcpServer())
+        call.respond(McpCheckResponse(status))
+    }.describeV1(
+        operationId = "checkMcpConnection",
+        tag = BackendOpenApiTags.SETTINGS,
+        summary = "Check access to an MCP server",
+        description = "Initializes and closes an MCP session using the trusted owner's settings policy. Does not save settings or call tools.",
+    ) {
+        requestBody {
+            jsonBody<McpCheckRequest>(description = "Candidate MCP server and its ID.")
+        }
+        responses {
+            jsonResponse<McpCheckResponse>(HttpStatusCode.OK, "Connection check result.")
+            v1ErrorResponses(HttpStatusCode.BadRequest)
         }
     }
 
