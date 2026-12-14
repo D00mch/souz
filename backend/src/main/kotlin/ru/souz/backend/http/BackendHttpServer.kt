@@ -12,6 +12,7 @@ import io.ktor.openapi.SecuritySchemeIn
 import io.ktor.openapi.reflect.ReflectionJsonSchemaInference
 import io.ktor.serialization.jackson.jackson
 import io.ktor.server.application.Application
+import ru.souz.backend.client.ClientContractException
 import ru.souz.backend.http.routes.ClientRestError
 import ru.souz.backend.http.routes.isClientRestRequest
 import io.ktor.server.application.call
@@ -141,8 +142,20 @@ internal fun Application.configureBackendHttpServer(dependencies: BackendHttpDep
             if (cause is CancellationException) {
                 throw cause
             }
+            val isClientRest = call.isClientRestRequest()
+            if (isClientRest && cause is ClientContractException) {
+                val code = if (cause.code == "chat_not_found") "not_found" else cause.code
+                val status = when (code) {
+                    "not_found" -> HttpStatusCode.NotFound
+                    "thread_unavailable" -> HttpStatusCode.ServiceUnavailable
+                    "thread_closed", "idempotency_conflict" -> HttpStatusCode.Conflict
+                    else -> HttpStatusCode.BadRequest
+                }
+                call.respond(status, ClientRestError(code))
+                return@exception
+            }
             logger.error("Unhandled backend request failure", cause)
-            if (call.isClientRestRequest()) {
+            if (isClientRest) {
                 call.respond(HttpStatusCode.InternalServerError, ClientRestError("internal_error"))
             } else if (BackendHttpRoutes.isV1Path(call.request.path())) {
                 call.respond(

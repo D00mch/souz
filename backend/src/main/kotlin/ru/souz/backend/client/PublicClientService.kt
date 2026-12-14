@@ -349,7 +349,7 @@ internal class PublicClientService(
         )
         val threadId = prepared.execution.id
         val receipt = turnReceipt(key, threadId, created = true, now)
-        val initialInput = if (key.kind == REST_TURN) input.copy(content = prepared.runtimeRequest.prompt) else null
+        val initialInput = input.takeIf { key.kind == REST_TURN }
         // The application owns the complete handoff; disconnect only cancels the socket's await.
         return applicationScope.async(MDCContext()) {
             withContext(NonCancellable) {

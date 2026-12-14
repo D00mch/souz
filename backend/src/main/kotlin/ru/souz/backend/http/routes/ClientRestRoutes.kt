@@ -132,7 +132,7 @@ internal data class ClientRestTurn(
     }
 }
 
-internal suspend fun ApplicationCall.createRestChat(deps: BackendHttpDependencies) = clientRestErrors {
+internal suspend fun ApplicationCall.createRestChat(deps: BackendHttpDependencies) {
     val identity = restClientIdentity(deps)
     val key = uuid(request.header(IDEMPOTENCY_KEY))
     val bytes = clientRestBody()
@@ -168,28 +168,24 @@ private inline fun <reified T : Any> Operation.Builder.listPage() {
 internal fun Route.clientRestRoutes(deps: BackendHttpDependencies) {
     val chatPath = "/v1/chats/{chatId}"
     get("/v1/threads") {
-        call.clientRestErrors {
-            val identity = restClientIdentity(deps)
-            val cursor = request.queryParameters["cursor"]?.let(::parseThreadCursor)
-            val limit = queryPositiveInt("limit", 25, 100)
-            val threads = deps.publicClientService.listRestThreads(identity.userId, identity.integrationId, activeOnly(), cursor, limit + 1)
-            val items = threads.take(limit)
-            val nextCursor = items.lastOrNull()?.takeIf { threads.size > limit }?.let { "${it.startedAt}/${it.threadId}" }
-            respond(ClientRestThreadPage(items, nextCursor))
-        }
+        val identity = call.restClientIdentity(deps)
+        val cursor = call.request.queryParameters["cursor"]?.let(::parseThreadCursor)
+        val limit = call.queryPositiveInt("limit", 25, 100)
+        val threads = deps.publicClientService.listRestThreads(identity.userId, identity.integrationId, call.activeOnly(), cursor, limit + 1)
+        val items = threads.take(limit)
+        val nextCursor = items.lastOrNull()?.takeIf { threads.size > limit }?.let { "${it.startedAt}/${it.threadId}" }
+        call.respond(ClientRestThreadPage(items, nextCursor))
     }.describeV1("listRestThreads", BackendOpenApiTags.CHATS, "List the user's client threads",
         "Returns chat threads for the authenticated user and integration, newest first. Scheduled tasks are excluded.",
     ) { listPage<ClientRestThreadPage>() }
 
     get("/v1/scheduled-tasks") {
-        call.clientRestErrors {
-            val owner = restClientIdentity(deps).userId
-            val page = deps.jobService.listJobs(
-                owner, queryPositiveInt("limit", 25, 100), request.queryParameters["cursor"]?.let(::uuid),
-                includeInactive = !activeOnly(),
-            )
-            respond(ScheduledTaskPage(page.items.map { it.summary() }, page.nextCursor?.toString()))
-        }
+        val owner = call.restClientIdentity(deps).userId
+        val page = deps.jobService.listJobs(
+            owner, call.queryPositiveInt("limit", 25, 100), call.request.queryParameters["cursor"]?.let(::uuid),
+            includeInactive = !call.activeOnly(),
+        )
+        call.respond(ScheduledTaskPage(page.items.map { it.summary() }, page.nextCursor?.toString()))
     }.describeV1("listScheduledTasks", BackendOpenApiTags.EXECUTIONS, "List the user's scheduled tasks",
         "User-wide one-off and recurring tasks. Active includes pending and running. " +
             "Dispatch statuses are ${JobStatus.entries.joinToString { it.name.lowercase() }}. " +
@@ -249,11 +245,9 @@ internal fun Route.clientRestRoutes(deps: BackendHttpDependencies) {
     }
 
     get("$chatPath/turns/{turnId}/result") {
-        call.clientRestErrors {
-            val chat = requireRestChatAccess(deps)
-            val result = deps.clientDelivery.result(chat.userId, chat.id, uuid(parameters["turnId"]))
-            if (result == null) respond(HttpStatusCode.NoContent) else respond(result)
-        }
+        val chat = call.requireRestChatAccess(deps)
+        val result = deps.clientDelivery.result(chat.userId, chat.id, uuid(call.parameters["turnId"]))
+        if (result == null) call.respond(HttpStatusCode.NoContent) else call.respond(result)
     }.describeV1("getClientRestResult", BackendOpenApiTags.CHATS, "Read the saved final for a client turn") {
         parameters {
             uuidPathParameter("chatId", "Client chat ID.")
@@ -267,24 +261,23 @@ internal fun Route.clientRestRoutes(deps: BackendHttpDependencies) {
     }
 }
 
-private suspend inline fun ApplicationCall.clientRestCommand(deps: BackendHttpDependencies, command: (Chat, ByteArray) -> Unit) =
-    clientRestErrors {
-        val chat = requireRestChatAccess(deps)
-        val body = clientRestBody()
-        try {
-            command(chat, body)
-        } catch (route: ClientThreadOwner) {
-            val forwarded = if (request.header(REST_FORWARDED) == null) {
-                deps.clientRestTransport.forward(
-                    route.owner, request.path(), chat.userId, checkNotNull(trustedProxyCredential()), body,
-                )
-            } else null
-            if (forwarded == null) throw ClientContractException("thread_unavailable", "The thread owner is unavailable.")
-            val status = HttpStatusCode.fromValue(forwarded.statusCode())
-            if (status == HttpStatusCode.NoContent) respond(status)
-            else respondBytes(forwarded.body(), ContentType.Application.Json, status)
-        }
+private suspend inline fun ApplicationCall.clientRestCommand(deps: BackendHttpDependencies, command: (Chat, ByteArray) -> Unit) {
+    val chat = requireRestChatAccess(deps)
+    val body = clientRestBody()
+    try {
+        command(chat, body)
+    } catch (route: ClientThreadOwner) {
+        val forwarded = if (request.header(REST_FORWARDED) == null) {
+            deps.clientRestTransport.forward(
+                route.owner, request.path(), chat.userId, checkNotNull(trustedProxyCredential()), body,
+            )
+        } else null
+        if (forwarded == null) throw ClientContractException("thread_unavailable", "The thread owner is unavailable.")
+        val status = HttpStatusCode.fromValue(forwarded.statusCode())
+        if (status == HttpStatusCode.NoContent) respond(status)
+        else respondBytes(forwarded.body(), ContentType.Application.Json, status)
     }
+}
 
 private class RestClientIdentity(val integrationId: String, val userId: String)
 
@@ -303,21 +296,6 @@ internal suspend fun ApplicationCall.requireRestChatAccess(deps: BackendHttpDepe
         throw ClientContractException("chat_not_found", "Chat not found.")
     }
     return chat
-}
-
-private suspend inline fun ApplicationCall.clientRestErrors(action: ApplicationCall.() -> Unit) {
-    try {
-        action()
-    } catch (error: ClientContractException) {
-        val code = if (error.code == "chat_not_found") "not_found" else error.code
-        val status = when (code) {
-            "not_found" -> HttpStatusCode.NotFound
-            "thread_unavailable" -> HttpStatusCode.ServiceUnavailable
-            "thread_closed", "idempotency_conflict" -> HttpStatusCode.Conflict
-            else -> HttpStatusCode.BadRequest
-        }
-        respond(status, ClientRestError(code))
-    }
 }
 
 private suspend fun ApplicationCall.clientRestBody(): ByteArray =

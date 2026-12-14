@@ -90,7 +90,9 @@ class BackendClientRestE2eTest {
             assertEquals(listOf(thread.toString()), activeOnly.jsonBody()["items"].map { it["threadId"].asText() })
 
             val retryId = UUID.randomUUID()
-            assertEquals(HttpStatusCode.ServiceUnavailable, submit(retryId).status)
+            val unavailable = submit(retryId)
+            assertEquals(HttpStatusCode.ServiceUnavailable, unavailable.status)
+            assertEquals("thread_unavailable", unavailable.jsonBody()["error"].asText())
             val cancel = client.post("/v1/chats/$chat/threads/$thread/cancel") {
                 trusted(user, token = REST_TEST_PROXY_TOKEN)
             }
@@ -109,7 +111,9 @@ class BackendClientRestE2eTest {
             val second = restGet("/v1/threads?limit=1&cursor=${page["nextCursor"].asText()}")
             assertEquals(HttpStatusCode.OK, second.status)
             assertEquals(listOf(thread.toString()), second.jsonBody()["items"].map { it["threadId"].asText() })
-            assertEquals(HttpStatusCode.BadRequest, restGet("/v1/threads?scope=invalid").status)
+            val invalid = restGet("/v1/threads?scope=invalid")
+            assertEquals(HttpStatusCode.BadRequest, invalid.status)
+            assertEquals("invalid_request", invalid.jsonBody()["error"].asText())
             assertEquals(HttpStatusCode.Unauthorized, client.get("/v1/threads").status)
         }
     }
@@ -161,7 +165,9 @@ class BackendClientRestE2eTest {
                     val threads = restGet("/v1/threads?scope=all", userId, token)
                     assertEquals(HttpStatusCode.OK, threads.status)
                     assertTrue(threads.jsonBody()["items"].isEmpty)
-                    assertEquals(HttpStatusCode.NotFound, restGet(resultPath, userId, token).status)
+                    val hidden = restGet(resultPath, userId, token)
+                    assertEquals(HttpStatusCode.NotFound, hidden.status)
+                    assertEquals("not_found", hidden.jsonBody()["error"].asText())
                 }
                 assertEquals(HttpStatusCode.Unauthorized, client.get(resultPath).status)
                 assertEquals(HttpStatusCode.NotFound, submit(body, secondToken).status)
