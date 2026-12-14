@@ -1,11 +1,11 @@
 package ru.souz.agent.scenarios
 
 import io.mockk.coEvery
+import io.mockk.every
 import io.mockk.mockk
-import java.time.Instant
 import java.util.UUID
-import ru.souz.backend.chat.model.Chat
 import ru.souz.backend.chat.repository.ChatRepository
+import ru.souz.backend.client.ClientToolCatalogue
 import ru.souz.backend.client.ClientToolChannel
 import ru.souz.backend.client.ClientToolDefinition
 import ru.souz.llms.LLMRequest
@@ -66,16 +66,19 @@ internal suspend fun scenarioProductionCatalog(
 ): AgentToolCatalog {
     val llmTools = LlmBackedToolCatalog(mockk(), settings, FilesToolUtil(resolver), mockk(), mockk(), mockk())
     val personality = PersonalityTool(mockk(), mockk(), mockk(), settings, scope)
-    val channel = Chat(UUID.randomUUID(), "scenario", "Scenario device", false, Instant.EPOCH, Instant.EPOCH)
+    val userId = "scenario"
+    val channel = ClientToolChannel(UUID.randomUUID(), "Scenario device", false)
     val declarations = listOf("user.ask", "device.media.open", "device.mcp.list_devices",
         "device.mcp.list_tools", "device.mcp.call_tool", "web.search").map {
         ClientToolDefinition(it, "Invoke $it", LLMRequest.Parameters("object"))
     }
     val chats = mockk<ChatRepository> {
-        coEvery { clientToolChannels(channel.userId) } returns listOf(ClientToolChannel(channel, declarations, false))
+        coEvery { clientToolCatalogues(userId, listOf(channel.id)) } returns listOf(ClientToolCatalogue(channel, declarations))
     }
-    val clientSkills = BackendClientSkills(mockk(), mockk(relaxed = true), chats)
-        .catalog(channel.userId, emptySet()) {}
+    val clientSkills = BackendClientSkills(mockk(), mockk {
+        every { liveChatIds(userId) } returns listOf(channel.id)
+        every { hasLiveSubscriber(userId, channel.id) } returns true
+    }, chats).catalog(userId, emptySet()) {}
     return backendExecutionToolCatalog(
         compiledToolCatalog = di.direct.instance(tag = BackendDiTags.MERGED_TOOL_CATALOG),
         executionLlmToolCatalog = AgentToolCatalog.compose(

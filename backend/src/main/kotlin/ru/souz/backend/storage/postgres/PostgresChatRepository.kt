@@ -1,18 +1,21 @@
 package ru.souz.backend.storage.postgres
 
 import com.fasterxml.jackson.module.kotlin.readValue
-import ru.souz.backend.client.ClientToolChannel
-import ru.souz.backend.client.supportedClientTypes
-import ru.souz.backend.client.ClientToolDefinition
-import ru.souz.backend.client.DiscoveredClientTools
-import ru.souz.llms.restJsonMapper
 import java.time.Instant
 import java.util.UUID
 import javax.sql.DataSource
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import ru.souz.backend.chat.model.Chat
 import ru.souz.backend.chat.repository.ChatRequestConflictException
 import ru.souz.backend.chat.repository.ChatRepository
+import ru.souz.backend.client.CLIENT_TOOL_DISCOVERY_NAME
+import ru.souz.backend.client.ClientToolCatalogue
+import ru.souz.backend.client.ClientToolChannel
+import ru.souz.backend.client.ClientToolDefinition
+import ru.souz.backend.client.supportedClientTypes
 import ru.souz.backend.settings.model.PersonalityParameters
+import ru.souz.llms.restJsonMapper
 
 class PostgresChatRepository(
     private val dataSource: DataSource,
@@ -93,7 +96,7 @@ class PostgresChatRepository(
 
     override suspend fun listClientChannels(userId: String): List<Chat> = dataSource.read { connection ->
         connection.prepareStatement(
-            "select $CHAT_COLUMNS from chats where user_id = ? and not archived and client_type = any(?)"
+            "select $CHAT_COLUMNS from chats where $PUBLIC_CHANNELS"
         ).use { statement ->
             statement.setString(1, userId)
             statement.setArray(2, connection.createArrayOf("text", supportedClientTypes.toTypedArray()))
@@ -101,33 +104,73 @@ class PostgresChatRepository(
         }
     }
 
-    override suspend fun clientToolChannels(userId: String): List<ClientToolChannel> = dataSource.read { connection ->
-        connection.prepareStatement(
-            "select $CHAT_COLUMNS, client_tools, discovered_client_tools from chats " +
-                "where user_id = ? and not archived and client_type = any(?)"
-        ).use { statement ->
-            statement.setString(1, userId)
-            statement.setArray(2, connection.createArrayOf("text", supportedClientTypes.toTypedArray()))
-            statement.executeQuery().use { result ->
-                buildList {
-                    while (result.next()) {
-                        val chat = result.toChat()
-                        val declared = restJsonMapper.readValue<List<ClientToolDefinition>>(result.getString("client_tools"))
-                        val discovered = result.getString("discovered_client_tools")?.let {
-                            restJsonMapper.readValue<DiscoveredClientTools>(it)
-                        }?.takeIf { it.channelId == chat.id }
-                        add(ClientToolChannel(chat, (discovered?.tools.orEmpty() + declared).distinctBy { it.name },
-                            discoveryComplete = discovered != null))
+    override suspend fun clientToolReceivers(userId: String, chatIds: List<UUID>, toolName: String): List<Chat> {
+        if (chatIds.isEmpty()) return emptyList()
+        val name = restJsonMapper.writeValueAsString(listOf(mapOf("name" to toolName)))
+        return dataSource.read { connection ->
+            connection.prepareStatement(
+                """
+                select $CHAT_COLUMNS from chats where $LIVE_CHANNELS
+                  and (client_tools @> ?::jsonb or ($DISCOVERED_TOOLS) @> ?::jsonb)
+                """.trimIndent()
+            ).use { statement ->
+                statement.setString(1, userId)
+                statement.setArray(2, connection.createArrayOf("text", supportedClientTypes.toTypedArray()))
+                statement.setArray(3, connection.createArrayOf("uuid", chatIds.toTypedArray()))
+                statement.setString(4, name)
+                statement.setString(5, name)
+                statement.executeQuery().use { rows -> buildList { while (rows.next()) add(rows.toChat()) } }
+            }
+        }
+    }
+
+    override suspend fun clientToolCatalogues(userId: String, liveIds: List<UUID>, toolName: String?): List<ClientToolCatalogue> {
+        if (liveIds.isEmpty()) return emptyList()
+        val context = currentCoroutineContext()
+        val tools = when (toolName) {
+            null -> EFFECTIVE_TOOLS
+            CLIENT_TOOL_DISCOVERY_NAME -> "null::jsonb" // Supplied by the server on every public channel.
+            else -> "jsonb_path_query_first($EFFECTIVE_TOOLS, '$[*] ? (@.name == \$name)', jsonb_build_object('name', ?::text))"
+        }
+        return dataSource.read { connection ->
+            connection.prepareStatement(
+                """
+                with channels as (
+                    select id, coalesce(title, client_type) as label, client_tools, $DISCOVERED_TOOLS as discovered
+                    from chats where $LIVE_CHANNELS
+                )
+                select id, label, discovered is not null as discovery_complete, $tools as tools
+                from channels
+                """.trimIndent()
+            ).use { statement ->
+                statement.setString(1, userId)
+                statement.setArray(2, connection.createArrayOf("text", supportedClientTypes.toTypedArray()))
+                statement.setArray(3, connection.createArrayOf("uuid", liveIds.toTypedArray()))
+                if (toolName != null && toolName != CLIENT_TOOL_DISCOVERY_NAME) statement.setString(4, toolName)
+                statement.executeQuery().use { rows ->
+                    buildList {
+                        while (rows.next()) {
+                            context.ensureActive()
+                            val channel = ClientToolChannel(rows.getObject("id", UUID::class.java),
+                                rows.getString("label"), rows.getBoolean("discovery_complete"))
+                            val raw = rows.getString("tools")
+                            val definitions = if (toolName == null) {
+                                restJsonMapper.readValue<List<ClientToolDefinition>>(raw).distinctBy { it.name }
+                            } else listOfNotNull(raw?.let { restJsonMapper.readValue<ClientToolDefinition>(it) })
+                            add(ClientToolCatalogue(channel, definitions))
+                        }
                     }
                 }
             }
         }
     }
 
-    override suspend fun replaceDiscoveredClientTools(userId: String, chatId: UUID, tools: DiscoveredClientTools) {
-        require(tools.channelId == chatId) { "Discovery must belong to its supplying channel." }
+    override suspend fun replaceDiscoveredClientTools(userId: String, chatId: UUID, tools: List<ClientToolDefinition>) {
         dataSource.write { connection ->
-            connection.prepareStatement("update chats set discovered_client_tools = ?::jsonb where user_id = ? and id = ? and not archived").use { statement ->
+            connection.prepareStatement(
+                "update chats set discovered_client_tools = jsonb_build_object('channelId', id, 'tools', ?::jsonb) " +
+                    "where user_id = ? and id = ? and not archived"
+            ).use { statement ->
                 statement.setString(1, restJsonMapper.writeValueAsString(tools))
                 statement.setString(2, userId)
                 statement.setObject(3, chatId)
@@ -268,3 +311,9 @@ class PostgresChatRepository(
 }
 
 private const val CHAT_COLUMNS = "id, user_id, client_type, request_id, payload_hash, title, archived, created_at, updated_at, your_name"
+private const val PUBLIC_CHANNELS = "user_id = ? and not archived and client_type = any(?)"
+private const val LIVE_CHANNELS = "$PUBLIC_CHANNELS and id = any(?)"
+private const val DISCOVERED_TOOLS =
+    "case when lower(discovered_client_tools->>'channelId') = id::text then discovered_client_tools->'tools' end"
+// First definition wins, so discovery overrides declarations and an empty discovery restores them.
+private const val EFFECTIVE_TOOLS = "case when discovered is null then client_tools else discovered || client_tools end"

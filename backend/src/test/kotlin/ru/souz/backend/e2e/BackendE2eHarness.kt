@@ -214,6 +214,16 @@ internal class BackendE2eScope(
         return created.jsonBody()["chat"]["id"].asText()
     }
 
+    suspend fun runHttpTurnWithConnectedClient(userId: String, chatId: String, prompt: String) = withMultiChatSocket { socket ->
+        subscribeClientChannels(socket, chatId)
+        val response = client.post(BackendHttpRoutes.chatMessages(chatId)) {
+            trusted(userId)
+            jsonBody(json.writeValueAsString(mapOf("content" to prompt)))
+        }
+        assertEquals(HttpStatusCode.OK, response.status)
+        backend.awaitExecution(UUID.fromString(response.jsonBody()["execution"]["id"].asText()))
+    }
+
     suspend fun readRawJson(session: DefaultClientWebSocketSession): JsonNode =
         json.readTree((session.incoming.receive() as Frame.Text).readText())
 
