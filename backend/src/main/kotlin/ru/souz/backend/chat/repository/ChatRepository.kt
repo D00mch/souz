@@ -5,7 +5,6 @@ import java.util.UUID
 import ru.souz.backend.chat.model.Chat
 import ru.souz.backend.client.ClientToolChannel
 import ru.souz.backend.client.ClientToolDefinition
-import ru.souz.backend.client.DiscoveredClientTools
 import ru.souz.backend.settings.model.PersonalityParameters
 
 class ChatRequestConflictException(
@@ -27,14 +26,14 @@ interface ChatRepository {
     suspend fun listClientChannels(userId: String): List<Chat>
     /** Only matching owned public channels in the supplied set, without loading catalogues. */
     suspend fun clientToolReceivers(userId: String, chatIds: List<UUID>, toolName: String): List<Chat>
-    /** Channel IDs restrict provider metadata only. Conflicts include every unarchived public channel. */
+    /** Group catalogues across all the owner's live public channels before choosing a destination. */
     suspend fun forEachClientToolCatalogue(
         userId: String,
+        liveIds: List<UUID>,
         toolName: String? = null,
-        channelIds: List<UUID>? = null,
         visit: (List<ClientToolDefinition>, List<ClientToolChannel>) -> Unit,
     )
-    suspend fun replaceDiscoveredClientTools(userId: String, chatId: UUID, tools: DiscoveredClientTools)
+    suspend fun replaceDiscoveredClientTools(userId: String, chatId: UUID, tools: List<ClientToolDefinition>)
     suspend fun get(userId: String, chatId: UUID): Chat?
     suspend fun getById(chatId: UUID): Chat?
     suspend fun findByRequestId(userId: String, requestId: String): Chat?

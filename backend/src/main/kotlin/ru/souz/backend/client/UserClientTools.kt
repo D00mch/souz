@@ -3,6 +3,7 @@ package ru.souz.backend.client
 import java.util.UUID
 import ru.souz.agent.skills.isHostSkillId
 import ru.souz.backend.chat.repository.ChatRepository
+import ru.souz.backend.events.service.AgentEventService
 import ru.souz.llms.LLMRequest
 
 private val discoveryTool = ClientToolDefinition(
@@ -20,24 +21,24 @@ data class ClientToolChannel(
 )
 
 internal class UserClientTool(val definition: ClientToolDefinition) {
-    val channels = mutableListOf<ClientToolChannel>()
+    val channels = sortedMapOf<UUID, ClientToolChannel>(compareBy { it.toString() })
 }
 
 internal suspend fun ChatRepository.userClientTools(
     userId: String,
+    events: AgentEventService,
     excludedNames: Set<String> = emptySet(),
     toolName: String? = null,
-    channelIds: List<UUID>? = null,
 ): Map<String, UserClientTool> {
     val selected = sortedMapOf<String, UserClientTool>()
     val unavailable = excludedNames.toMutableSet()
-    forEachClientToolCatalogue(userId, toolName, channelIds) { tools, channels ->
+    forEachClientToolCatalogue(userId, events.liveChatIds(userId), toolName) { tools, channels ->
         for (definition in tools.filter { it.name != CLIENT_TOOL_DISCOVERY_NAME } + discoveryTool) {
             val name = definition.name
             if (name in unavailable || isHostSkillId(name)) continue
             val tool = selected.getOrPut(name) { UserClientTool(definition) }
             if (tool.definition == definition) {
-                tool.channels.addAll(channels)
+                channels.associateByTo(tool.channels) { it.id }
             } else {
                 // A conflicting definition invalidates the name even for explicit routing.
                 selected.remove(name)
@@ -45,6 +46,5 @@ internal suspend fun ChatRepository.userClientTools(
             }
         }
     }
-    selected.values.forEach { it.channels.sortBy { channel -> channel.id.toString() } }
     return selected
 }

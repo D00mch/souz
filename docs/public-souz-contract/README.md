@@ -57,7 +57,7 @@ At most 10 distinct keys and 100 MB total are accepted, subject to the server's 
 
 ## Client tool catalogue
 
-HTTP `POST /v1/chats` and WS `chat.create.payload` accept optional `tools`, an array of `{name, description, parameters}` definitions describing the supplying channel. Only canonical `orion.tools.list` is injected into every public channel. All other client tools, including `user.ask` and `web.search`, require declarations or discovery. Missing `tools` and `[]` are equivalent; explicit `null` is invalid. Server tools keep their existing policy.
+HTTP `POST /v1/chats` and WS `chat.create.payload` accept optional `tools`, an array of `{name, description, parameters}` definitions describing the supplying channel. Souz supplies `orion.tools.list` on every connected public channel. All other client tools, including `user.ask` and `web.search`, require declarations or discovery. Missing `tools` and `[]` are equivalent. Explicit `null` is invalid. Server tools keep their existing policy.
 
 Delegated client Skills also use `RunSkillCommand`; their exact names and full schemas are included in the child's instructions. Only explicitly selected Skills are callable. Local discovery preserves schemas in full; the selected model's context window must still fit them.
 
@@ -65,7 +65,9 @@ Creation declarations are validated and stored atomically with the chat and rema
 
 Invoke `orion.tools.list` through `RunSkillCommand` with `{}`, adding routing `channelId` when targeting another connected device. The client returns `{"tools":[...]}` using the same definitions and limits as creation, excluding `orion.tools.list`. Souz validates the whole response before saving and exposing the tools. Invalid catalogues return `invalid_client_tool_catalogue`; storage failures return `client_tool_failed`. Failures preserve the previous catalogue.
 
-Each channel remembers its own discovered catalogue across backend restarts. Discovery overrides matching declarations on that channel; `{"tools":[]}` restores its declarations and records successful discovery. All conversations of the user share the catalogues of their unarchived public channels. Equal normalized definitions appear as one Skill with a provider list; conflicting names are unavailable, even with explicit routing. Server control commands such as `prompt.personality.set` remain stored for server use but are hidden from model lookup, invocation, delegation and discovery output. Refresh is explicit, with no expiry or automatic discovery on connection. The parent discovers before delegating; the discovery tool itself is not delegable.
+Discovery overrides matching declarations on the supplying channel. `{"tools":[]}` restores its declarations and records successful discovery. Catalogues survive disconnects and backend restarts. Refresh is explicit, with no expiry or automatic discovery on connection.
+
+Conversations share tools from the user's unarchived public channels connected to the same backend process. Equal normalized definitions appear as one Skill with a provider list. Conflicts across connected channels hide the name even for explicit targets. Offline channels contribute neither tools nor conflicts until they reconnect. Server controls such as `prompt.personality.set` stay hidden from model lookup, invocation, delegation and discovery output. The parent discovers before delegating. Discovery itself cannot be delegated.
 
 Limits: 256 tools; 1 MiB of serialized definitions; unique names matching `[A-Za-z][A-Za-z0-9_.-]{0,63}`; nonblank descriptions of at most 16,384 characters; schema depth at most 16 below the root. Core Skill and server tool names, including `LoadMcpTools`, and the entire `plugin.` and `mcp.` namespaces are reserved, including when a host capability is unavailable. Validation rejects the entire creation with `invalid_request`. Previously persisted client declarations in these namespaces are hidden.
 

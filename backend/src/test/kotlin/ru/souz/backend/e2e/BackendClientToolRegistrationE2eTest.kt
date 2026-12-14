@@ -204,16 +204,18 @@ class BackendClientToolRegistrationE2eTest {
             val first = createPublicChat(owner, "first", "[$definition,${definition.replace("speaker.say", "orion.tools.list")}]")
             val reordered = definition.replace("[\"text\",\"volume\"]", "[\"volume\",\"text\"]")
             val second = createPublicChat(owner, "second", "[$reordered,${definition.replace("speaker.say", "orion.tools.list").replace("Speak text", "Different discovery declaration")}]")
-            // Foreign conflicting definitions must never affect this user's catalogue.
-            createPublicChat(UUID.randomUUID().toString(), tools = "[${definition.replace("Speak text", "Foreign")}]")
+            val offline = createPublicChat(owner, "offline", "[$definition]")
+            createPublicChat(owner, "offline-conflict", "[${definition.replace("Speak text", "Disconnected")}]")
+            val foreign = createPublicChat(UUID.randomUUID().toString(), tools = "[${definition.replace("Speak text", "Foreign")}]")
             val speech = mapOf<String, Any>("text" to "hello", "volume" to 1)
             withMultiChatSocket { socket ->
-                subscribeClientChannels(socket, first, second)
+                subscribeClientChannels(socket, first, second, foreign)
                 llm.requestSkillForPrompt("equal", "speaker.say", speech + ("channelId" to second))
                 val equal = submitClientToolTurn(socket, source, owner, "equal")
                 val detail = json.readTree(llm.requests.last().messages.last { it.name == "GetSkillByName" }.content)["skill"]
                 val description = detail["description"].asText()
                 assertTrue(first in description && second in description)
+                assertFalse(offline in description)
                 assertEquals(2, detail["inputSchema"]["properties"].size())
                 assertEquals(second, equal["chatId"].asText())
                 assertEquals("thread.completed", answerClientTool(socket, equal)["type"].asText())
@@ -308,14 +310,15 @@ class BackendClientToolRegistrationE2eTest {
         val owner = UUID.randomUUID().toString()
         lateinit var provider: String
         lateinit var empty: String
+        lateinit var source: String
         backendE2eTest("e2e_catalogue_create", schema = schema) {
             provider = createPublicChat(owner, tools = "[$definition]")
             empty = createPublicChat(owner, "empty-provider")
-            val legacySource = createPublicChat(owner, "legacy-source")
+            source = createPublicChat(owner, "legacy-source")
             backend.sql { connection ->
                 connection.prepareStatement("update chats set discovered_client_tools = ?::jsonb where id = ?").use {
                     it.setString(1, """{"channelId":"$provider","tools":[${definition.replace("Speak text", "Stale conversation cache")}]}""")
-                    it.setObject(2, UUID.fromString(legacySource))
+                    it.setObject(2, UUID.fromString(source))
                     it.executeUpdate()
                 }
             }
@@ -339,7 +342,6 @@ class BackendClientToolRegistrationE2eTest {
             assertEquals(HttpStatusCode.Conflict, client.post(BackendHttpRoutes.CHATS) {
                 jsonBody("""{"userId":"$owner","requestId":"create-1","clientType":"backend","tools":[]}""")
             }.status)
-            val source = createPublicChat(owner, "empty")
             withMultiChatSocket { socket ->
                 subscribeClientChannels(socket, provider, empty)
                 llm.requestSkillForPrompt("known absent", "speaker.say", mapOf("channelId" to empty, "text" to "hi", "volume" to 1))

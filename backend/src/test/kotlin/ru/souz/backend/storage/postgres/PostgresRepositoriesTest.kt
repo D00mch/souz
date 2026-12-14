@@ -37,7 +37,6 @@ import ru.souz.backend.chat.model.ChatRole
 import ru.souz.backend.chat.model.CLIENT_HISTORY_MESSAGE_METADATA_KEY
 import ru.souz.backend.client.CLIENT_REPLY_ATTACHMENTS_METADATA_KEY
 import ru.souz.backend.client.ClientToolDefinition
-import ru.souz.backend.client.DiscoveredClientTools
 import ru.souz.backend.client.clientReplyAttachments
 import ru.souz.backend.client.model.ClientRequest
 import ru.souz.backend.client.repository.ClientFollowUpInput
@@ -351,9 +350,9 @@ class PostgresRepositoriesTest {
             val tools = listOf(ClientToolDefinition(PERSONALITY_SYNC_COMMAND, "sync", LLMRequest.Parameters("object")))
             fun channel() = chat(owner, Instant.now())
             val declared = repository.create(channel(), tools)
-            repository.replaceDiscoveredClientTools(owner, declared.id, DiscoveredClientTools(declared.id, emptyList()))
+            repository.replaceDiscoveredClientTools(owner, declared.id, emptyList())
             val discovered = repository.create(channel().copy(clientType = "mobile_app"))
-            repository.replaceDiscoveredClientTools(owner, discovered.id, DiscoveredClientTools(discovered.id, tools))
+            repository.replaceDiscoveredClientTools(owner, discovered.id, tools)
             val unsupported = repository.create(channel())
             val archived = repository.create(channel().copy(archived = true), tools)
             val internal = repository.create(channel().copy(clientType = "hook"), tools)
@@ -390,6 +389,7 @@ class PostgresRepositoriesTest {
                 }
             })
             assertTrue(observed.clientToolReceivers(owner, emptyList(), PERSONALITY_SYNC_COMMAND).isEmpty())
+            observed.forEachClientToolCatalogue(owner, emptyList()) { _, _ -> error("No live channels") }
             val ids = listOf(declared, discovered, unsupported, archived, internal, foreign).map { it.id }
             assertEquals(expected, observed.clientToolReceivers(owner, ids, PERSONALITY_SYNC_COMMAND).map { it.id }.toSet())
             assertEquals(1, queries)
@@ -397,43 +397,33 @@ class PostgresRepositoriesTest {
     }
 
     @Test
-    fun `identical catalogues share one group and named reads retain conflicts outside the target`() = runTest {
+    fun `only live catalogues are grouped and discovered tools override declarations`() = runTest {
         postgresRepositories(newPostgresSchema("tool_groups")).use { repositories ->
             val owner = "owner"
             repositories.userRepository.ensureUser(owner)
             val repository = repositories.chatRepository
             val original = ClientToolDefinition("device.read", "original", LLMRequest.Parameters("object"))
-            val override = original.copy(description = "replacement")
+            val replacement = original.copy(description = "replacement")
             val other = original.copy(name = "device.other")
-            val target = repository.create(chat(owner, Instant.now()), listOf(original, other))
-            repositories.dataSource.write { connection ->
-                connection.prepareStatement(
-                    """
-                    insert into chats (id, user_id, client_type, request_id, payload_hash, client_tools, discovered_client_tools)
-                    select channel, user_id, client_type, channel::text, payload_hash, client_tools,
-                           jsonb_build_object('channelId', channel, 'tools', ?::jsonb)
-                    from chats cross join (select gen_random_uuid() as channel from generate_series(1, 5000)) providers
-                    where id = ?
-                    """.trimIndent()
-                ).use {
-                    it.setString(1, restJsonMapper.writeValueAsString(listOf(override)))
-                    it.setObject(2, target.id)
-                    assertEquals(5000, it.executeUpdate())
-                }
+            val live = List(2) {
+                val id = repository.create(chat(owner, Instant.now()), listOf(original, other)).id
+                repository.replaceDiscoveredClientTools(owner, id, listOf(replacement))
+                id
             }
-            val groups = mutableListOf<Int>()
-            repository.forEachClientToolCatalogue(owner) { definitions, channels ->
-                groups += channels.size
-                val complete = channels.size > 1
-                assertTrue(channels.all { it.discoveryComplete == complete })
-                assertEquals(listOf(if (complete) override else original, other), definitions)
+            val conflict = repository.create(chat(owner, Instant.now()), listOf(original)).id
+            var groups = 0
+            repository.forEachClientToolCatalogue(owner, live) { definitions, channels ->
+                groups++
+                assertEquals(listOf(replacement, other), definitions)
+                assertTrue(channels.all { it.discoveryComplete })
+                assertEquals(live.toSet(), channels.map { it.id }.toSet())
             }
-            assertEquals(listOf(1, 5000), groups.sorted())
-            val named = mutableMapOf<ClientToolDefinition, List<UUID>>()
-            repository.forEachClientToolCatalogue(owner, original.name, listOf(target.id)) { definitions, channels ->
-                named[definitions.single()] = channels.map { it.id }
+            assertEquals(1, groups)
+            val named = mutableMapOf<ClientToolDefinition, Set<UUID>>()
+            repository.forEachClientToolCatalogue(owner, live + conflict, original.name) { definitions, channels ->
+                named[definitions.single()] = channels.map { it.id }.toSet()
             }
-            assertEquals(mapOf(original to listOf(target.id), override to emptyList()), named)
+            assertEquals(mapOf(replacement to live.toSet(), original to setOf(conflict)), named)
         }
     }
 

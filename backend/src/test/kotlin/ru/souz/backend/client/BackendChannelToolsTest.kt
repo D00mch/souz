@@ -63,10 +63,10 @@ class BackendChannelToolsTest {
     @Test
     fun `channel publication is independent of source delivery and personality sync recovers from full queues`() = runTest {
         with(Fixture(backgroundScope)) {
-            val skill = skill()
             val subscription = bus.subscribe(target.userId, target.id)
             registry.register(source, ClientDevice(target.userId, "device", "tv_box", emptySet()))
             try {
+                val skill = skill()
                 val pending = async(start = CoroutineStart.UNDISPATCHED) { skill.invoke(call, meta) }
                 assertFalse(pending.isCompleted)
                 subscription.commands.receive()
@@ -123,9 +123,9 @@ class BackendChannelToolsTest {
         for (finish in listOf("ack", "write failure", "cancellation", "timeout")) {
             BackendMetrics().use { metrics ->
                 with(Fixture(backgroundScope, metrics)) {
-                    val skill = skill()
                     val subscription = bus.subscribe(target.userId, target.id)
                     try {
+                        val skill = skill()
                         val pending = async(start = CoroutineStart.UNDISPATCHED) { skill.invoke(call, meta) }
                         assertEquals(1.0, metrics.registry.get("souz.pending.tool.calls").gauge().value())
                         val command = subscription.commands.receive()
@@ -216,7 +216,7 @@ class BackendChannelToolsTest {
         val target = Chat(UUID.randomUUID(), "user", null, false, Instant.EPOCH, Instant.EPOCH)
         val chats = mockk<ChatRepository> {
             coEvery { get(target.userId, target.id) } returns target
-            coEvery { forEachClientToolCatalogue(target.userId, any(), any(), any()) } answers {
+            coEvery { forEachClientToolCatalogue(target.userId, listOf(target.id), any(), any()) } answers {
                 arg<(List<ClientToolDefinition>, List<ClientToolChannel>) -> Unit>(3)(
                     listOf(ClientToolDefinition("orion.call", "Control device", ru.souz.llms.LLMRequest.Parameters("object"))),
                     listOf(ClientToolChannel(target.id, target.clientType, false)))

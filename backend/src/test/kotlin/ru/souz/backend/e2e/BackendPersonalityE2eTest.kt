@@ -174,7 +174,7 @@ class BackendPersonalityE2eTest {
 
     @Test
     fun `subscription and delivery ignore thousands of disconnected catalogues including malformed legacy data`() =
-        backendE2eTest("personality_history") {
+        backendE2eTest("personality_history", llm = personalityApi()) {
             val tools = clientToolsJson(PERSONALITY_SYNC_COMMAND, "device.status").replace("Invoke ", "a".repeat(14_000))
             val receiver = createPublicChat(owner, tools = tools)
             // Reproduce accumulated history. The last row cannot be decoded as either catalogue type.
@@ -196,6 +196,7 @@ class BackendPersonalityE2eTest {
                 val frame = snapshot(socket)
                 assertEquals(receiver, frame["chatId"].asText())
                 acknowledge(socket, frame, defaults, 1)
+                updateAndAcknowledge(socket, receiver, "brief", 2)
             }
         }
 

@@ -12,7 +12,6 @@ import ru.souz.backend.chat.repository.ChatRepository
 import ru.souz.backend.client.CLIENT_TOOL_DISCOVERY_NAME
 import ru.souz.backend.client.ClientToolChannel
 import ru.souz.backend.client.ClientToolDefinition
-import ru.souz.backend.client.DiscoveredClientTools
 import ru.souz.backend.client.supportedClientTypes
 import ru.souz.backend.settings.model.PersonalityParameters
 import ru.souz.llms.restJsonMapper
@@ -110,7 +109,7 @@ class PostgresChatRepository(
         return dataSource.read { connection ->
             connection.prepareStatement(
                 """
-                select $CHAT_COLUMNS from chats where $PUBLIC_CHANNELS and id = any(?)
+                select $CHAT_COLUMNS from chats where $LIVE_CHANNELS
                   and (client_tools @> ?::jsonb or ($DISCOVERED_TOOLS) @> ?::jsonb)
                 """.trimIndent()
             ).use { statement ->
@@ -126,38 +125,36 @@ class PostgresChatRepository(
 
     override suspend fun forEachClientToolCatalogue(
         userId: String,
+        liveIds: List<UUID>,
         toolName: String?,
-        channelIds: List<UUID>?,
         visit: (List<ClientToolDefinition>, List<ClientToolChannel>) -> Unit,
     ) {
+        if (liveIds.isEmpty()) return
         val context = currentCoroutineContext()
         val tools = when (toolName) {
             null -> EFFECTIVE_TOOLS
             CLIENT_TOOL_DISCOVERY_NAME -> "null::jsonb" // Supplied by the server on every public channel.
             else -> "jsonb_path_query_first($EFFECTIVE_TOOLS, '$[*] ? (@.name == \$name)', jsonb_build_object('name', ?::text))"
         }
-        // Restrict only the aggregate. Even a disconnected channel can invalidate a named tool.
-        val filter = if (channelIds == null) "" else "filter (where id = any(?))"
         // PostgreSQL JDBC requires a transaction and a positive fetch size for cursor reads.
         dataSource.write { connection ->
             connection.prepareStatement(
                 """
                 with channels as (
                     select id, coalesce(title, client_type) as label, client_tools, $DISCOVERED_TOOLS as discovered
-                    from chats where $PUBLIC_CHANNELS
+                    from chats where $LIVE_CHANNELS
                 )
                 select $tools as tools, jsonb_agg(jsonb_build_object(
                     'id', id, 'label', label, 'discoveryComplete', discovered is not null
-                )) $filter as providers
+                )) as providers
                 from channels group by 1
                 """.trimIndent()
             ).use { statement ->
                 statement.fetchSize = 8
                 statement.setString(1, userId)
                 statement.setArray(2, connection.createArrayOf("text", supportedClientTypes.toTypedArray()))
-                var index = 3
-                if (toolName != null && toolName != CLIENT_TOOL_DISCOVERY_NAME) statement.setString(index++, toolName)
-                if (channelIds != null) statement.setArray(index, connection.createArrayOf("uuid", channelIds.toTypedArray()))
+                statement.setArray(3, connection.createArrayOf("uuid", liveIds.toTypedArray()))
+                if (toolName != null && toolName != CLIENT_TOOL_DISCOVERY_NAME) statement.setString(4, toolName)
                 statement.executeQuery().use { rows ->
                     while (rows.next()) {
                         context.ensureActive()
@@ -165,18 +162,19 @@ class PostgresChatRepository(
                         val definitions = if (toolName == null) {
                             restJsonMapper.readValue<List<ClientToolDefinition>>(raw).distinctBy { it.name }
                         } else listOfNotNull(raw?.let { restJsonMapper.readValue<ClientToolDefinition>(it) })
-                        val providers = rows.getString("providers")?.let { restJsonMapper.readValue<List<ClientToolChannel>>(it) }
-                        visit(definitions, providers.orEmpty())
+                        visit(definitions, restJsonMapper.readValue(rows.getString("providers")))
                     }
                 }
             }
         }
     }
 
-    override suspend fun replaceDiscoveredClientTools(userId: String, chatId: UUID, tools: DiscoveredClientTools) {
-        require(tools.channelId == chatId) { "Discovery must belong to its supplying channel." }
+    override suspend fun replaceDiscoveredClientTools(userId: String, chatId: UUID, tools: List<ClientToolDefinition>) {
         dataSource.write { connection ->
-            connection.prepareStatement("update chats set discovered_client_tools = ?::jsonb where user_id = ? and id = ? and not archived").use { statement ->
+            connection.prepareStatement(
+                "update chats set discovered_client_tools = jsonb_build_object('channelId', id, 'tools', ?::jsonb) " +
+                    "where user_id = ? and id = ? and not archived"
+            ).use { statement ->
                 statement.setString(1, restJsonMapper.writeValueAsString(tools))
                 statement.setString(2, userId)
                 statement.setObject(3, chatId)
@@ -318,6 +316,7 @@ class PostgresChatRepository(
 
 private const val CHAT_COLUMNS = "id, user_id, client_type, request_id, payload_hash, title, archived, created_at, updated_at, your_name"
 private const val PUBLIC_CHANNELS = "user_id = ? and not archived and client_type = any(?)"
+private const val LIVE_CHANNELS = "$PUBLIC_CHANNELS and id = any(?)"
 private const val DISCOVERED_TOOLS =
     "case when lower(discovered_client_tools->>'channelId') = id::text then discovered_client_tools->'tools' end"
 // First definition wins, so discovery overrides declarations and an empty discovery restores them.
