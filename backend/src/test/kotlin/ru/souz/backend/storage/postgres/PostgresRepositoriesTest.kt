@@ -397,37 +397,6 @@ class PostgresRepositoriesTest {
     }
 
     @Test
-    fun `only live catalogues are grouped and discovered tools override declarations`() = runTest {
-        postgresRepositories(newPostgresSchema("tool_groups")).use { repositories ->
-            val owner = "owner"
-            repositories.userRepository.ensureUser(owner)
-            val repository = repositories.chatRepository
-            val original = ClientToolDefinition("device.read", "original", LLMRequest.Parameters("object"))
-            val replacement = original.copy(description = "replacement")
-            val other = original.copy(name = "device.other")
-            val live = List(2) {
-                val id = repository.create(chat(owner, Instant.now()), listOf(original, other)).id
-                repository.replaceDiscoveredClientTools(owner, id, listOf(replacement))
-                id
-            }
-            val conflict = repository.create(chat(owner, Instant.now()), listOf(original)).id
-            var groups = 0
-            repository.forEachClientToolCatalogue(owner, live) { definitions, channels ->
-                groups++
-                assertEquals(listOf(replacement, other), definitions)
-                assertTrue(channels.all { it.discoveryComplete })
-                assertEquals(live.toSet(), channels.map { it.id }.toSet())
-            }
-            assertEquals(1, groups)
-            val named = mutableMapOf<ClientToolDefinition, Set<UUID>>()
-            repository.forEachClientToolCatalogue(owner, live + conflict, original.name) { definitions, channels ->
-                named[definitions.single()] = channels.map { it.id }.toSet()
-            }
-            assertEquals(mapOf(replacement to live.toSet(), original to setOf(conflict)), named)
-        }
-    }
-
-    @Test
     fun `public client state round trips through canonical tables`() = runTest {
         val schema = newPostgresSchema("postgres_public_client")
 

@@ -73,7 +73,7 @@ internal suspend fun scenarioProductionCatalog(
     }
     val chats = mockk<ChatRepository> {
         coEvery { forEachClientToolCatalogue(userId, listOf(channel.id), null, any()) } answers {
-            arg<(List<ClientToolDefinition>, List<ClientToolChannel>) -> Unit>(3)(declarations, listOf(channel))
+            arg<(List<ClientToolDefinition>, ClientToolChannel) -> Unit>(3)(declarations, channel)
         }
     }
     val clientSkills = BackendClientSkills(mockk(), mockk {

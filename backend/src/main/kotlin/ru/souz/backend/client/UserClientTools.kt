@@ -32,13 +32,13 @@ internal suspend fun ChatRepository.userClientTools(
 ): Map<String, UserClientTool> {
     val selected = sortedMapOf<String, UserClientTool>()
     val unavailable = excludedNames.toMutableSet()
-    forEachClientToolCatalogue(userId, events.liveChatIds(userId), toolName) { tools, channels ->
+    forEachClientToolCatalogue(userId, events.liveChatIds(userId), toolName) { tools, channel ->
         for (definition in tools.filter { it.name != CLIENT_TOOL_DISCOVERY_NAME } + discoveryTool) {
             val name = definition.name
             if (name in unavailable || isHostSkillId(name)) continue
             val tool = selected.getOrPut(name) { UserClientTool(definition) }
             if (tool.definition == definition) {
-                channels.associateByTo(tool.channels) { it.id }
+                tool.channels[channel.id] = channel
             } else {
                 // A conflicting definition invalidates the name even for explicit routing.
                 selected.remove(name)

@@ -127,7 +127,7 @@ class PostgresChatRepository(
         userId: String,
         liveIds: List<UUID>,
         toolName: String?,
-        visit: (List<ClientToolDefinition>, List<ClientToolChannel>) -> Unit,
+        visit: (List<ClientToolDefinition>, ClientToolChannel) -> Unit,
     ) {
         if (liveIds.isEmpty()) return
         val context = currentCoroutineContext()
@@ -144,10 +144,8 @@ class PostgresChatRepository(
                     select id, coalesce(title, client_type) as label, client_tools, $DISCOVERED_TOOLS as discovered
                     from chats where $LIVE_CHANNELS
                 )
-                select $tools as tools, jsonb_agg(jsonb_build_object(
-                    'id', id, 'label', label, 'discoveryComplete', discovered is not null
-                )) as providers
-                from channels group by 1
+                select id, label, discovered is not null as discovery_complete, $tools as tools
+                from channels
                 """.trimIndent()
             ).use { statement ->
                 statement.fetchSize = 8
@@ -162,7 +160,9 @@ class PostgresChatRepository(
                         val definitions = if (toolName == null) {
                             restJsonMapper.readValue<List<ClientToolDefinition>>(raw).distinctBy { it.name }
                         } else listOfNotNull(raw?.let { restJsonMapper.readValue<ClientToolDefinition>(it) })
-                        visit(definitions, restJsonMapper.readValue(rows.getString("providers")))
+                        visit(definitions, ClientToolChannel(
+                            rows.getObject("id", UUID::class.java), rows.getString("label"), rows.getBoolean("discovery_complete"),
+                        ))
                     }
                 }
             }

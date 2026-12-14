@@ -217,9 +217,9 @@ class BackendChannelToolsTest {
         val chats = mockk<ChatRepository> {
             coEvery { get(target.userId, target.id) } returns target
             coEvery { forEachClientToolCatalogue(target.userId, listOf(target.id), any(), any()) } answers {
-                arg<(List<ClientToolDefinition>, List<ClientToolChannel>) -> Unit>(3)(
+                arg<(List<ClientToolDefinition>, ClientToolChannel) -> Unit>(3)(
                     listOf(ClientToolDefinition("orion.call", "Control device", ru.souz.llms.LLMRequest.Parameters("object"))),
-                    listOf(ClientToolChannel(target.id, target.clientType, false)))
+                    ClientToolChannel(target.id, target.clientType, false))
             }
         }
         val bus = AgentEventBus()

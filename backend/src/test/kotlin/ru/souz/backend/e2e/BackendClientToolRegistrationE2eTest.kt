@@ -135,23 +135,31 @@ class BackendClientToolRegistrationE2eTest {
         backendE2eTest("e2e_discovery_refresh") {
             val owner = UUID.randomUUID().toString()
             val source = createPublicChat(owner)
-            val first = createPublicChat(owner, "first", tools = "[$definition]")
+            val whisper = definition.replace("speaker.say", "speaker.whisper")
+            val first = createPublicChat(owner, "first", tools = "[$definition,$whisper]")
             val second = createPublicChat(owner, "second")
             val clock = """{"name":"current_time","description":"${"Current time ".repeat(750)}","parameters":{"type":"object","additionalProperties":false}}"""
             val speaker = definition.replace("Speak text", "Discovered speaker")
             val speech = mapOf<String, Any>("text" to "hello", "volume" to 1)
             withMultiChatSocket { socket ->
                 subscribeClientChannels(socket, first, second)
-                llm.requestSkillForPrompt("remote discovery", "orion.tools.list", mapOf("channelId" to first), "speaker.say" to (speech + ("channelId" to first)))
+                val target = mapOf("channelId" to first)
+                llm.requestSkillForPrompt("remote discovery", "orion.tools.list", target,
+                    "speaker.say" to (speech + target), "speaker.whisper" to (speech + target))
                 val remote = submitClientToolTurn(socket, source, owner, "remote discovery")
                 assertEquals(first, remote["chatId"].asText())
                 assertEquals(json.readTree("{}"), remote["payload"]["arguments"])
-                val spoken = answerClientTool(socket, remote, """{"tools":[$clock,$speaker]}""")
+                var call = answerClientTool(socket, remote, """{"tools":[$clock,$speaker]}""")
                 assertTrue(clientToolOutput().has("knowledgeId"))
-                assertEquals(first, spoken["chatId"].asText())
-                assertTrue(spoken["seq"].isNull)
-                assertEquals(json.valueToTree<JsonNode>(speech), spoken["payload"]["arguments"])
-                assertEquals("thread.completed", answerClientTool(socket, spoken)["type"].asText())
+                // Discovery overrides speaker.say and leaves the unrelated declaration callable.
+                for (name in listOf("speaker.say", "speaker.whisper")) {
+                    assertEquals(name, call["payload"]["name"].asText())
+                    assertEquals(first, call["chatId"].asText())
+                    assertTrue(call["seq"].isNull)
+                    assertEquals(json.valueToTree<JsonNode>(speech), call["payload"]["arguments"])
+                    call = answerClientTool(socket, call)
+                }
+                assertEquals("thread.completed", call["type"].asText())
                 for ((failure, result) in listOf(
                     "strict" to """{"tools":[],"unknown":true}""",
                     "self" to """{"tools":[${clock.replace("current_time", "orion.tools.list")}]}""",
@@ -159,7 +167,7 @@ class BackendClientToolRegistrationE2eTest {
                     "storage" to """{"tools":[]}""",
                 )) {
                     val prompt = "$failure refresh"
-                    llm.requestSkillForPrompt(prompt, "orion.tools.list", mapOf("channelId" to first), "current_time" to mapOf("channelId" to first))
+                    llm.requestSkillForPrompt(prompt, "orion.tools.list", target, "current_time" to target)
                     val refresh = submitClientToolTurn(socket, source, owner, prompt)
                     if (failure == "storage") backend.sql { connection ->
                         connection.createStatement().use { it.execute(
@@ -179,15 +187,14 @@ class BackendClientToolRegistrationE2eTest {
                     assertEquals("thread.completed", answerClientTool(socket, retained)["type"].asText())
                 }
                 // Clearing another channel cannot clear the first channel's discovery.
-                llm.requestSkillForPrompt("clear other", "orion.tools.list", mapOf("channelId" to second), "current_time" to mapOf("channelId" to first))
+                llm.requestSkillForPrompt("clear other", "orion.tools.list", mapOf("channelId" to second), "current_time" to target)
                 val retained = answerClientTool(socket, submitClientToolTurn(socket, source, owner, "clear other"), """{"tools":[]}""")
                 assertEquals(first, retained["chatId"].asText())
                 assertEquals("thread.completed", answerClientTool(socket, retained)["type"].asText())
                 llm.requestSkillForPrompt("wrong provider", "current_time", mapOf("channelId" to second))
                 assertEquals("thread.completed", submitClientToolTurn(socket, source, owner, "wrong provider")["type"].asText())
                 assertEquals("client_tool_unavailable", clientToolOutput()["error"]["code"].asText())
-                llm.requestSkillForPrompt("clear provider", "orion.tools.list", mapOf("channelId" to first), "speaker.say" to (speech + ("channelId" to first)),
-                    "current_time" to mapOf("channelId" to first))
+                llm.requestSkillForPrompt("clear provider", "orion.tools.list", target, "speaker.say" to (speech + target), "current_time" to target)
                 val declared = answerClientTool(socket, submitClientToolTurn(socket, source, owner, "clear provider"), """{"tools":[]}""")
                 assertEquals(first, declared["chatId"].asText())
                 assertEquals("speaker.say", declared["payload"]["name"].asText())
