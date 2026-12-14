@@ -84,9 +84,9 @@ class FinderPathExtractor(
     }
 
     private fun trimPathCandidate(candidate: String): String {
-        val trimmed = candidate.trim()
-        if (trimmed.isEmpty()) return trimmed
-        return if (trimmed.length > 1) trimmed.trimEnd { it in trailingChars } else trimmed
+        val trimmed = candidate.trim().trimEnd { it != '.' && it in trailingChars }
+        if (trimmed.endsWith("/..") || trimmed.endsWith("\\..")) return trimmed
+        return trimmed.trimEnd { it in trailingChars }
     }
 
     private fun decodePathCandidate(candidate: String): String {

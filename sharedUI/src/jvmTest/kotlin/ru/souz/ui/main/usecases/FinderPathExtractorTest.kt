@@ -5,12 +5,13 @@ import io.mockk.mockk
 import ru.souz.runtime.files.FilesToolUtil
 import ru.souz.ui.common.PathMetadataProvider
 import java.nio.file.InvalidPathException
+import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class FinderPathExtractorTest {
     private val expectedPaths = listOf(
-        "/Users/me/notes.txt",
+        "/Users/me/Documents",
         "C:/Users/me/Downloads",
         "D:/Work/Plans Q1",
         "C:/Users/me/report.pdf",
@@ -20,7 +21,9 @@ class FinderPathExtractorTest {
 
     private val extractor = FinderPathExtractor(
         filesToolUtil = mockk<FilesToolUtil> {
-            every { applyDefaultEnvs(any<String>()) } answers { firstArg() }
+            every { applyDefaultEnvs(any<String>()) } answers {
+                Path.of(firstArg<String>().replace('\\', '/')).normalize().toString()
+            }
             every { applyDefaultEnvs("C:/bad|path") } throws InvalidPathException("C:/bad|path", "Invalid character")
         },
         pathMetadataProvider = object : PathMetadataProvider {
@@ -32,10 +35,20 @@ class FinderPathExtractorTest {
     )
 
     @Test
+    fun `preserves parent segments before trailing punctuation`() {
+        val content = """
+            /Users/me/Documents/subdir/..
+            C:\Users\me\Downloads\subdir\..,
+        """.trimIndent()
+
+        assertEquals(listOf("/Users/me/Documents", "C:/Users/me/Downloads"), extractor.extract(content).map { it.path })
+    }
+
+    @Test
     fun `extracts POSIX and Windows paths from every supported form`() {
         val content = """
             Ignore "C:/bad|path".
-            Notes are in "/Users/me/notes.txt".
+            Notes are in "/Users/me/Documents".
             See [downloads](C:/Users/me/Downloads)
             Folder: `D:\Work\Plans Q1`
             Saved to C:\Users\me\report.pdf.
