@@ -250,16 +250,24 @@ class BackendExecutionLlmChatApiTest {
         }
     }
 
-    @Test
-    fun `dedicated vision uses its own model retries and accounting without the text cascade or S3`() = runTest {
+    @ParameterizedTest(name = "dedicated vision = {0}")
+    @ValueSource(booleans = [true, false])
+    fun `vision uses the dedicated model or cascade primary without text fallback`(dedicated: Boolean) = runTest {
         val requests = mutableListOf<LLMRequest.Chat>()
         var failure: Int? = 503
         var cancel = false
         val input = VisionInput(listOf(ImageSource.read(pixels)), "read the label")
         facadeFixture(
-            settingsProvider = LlmSettingsStub().apply { gigaModel = LLMModel.QwenMax },
-            visionModel = "CodexGpt61Sol",
-            llmConfig = NamedLlmConfig(reasoningEfforts = mapOf("gpt-6.1-sol" to "low")),
+            settingsProvider = LlmSettingsStub().apply {
+                gigaModel = if (dedicated) LLMModel.QwenMax else LLMModel.OpenAICompatibleCustom
+                openaiModel = "chain"
+            },
+            visionModel = if (dedicated) "CodexGpt61Sol" else null,
+            llmConfig = NamedLlmConfig(
+                models = mapOf("primary" to NamedLlmModel("gpt-6.1-sol", provider = LlmProvider.CODEX)),
+                cascades = mapOf("chain" to listOf("primary", "CodexGpt54")),
+                reasoningEfforts = mapOf("gpt-6.1-sol" to "low", "primary" to "low"),
+            ),
             retryPolicy = BackendProviderRetryPolicy(max429Retries = 1),
             providerApiOverride = { provider ->
                 assertEquals(LlmProvider.CODEX, provider)
