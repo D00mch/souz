@@ -1,5 +1,7 @@
 package ru.souz.backend.http
 
+import ru.souz.backend.client.ClientRestTransport
+import ru.souz.backend.storage.postgres.PostgresClientDelivery
 import ru.souz.backend.bootstrap.BackendBootstrapService
 import ru.souz.backend.metrics.BackendMetrics
 import ru.souz.backend.chat.service.ChatService
@@ -17,6 +19,7 @@ import ru.souz.backend.settings.service.UserSettingsService
 import ru.souz.backend.storage.postgres.PostgresReadinessProbe
 import ru.souz.skilloauth.impl.SkillOAuthGatewayImpl
 import ru.souz.backend.plugins.PluginAdministration
+import ru.souz.jobs.JobService
 
 internal data class BackendHttpDependencies(
     val personalitySync: PersonalitySync,
@@ -38,5 +41,8 @@ internal data class BackendHttpDependencies(
     val skillOAuthGatewayImpl: SkillOAuthGatewayImpl? = null,
     val featureFlags: BackendFeatureFlags,
     val trustedProxyToken: () -> String?,
+    val clientRestTransport: ClientRestTransport,
+    val clientDelivery: PostgresClientDelivery,
+    val jobService: JobService,
     val ensureTrustedUser: suspend (String) -> Unit,
 )

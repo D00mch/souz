@@ -17,7 +17,10 @@ import ru.souz.llms.restJsonMapper
 internal const val CLIENT_REPLY_ATTACHMENTS_METADATA_KEY = "clientReplyAttachments"
 
 internal fun ChatMessage.clientReplyAttachments(): List<ClientAttachment> =
-    metadata[CLIENT_REPLY_ATTACHMENTS_METADATA_KEY]?.let { restJsonMapper.readValue<List<ClientAttachment>>(it) }.orEmpty()
+    decodeClientReplyAttachments(metadata[CLIENT_REPLY_ATTACHMENTS_METADATA_KEY])
+
+internal fun decodeClientReplyAttachments(encoded: String?): List<ClientAttachment> =
+    encoded?.let { restJsonMapper.readValue<List<ClientAttachment>>(it) }.orEmpty()
 
 /** Opaque key to an immutable object inside the configured private bucket. */
 data class ClientAttachment(

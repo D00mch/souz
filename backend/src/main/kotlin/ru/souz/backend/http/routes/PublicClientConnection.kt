@@ -362,7 +362,7 @@ internal class PublicClientConnection(
             if (boundChat.id != id) throw ClientContractException("invalid_request", "Frame chatId does not match the socket.")
             return boundChat
         }
-        return service.requireChat(id, clientType)
+        return service.requireSocketChat(id, clientType)
     }
 
     private fun JsonNode.requireSubscription(requestId: String) {

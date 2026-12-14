@@ -30,6 +30,7 @@ import ru.souz.backend.personality.PersonalitySync
 import ru.souz.backend.settings.model.PersonalityParameters
 import ru.souz.backend.settings.model.PersonalitySnapshot
 import ru.souz.backend.toolcall.repository.ToolCallContext
+import ru.souz.llms.LLMRequest
 import ru.souz.llms.LLMResponse
 import ru.souz.llms.ToolInvocationMeta
 import ru.souz.llms.restJsonMapper
@@ -56,7 +57,7 @@ class BackendChannelToolsTest {
                 assertTrue(skill.invoke(call, meta).content.contains("client_tool_busy"))
                 assertTrue(registry.isEmpty())
 
-                val sync = PersonalitySync(mockk(), chats, events,
+                val sync = PersonalitySync(mockk(), chats,
                     LiveClientToolDispatcher(registry, events))
                 for (hasFallback in listOf(true, false)) {
                     val receivingChat = if (hasFallback) target.copy(id = UUID.randomUUID(), clientType = "mobile_app", yourName = "  Луна ") else target
@@ -192,7 +193,7 @@ class BackendChannelToolsTest {
         val chats = mockk<ChatRepository> {
             coEvery { get(target.userId, target.id) } returns target
             coEvery { clientToolChannels(target.userId) } returns listOf(ClientToolChannel(target, listOf(
-                ClientToolDefinition("orion.call", "Control device", ru.souz.llms.LLMRequest.Parameters("object")),
+                ClientToolDefinition("orion.call", "Control device", LLMRequest.Parameters("object")),
             ), discoveryComplete = false))
         }
         val bus = AgentEventBus()

@@ -2,12 +2,18 @@ package ru.souz.backend.storage.postgres
 
 import java.sql.Connection
 import java.sql.ResultSet
+import java.sql.SQLException
 import java.time.Clock
+import java.time.Instant
 import java.util.UUID
 import javax.sql.DataSource
 import ru.souz.backend.chat.model.CLIENT_HISTORY_MESSAGE_METADATA_KEY
 import ru.souz.backend.chat.model.ChatMessage
 import ru.souz.backend.chat.model.ChatRole
+import ru.souz.backend.client.ClientContractException
+import ru.souz.backend.client.ClientThreadOwner
+import ru.souz.backend.client.REST_CANCEL
+import ru.souz.backend.client.REST_TURN
 import ru.souz.backend.client.model.ClientRequest
 import ru.souz.backend.client.repository.ClientFollowUpInput
 import ru.souz.backend.client.repository.ClientHistoryInput
@@ -21,6 +27,7 @@ import ru.souz.backend.metrics.BackendMetrics
 
 class PostgresClientRequestRepository(
     private val dataSource: DataSource,
+    private val localRuntimeOwner: String,
     private val captureHistoryMemory: Boolean = false,
     clock: Clock = Clock.systemUTC(),
     private val metrics: BackendMetrics? = null,
@@ -39,6 +46,7 @@ class PostgresClientRequestRepository(
         key: ClientRequestKey,
         requestedThreadId: UUID?,
         newExecution: AgentExecution?,
+        initialInput: ClientFollowUpInput?,
         acceptedRequest: ClientRequest?,
         rejectedRequest: (AgentExecution?) -> ClientRequest,
     ): ClientRequestResult = serialize(userId, key) {
@@ -48,7 +56,10 @@ class PostgresClientRequestRepository(
             findActiveExecution(userId, key.chatId)
         }
         when {
-            execution != null && execution.status.acceptsInput() -> ClientRequestResult.Continue(execution)
+            execution != null && execution.status.acceptsInput() -> {
+                if (key.kind == REST_TURN) execution.requireRestOwner()
+                ClientRequestResult.Continue(execution)
+            }
             execution != null -> reject(key, execution, rejectedRequest)
             requestedThreadId != null -> reject(key, null, rejectedRequest)
             newExecution == null -> ClientRequestResult.CreateThread
@@ -57,9 +68,11 @@ class PostgresClientRequestRepository(
                 require(newExecution.userId == userId && newExecution.chatId == key.chatId)
                 require(request.threadId == newExecution.id)
                 request.requireKey(key)
+                val message = initialInput?.let { appendTurnInput(userId, key.chatId, it) }
                 executionWriter.insert(this, newExecution)
+                bindDelivery(key, request)
                 insertClientRequest(this, request)
-                ClientRequestResult.Accepted(request, newExecution)
+                ClientRequestResult.Accepted(request, newExecution, listOfNotNull(message))
             }
         }
     }
@@ -74,24 +87,17 @@ class PostgresClientRequestRepository(
         rejectedRequest: (AgentExecution?) -> ClientRequest,
     ): ClientRequestResult = serialize(userId, key) {
         val execution = findExecution(userId, key.chatId, threadId)
+        if (key.kind == REST_TURN && execution?.status?.acceptsInput() == true) {
+            execution.requireRestRuntime(input != null)
+        }
         if (execution == null || !execution.status.acceptsInput() || input == null) {
             reject(key, execution, rejectedRequest)
         } else {
             acceptedRequest.requireKey(key)
             require(acceptedRequest.threadId == threadId)
-            validateAttachments(userId, input.attachments)
             val updatedExecution = executionWriter.updateDeviceContext(this, execution, input.latestDeviceContextJson)
-            val message = messageWriter.append(
-                connection = this,
-                userId = userId,
-                chatId = key.chatId,
-                role = ChatRole.USER,
-                content = input.content,
-                attachments = input.attachments,
-                metadata = input.metadata,
-                id = input.messageId,
-                createdAt = input.createdAt,
-            )
+            val message = appendTurnInput(userId, key.chatId, input)
+            bindDelivery(key, acceptedRequest)
             val messageDelta = listMessages(
                 userId = userId,
                 chatId = key.chatId,
@@ -106,15 +112,28 @@ class PostgresClientRequestRepository(
     override suspend fun commitHistory(
         userId: String,
         key: ClientRequestKey,
-        input: ClientHistoryInput,
+        inputs: List<ClientHistoryInput>,
         acceptedRequest: ClientRequest,
     ): ClientRequestResult = serialize(userId, key) {
         acceptedRequest.requireKey(key)
         require(acceptedRequest.threadId == null)
+        inputs.forEach { appendHistory(userId, key.chatId, it) }
+        insertClientRequest(this, acceptedRequest)
+        ClientRequestResult.HistoryAccepted(acceptedRequest)
+    }
+
+    private fun Connection.appendTurnInput(userId: String, chatId: UUID, input: ClientFollowUpInput): ChatMessage {
+        validateAttachments(userId, input.attachments)
+        input.history.forEach { appendHistory(userId, chatId, it) }
+        return messageWriter.append(this, userId, chatId, ChatRole.USER, input.content,
+            metadata = input.metadata, id = input.messageId, createdAt = input.createdAt, attachments = input.attachments)
+    }
+
+    private fun Connection.appendHistory(userId: String, chatId: UUID, input: ClientHistoryInput) {
         val message = messageWriter.append(
             connection = this,
             userId = userId,
-            chatId = key.chatId,
+            chatId = chatId,
             role = input.role,
             content = input.content,
             metadata = mapOf(CLIENT_HISTORY_MESSAGE_METADATA_KEY to (input.toolArgumentsJson ?: "true")),
@@ -124,8 +143,6 @@ class PostgresClientRequestRepository(
         if (captureHistoryMemory && input.toolArgumentsJson == null && when (input.role) { ChatRole.USER, ChatRole.ASSISTANT -> true; else -> false }) {
             historyMemory.enqueue(this, message)
         }
-        insertClientRequest(this, acceptedRequest)
-        ClientRequestResult.HistoryAccepted(acceptedRequest)
     }
 
     override suspend fun cancel(
@@ -137,7 +154,11 @@ class PostgresClientRequestRepository(
         rejectedRequest: (AgentExecution?) -> ClientRequest,
     ): ClientRequestResult = serialize(userId, key) {
         val execution = findExecution(userId, key.chatId, threadId)
-        if (execution == null || !execution.status.acceptsInput() || !runtimeAvailable) {
+        if (key.kind == REST_CANCEL && execution?.status?.acceptsInput() == true) {
+            execution.requireRestRuntime(runtimeAvailable)
+        }
+        val waitingForOption = key.kind == REST_CANCEL && execution?.status == AgentExecutionStatus.WAITING_OPTION
+        if (execution == null || (!waitingForOption && (!execution.status.acceptsInput() || !runtimeAvailable))) {
             reject(key, execution, rejectedRequest)
         } else {
             acceptedRequest.requireKey(key)
@@ -152,11 +173,46 @@ class PostgresClientRequestRepository(
         userId: String,
         key: ClientRequestKey,
         mutation: Connection.() -> ClientRequestResult,
-    ): ClientRequestResult = dataSource.write(afterCommit = { result ->
-        if (result is ClientRequestResult.Accepted) metrics?.executions?.committed(result.execution)
-    }) { connection ->
-        connection.lockChat(userId, key.chatId)
-        connection.findClientRequest(key.chatId, key.requestId)?.replay(key) ?: connection.mutation()
+    ): ClientRequestResult = try {
+        dataSource.write(afterCommit = { result ->
+            if (result is ClientRequestResult.Accepted) metrics?.executions?.committed(result.execution)
+        }) { connection ->
+            connection.lockChat(userId, key.chatId)
+            connection.findClientRequest(key.chatId, key.requestId)?.replay(key) ?: connection.mutation()
+        }
+    } catch (error: SQLException) {
+        if (!error.isConstraintViolation("client_requests_rest_turn_unique")) throw error
+        ClientRequestResult.Conflict
+    }
+
+    private fun AgentExecution.requireRestOwner() {
+        val owner = runtimeOwner
+        if (owner == null || runtimeLeaseUntil?.isAfter(Instant.now()) != true) {
+            throw ClientContractException("thread_unavailable", "The active thread lease is unavailable.")
+        }
+        if (owner != localRuntimeOwner) throw ClientThreadOwner(owner)
+    }
+
+    private fun AgentExecution.requireRestRuntime(available: Boolean) {
+        requireRestOwner()
+        if (!available) {
+            throw ClientContractException("thread_unavailable", "The active thread is unavailable on this instance.")
+        }
+    }
+}
+
+private fun Connection.bindDelivery(key: ClientRequestKey, request: ClientRequest) {
+    if (key.kind != REST_TURN) return
+    prepareStatement("""
+        insert into client_rest_deliveries(thread_id, turn_id, acknowledged)
+        values (?, ?, ?)
+        on conflict (thread_id) do update set turn_id = excluded.turn_id, bound_at = excluded.bound_at,
+            acknowledged = excluded.acknowledged
+    """.trimIndent()).use { statement ->
+        statement.setObject(1, request.threadId)
+        statement.setObject(2, UUID.fromString(key.requestId))
+        statement.setBoolean(3, !key.scheduleWebhook)
+        statement.executeUpdate()
     }
 }
 
