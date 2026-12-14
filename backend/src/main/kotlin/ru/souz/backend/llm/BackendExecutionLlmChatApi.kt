@@ -130,7 +130,7 @@ internal class BackendExecutionLlmChatApi(
         } else input
         val targets = llmConfig.cascades[body.model]
         val routes = (targets ?: listOf(body.model)).map { name ->
-            val request = if (targets == null) body else body.copy(model = name, provider = llmConfig.providerForSelection(name))
+            val request = if (targets == null) body else body.copy(model = name, provider = null)
             when (val route = chatRoute(request)) {
                 is ChatRoute.Ready -> route
                 is ChatRoute.Rejected -> {

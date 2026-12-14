@@ -427,6 +427,19 @@ class BackendExecutionLlmChatApiTest {
     }
 
     @Test
+    fun `built-in cascade selectors resolve to Codex model IDs in both modes`() = runTest {
+        val config = NamedLlmConfig(cascades = mapOf("chain" to listOf("CodexGpt61Sol")))
+        facadeFixture(llmConfig = config, providerApiOverride = { provider ->
+            assertEquals(LlmProvider.CODEX, provider)
+            StubChatApi()
+        }).use { fixture ->
+            val request = chat("chain").copy(provider = LlmProvider.OPENAI)
+            assertEquals(ok("gpt-6.1-sol"), fixture.api.message(request))
+            assertEquals(listOf(ok("gpt-6.1-sol")), fixture.api.messageStream(request).toList())
+        }
+    }
+
+    @Test
     fun `published output and cancellation close a streaming cascade`() = runTest {
         val primary = LLMModel.CodexGpt54.alias
         val next = LLMModel.QwenMax.alias
