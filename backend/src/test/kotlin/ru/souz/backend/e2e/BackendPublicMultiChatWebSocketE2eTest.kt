@@ -541,7 +541,7 @@ class BackendPublicMultiChatWebSocketE2eTest {
                     val prompt = "invalid-$index"
                     llm.requestSkillForPrompt(prompt, "orion.call", mapOf("channelId" to target, "utterance" to "тише"))
                     assertEquals("thread.completed", submit(socket, source, user, prompt, prompt)["type"].asText())
-                    assertEquals(if (index < 3 || target == offline) "client_context_missing" else "client_tool_unavailable",
+                    assertEquals(if (index < 3) "client_context_missing" else "client_tool_unavailable",
                         json.readTree(llm.requests.last().messages.last { it.name == "RunSkillCommand" }.content)["error"]["code"].asText())
                 }
                 request(socket, subscribeFrame(offline))

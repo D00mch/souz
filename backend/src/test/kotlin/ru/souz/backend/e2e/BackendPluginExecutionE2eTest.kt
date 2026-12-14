@@ -350,8 +350,7 @@ class BackendPluginExecutionE2eTest {
                 }
             }
             llm.requestSkillForPrompt("legacy declaration", legacy, emptyMap())
-            val execution = submitPluginRequest(defaultsOwner, defaultsChat, "legacy declaration")
-            backend.awaitExecution(execution)
+            runHttpTurnWithConnectedClient(defaultsOwner, defaultsChat, "legacy declaration")
             val finalRequest = llm.requests.last()
             assertTrue(finalRequest.messages.first().content.contains("ordinary.tool"))
             assertFalse(finalRequest.messages.first().content.contains(legacy))
