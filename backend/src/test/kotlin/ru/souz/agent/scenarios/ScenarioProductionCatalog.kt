@@ -72,7 +72,10 @@ internal suspend fun scenarioProductionCatalog(
         ClientToolDefinition(it, "Invoke $it", LLMRequest.Parameters("object"))
     }
     val chats = mockk<ChatRepository> {
-        coEvery { clientToolChannels(channel.userId) } returns listOf(ClientToolChannel(channel, declarations, false))
+        coEvery { forEachClientToolCatalogue(channel.userId, null, null, any()) } answers {
+            arg<(List<ClientToolDefinition>, List<ClientToolChannel>) -> Unit>(3)(
+                declarations, listOf(ClientToolChannel(channel.id, requireNotNull(channel.title), false)))
+        }
     }
     val clientSkills = BackendClientSkills(mockk(), mockk(relaxed = true), chats)
         .catalog(channel.userId, emptySet()) {}

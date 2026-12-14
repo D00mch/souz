@@ -1,6 +1,7 @@
 package ru.souz.backend.client
 
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.mockk
 import java.time.Instant
 import java.util.UUID
@@ -37,6 +38,29 @@ import ru.souz.llms.restJsonMapper
 @OptIn(ExperimentalCoroutinesApi::class)
 class BackendChannelToolsTest {
     @Test
+    fun `personality skips offline reads and checks only the subscribing chat before delivery`() = runTest {
+        with(Fixture(backgroundScope)) {
+            val sync = PersonalitySync(mockk(), chats, events, LiveClientToolDispatcher(registry, events))
+            val other = bus.subscribe("other", target.id)
+            assertEquals("skipped", sync.deliver(target.userId, PersonalitySnapshot(), target.id))
+            coVerify(exactly = 0) { chats.clientToolReceivers(any(), any(), any()) }
+            val subscriber = bus.subscribe(target.userId, target.id)
+            val peer = bus.subscribe(target.userId, UUID.randomUUID())
+            try {
+                coEvery { chats.clientToolReceivers(target.userId, any(), PERSONALITY_SYNC_COMMAND) } returns emptyList()
+                sync.connected(target)
+                coVerify(exactly = 1) { chats.clientToolReceivers(target.userId, listOf(target.id), PERSONALITY_SYNC_COMMAND) }
+                coVerify(exactly = 1) { chats.clientToolReceivers(any(), any(), any()) }
+                coVerify(exactly = 0) { chats.forEachClientToolCatalogue(any(), any(), any(), any()) }
+            } finally {
+                peer.close()
+                subscriber.close()
+                other.close()
+            }
+        }
+    }
+
+    @Test
     fun `channel publication is independent of source delivery and personality sync recovers from full queues`() = runTest {
         with(Fixture(backgroundScope)) {
             val skill = skill()
@@ -60,16 +84,17 @@ class BackendChannelToolsTest {
                     LiveClientToolDispatcher(registry, events))
                 for (hasFallback in listOf(true, false)) {
                     val receivingChat = if (hasFallback) target.copy(id = UUID.randomUUID(), clientType = "mobile_app", yourName = "  Луна ") else target
-                    val receiver = if (hasFallback) bus.subscribe(target.userId, receivingChat.id) else subscription
-                    coEvery { chats.clientToolChannels(target.userId) } returns listOf(target, receivingChat).distinct().map {
-                        ClientToolChannel(it, listOf(ClientToolDefinition(PERSONALITY_SYNC_COMMAND,
-                            "Synchronize personality", ru.souz.llms.LLMRequest.Parameters("object"))), discoveryComplete = false)
+                    // The fallback connects after the first publish failed. The retry must refresh live IDs.
+                    var receiver = subscription
+                    coEvery { chats.clientToolReceivers(target.userId, any(), PERSONALITY_SYNC_COMMAND) } answers {
+                        listOf(target, receivingChat).distinct().filter { it.id in secondArg<List<UUID>>() }
                     }
                     try {
                         val started = testScheduler.currentTime
                         val syncing = async(start = CoroutineStart.UNDISPATCHED) {
                             sync.deliver(target.userId, PersonalitySnapshot(PersonalityParameters(personality = "brief"), 2), target.id, source)
                         }
+                        if (hasFallback) receiver = bus.subscribe(target.userId, receivingChat.id)
                         // A lone channel can accept the retry after its stalled queue drains.
                         if (!hasFallback) repeat(AgentEventLimits.LIVE_BUFFER_SIZE) { subscription.commands.receive() }
                         val snapshot = assertIs<PublicToolCallStartedPayload>(receiver.commands.receive().payload)
@@ -191,9 +216,11 @@ class BackendChannelToolsTest {
         val target = Chat(UUID.randomUUID(), "user", null, false, Instant.EPOCH, Instant.EPOCH)
         val chats = mockk<ChatRepository> {
             coEvery { get(target.userId, target.id) } returns target
-            coEvery { clientToolChannels(target.userId) } returns listOf(ClientToolChannel(target, listOf(
-                ClientToolDefinition("orion.call", "Control device", ru.souz.llms.LLMRequest.Parameters("object")),
-            ), discoveryComplete = false))
+            coEvery { forEachClientToolCatalogue(target.userId, any(), any(), any()) } answers {
+                arg<(List<ClientToolDefinition>, List<ClientToolChannel>) -> Unit>(3)(
+                    listOf(ClientToolDefinition("orion.call", "Control device", ru.souz.llms.LLMRequest.Parameters("object"))),
+                    listOf(ClientToolChannel(target.id, target.clientType, false)))
+            }
         }
         val bus = AgentEventBus()
         val events = AgentEventService(chats, mockk(), bus)

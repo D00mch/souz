@@ -1,6 +1,8 @@
 package ru.souz.backend.storage.postgres
 
 import java.lang.reflect.Proxy
+import java.sql.Connection
+import java.sql.ResultSet
 import java.sql.SQLException
 import java.sql.PreparedStatement
 import java.sql.Types
@@ -34,6 +36,8 @@ import ru.souz.backend.chat.model.Chat
 import ru.souz.backend.chat.model.ChatRole
 import ru.souz.backend.chat.model.CLIENT_HISTORY_MESSAGE_METADATA_KEY
 import ru.souz.backend.client.CLIENT_REPLY_ATTACHMENTS_METADATA_KEY
+import ru.souz.backend.client.ClientToolDefinition
+import ru.souz.backend.client.DiscoveredClientTools
 import ru.souz.backend.client.clientReplyAttachments
 import ru.souz.backend.client.model.ClientRequest
 import ru.souz.backend.client.repository.ClientFollowUpInput
@@ -58,6 +62,7 @@ import ru.souz.backend.execution.model.AgentExecutionStatus
 import ru.souz.backend.execution.model.AgentExecutionUsage
 import ru.souz.backend.execution.repository.ActiveAgentExecutionConflictException
 import ru.souz.backend.keys.model.UserProviderKey
+import ru.souz.backend.personality.PERSONALITY_SYNC_COMMAND
 import ru.souz.backend.settings.model.ToolPermission
 import ru.souz.backend.settings.model.ToolPermissionMode
 import ru.souz.backend.settings.model.UserMcpServer
@@ -333,6 +338,102 @@ class PostgresRepositoriesTest {
             }
             assertEquals(listOf(channel), repositories.chatRepository.listClientChannels(owner))
             assertTrue(repositories.chatRepository.listClientChannels("foreign").isEmpty())
+        }
+    }
+
+    @Test
+    fun `receiver SQL returns only requested supporting public chats and no catalogue columns`() = runTest {
+        postgresRepositories(newPostgresSchema("receiver_scope")).use { repositories ->
+            val owner = "owner"
+            val repository = repositories.chatRepository
+            repositories.userRepository.ensureUser(owner)
+            repositories.userRepository.ensureUser("foreign")
+            val tools = listOf(ClientToolDefinition(PERSONALITY_SYNC_COMMAND, "sync", LLMRequest.Parameters("object")))
+            fun channel() = chat(owner, Instant.now())
+            val declared = repository.create(channel(), tools)
+            repository.replaceDiscoveredClientTools(owner, declared.id, DiscoveredClientTools(declared.id, emptyList()))
+            val discovered = repository.create(channel().copy(clientType = "mobile_app"))
+            repository.replaceDiscoveredClientTools(owner, discovered.id, DiscoveredClientTools(discovered.id, tools))
+            val unsupported = repository.create(channel())
+            val archived = repository.create(channel().copy(archived = true), tools)
+            val internal = repository.create(channel().copy(clientType = "hook"), tools)
+            val foreign = repository.create(channel().copy(userId = "foreign"), tools)
+            repository.create(channel(), tools) // Disconnected, but otherwise eligible.
+            repositories.dataSource.write { connection ->
+                // Legacy discovery cached on a different channel must not confer support.
+                connection.prepareStatement("update chats set discovered_client_tools = (select discovered_client_tools from chats where id = ?) where id = ?").use {
+                    it.setObject(1, discovered.id)
+                    it.setObject(2, unsupported.id)
+                    it.executeUpdate()
+                }
+            }
+            val expected = setOf(declared.id, discovered.id)
+            var queries = 0
+            // Inspect the actual PostgreSQL result before the repository can filter or decode it.
+            val observed = PostgresChatRepository(object : DataSource by repositories.dataSource {
+                override fun getConnection(): Connection {
+                    val db = repositories.dataSource.connection
+                    return object : Connection by db {
+                        override fun prepareStatement(sql: String): PreparedStatement {
+                            val query = db.prepareStatement(sql, ResultSet.TYPE_SCROLL_INSENSITIVE, ResultSet.CONCUR_READ_ONLY)
+                            return object : PreparedStatement by query {
+                                override fun executeQuery(): ResultSet = query.executeQuery().also { rows ->
+                                    queries++
+                                    val columns = rows.metaData
+                                    assertTrue((1..columns.columnCount).none { columns.getColumnTypeName(it) == "jsonb" })
+                                    assertEquals(expected, buildSet { while (rows.next()) add(rows.getObject("id", UUID::class.java)) })
+                                    rows.beforeFirst()
+                                }
+                            }
+                        }
+                    }
+                }
+            })
+            assertTrue(observed.clientToolReceivers(owner, emptyList(), PERSONALITY_SYNC_COMMAND).isEmpty())
+            val ids = listOf(declared, discovered, unsupported, archived, internal, foreign).map { it.id }
+            assertEquals(expected, observed.clientToolReceivers(owner, ids, PERSONALITY_SYNC_COMMAND).map { it.id }.toSet())
+            assertEquals(1, queries)
+        }
+    }
+
+    @Test
+    fun `identical catalogues share one group and named reads retain conflicts outside the target`() = runTest {
+        postgresRepositories(newPostgresSchema("tool_groups")).use { repositories ->
+            val owner = "owner"
+            repositories.userRepository.ensureUser(owner)
+            val repository = repositories.chatRepository
+            val original = ClientToolDefinition("device.read", "original", LLMRequest.Parameters("object"))
+            val override = original.copy(description = "replacement")
+            val other = original.copy(name = "device.other")
+            val target = repository.create(chat(owner, Instant.now()), listOf(original, other))
+            repositories.dataSource.write { connection ->
+                connection.prepareStatement(
+                    """
+                    insert into chats (id, user_id, client_type, request_id, payload_hash, client_tools, discovered_client_tools)
+                    select channel, user_id, client_type, channel::text, payload_hash, client_tools,
+                           jsonb_build_object('channelId', channel, 'tools', ?::jsonb)
+                    from chats cross join (select gen_random_uuid() as channel from generate_series(1, 5000)) providers
+                    where id = ?
+                    """.trimIndent()
+                ).use {
+                    it.setString(1, restJsonMapper.writeValueAsString(listOf(override)))
+                    it.setObject(2, target.id)
+                    assertEquals(5000, it.executeUpdate())
+                }
+            }
+            val groups = mutableListOf<Int>()
+            repository.forEachClientToolCatalogue(owner) { definitions, channels ->
+                groups += channels.size
+                val complete = channels.size > 1
+                assertTrue(channels.all { it.discoveryComplete == complete })
+                assertEquals(listOf(if (complete) override else original, other), definitions)
+            }
+            assertEquals(listOf(1, 5000), groups.sorted())
+            val named = mutableMapOf<ClientToolDefinition, List<UUID>>()
+            repository.forEachClientToolCatalogue(owner, original.name, listOf(target.id)) { definitions, channels ->
+                named[definitions.single()] = channels.map { it.id }
+            }
+            assertEquals(mapOf(original to listOf(target.id), override to emptyList()), named)
         }
     }
 

@@ -25,7 +25,15 @@ interface ChatRepository {
     suspend fun deleteEmptyScheduledChat(userId: String, chatId: UUID): Boolean
     /** All owned, unarchived public channels; excludes tool catalogue columns. */
     suspend fun listClientChannels(userId: String): List<Chat>
-    suspend fun clientToolChannels(userId: String): List<ClientToolChannel>
+    /** Only matching owned public channels in the supplied set, without loading catalogues. */
+    suspend fun clientToolReceivers(userId: String, chatIds: List<UUID>, toolName: String): List<Chat>
+    /** Channel IDs restrict provider metadata only. Conflicts include every unarchived public channel. */
+    suspend fun forEachClientToolCatalogue(
+        userId: String,
+        toolName: String? = null,
+        channelIds: List<UUID>? = null,
+        visit: (List<ClientToolDefinition>, List<ClientToolChannel>) -> Unit,
+    )
     suspend fun replaceDiscoveredClientTools(userId: String, chatId: UUID, tools: DiscoveredClientTools)
     suspend fun get(userId: String, chatId: UUID): Chat?
     suspend fun getById(chatId: UUID): Chat?
