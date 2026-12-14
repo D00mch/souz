@@ -7,8 +7,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeout
 import ru.souz.backend.config.BackendFeatureFlags
 import ru.souz.llms.restJsonMapper
@@ -155,7 +153,7 @@ class BackendUserClientToolsE2eTest {
     }
 
     @Test
-    fun `selected child adapter rejects a new offline provider conflict before dispatch`() {
+    fun `an offline conflict is ignored until it connects before explicit child dispatch`() {
         val childSelected = CompletableDeferred<Unit>()
         val continueChild = CompletableDeferred<Unit>()
         var provider = ""
@@ -191,21 +189,19 @@ class BackendUserClientToolsE2eTest {
         backendE2eTest("e2e_child_catalogue_change", llm = llm) {
             val owner = UUID.randomUUID().toString()
             provider = createPublicChat(owner, tools = clientToolsJson("speaker.status"))
+            val conflict = createPublicChat(owner, "conflict", clientToolsJson("speaker.status").replace("Invoke speaker.status", "Different status"))
             withMultiChatSocket { socket ->
                 socket.send(Frame.Text(messageFrame(provider, owner, "delegate", text = "Read status on this speaker")))
                 assertEquals("accepted", readJson(socket)["status"].asText())
                 assertEquals("thread.status", readJson(socket)["type"].asText())
-                coroutineScope {
-                    val terminal = async { readJson(socket) }
-                    withTimeout(10_000) { childSelected.await() }
-                    try {
-                        createPublicChat(owner, "conflict", clientToolsJson("speaker.status").replace("Invoke speaker.status", "Different status"))
-                    } finally {
-                        continueChild.complete(Unit)
-                    }
-                    // Any command dispatched with the stale child adapter would precede this terminal event.
-                    assertEquals("thread.completed", terminal.await()["type"].asText())
+                withTimeout(10_000) { childSelected.await() }
+                try {
+                    subscribeClientChannels(socket, conflict)
+                } finally {
+                    continueChild.complete(Unit)
                 }
+                // A stale adapter would send a command before this terminal event.
+                assertEquals("thread.completed", readJson(socket)["type"].asText())
             }
         }
     }

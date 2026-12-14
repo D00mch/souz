@@ -1,7 +1,9 @@
 package ru.souz.backend.client
 
-import ru.souz.backend.chat.model.Chat
+import java.util.UUID
 import ru.souz.agent.skills.isHostSkillId
+import ru.souz.backend.chat.repository.ChatRepository
+import ru.souz.backend.events.service.AgentEventService
 import ru.souz.llms.LLMRequest
 
 private val discoveryTool = ClientToolDefinition(
@@ -12,25 +14,39 @@ private val discoveryTool = ClientToolDefinition(
 
 /** A channel supplies capabilities; it does not limit the capabilities of its conversation. */
 data class ClientToolChannel(
-    val chat: Chat,
-    val tools: List<ClientToolDefinition>,
+    val id: UUID,
+    val label: String,
     /** A successful catalogue for this channel is known, including an empty one. */
     val discoveryComplete: Boolean,
 )
 
-internal data class UserClientTool(
-    val definition: ClientToolDefinition,
-    val channels: List<ClientToolChannel>,
-)
+data class ClientToolCatalogue(val channel: ClientToolChannel, val tools: List<ClientToolDefinition>)
 
-internal fun List<ClientToolChannel>.userClientTools(excludedNames: Set<String>): List<UserClientTool> =
-    flatMap { channel ->
-        (channel.tools.filter { it.name != CLIENT_TOOL_DISCOVERY_NAME } + discoveryTool)
-            .filter { it.name !in excludedNames && !isHostSkillId(it.name) }
-            .map { it to channel }
-    }.groupBy { it.first.name }.toSortedMap().values.mapNotNull { providers ->
-        // TODO: support different definitions of one tool on different channels. Until then,
-        // no provider (including an explicitly selected one) may bypass a conflicting name.
-        if (providers.map { it.first }.distinct().size != 1) null
-        else UserClientTool(providers.first().first, providers.map { it.second }.sortedBy { it.chat.id.toString() })
+internal class UserClientTool(val definition: ClientToolDefinition) {
+    val channels = sortedMapOf<UUID, ClientToolChannel>(compareBy { it.toString() })
+}
+
+internal suspend fun ChatRepository.userClientTools(
+    userId: String,
+    events: AgentEventService,
+    excludedNames: Set<String> = emptySet(),
+    toolName: String? = null,
+): Map<String, UserClientTool> {
+    val selected = sortedMapOf<String, UserClientTool>()
+    val unavailable = excludedNames.toMutableSet()
+    for ((channel, tools) in clientToolCatalogues(userId, events.liveChatIds(userId), toolName)) {
+        for (definition in tools.filter { it.name != CLIENT_TOOL_DISCOVERY_NAME } + discoveryTool) {
+            val name = definition.name
+            if (name in unavailable || isHostSkillId(name)) continue
+            val tool = selected.getOrPut(name) { UserClientTool(definition) }
+            if (tool.definition == definition) {
+                tool.channels[channel.id] = channel
+            } else {
+                // A conflicting definition invalidates the name even for explicit routing.
+                selected.remove(name)
+                unavailable.add(name)
+            }
+        }
     }
+    return selected
+}
