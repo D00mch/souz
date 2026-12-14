@@ -71,6 +71,7 @@ import ru.souz.ui.host.LocalCacheCleaner
 import ru.souz.ui.settings.SupportLogSender
 import ru.souz.service.observability.DesktopStructuredLogger
 import ru.souz.service.observability.StructuredLoggingAgentTelemetry
+import ru.souz.service.permissions.MacAppEnvironment
 import ru.souz.service.permissions.MacDesktopPermissionService
 import ru.souz.service.telegram.TelegramService
 import ru.souz.service.telegram.TelegramBotController
@@ -306,18 +307,20 @@ val mainDiModule = DI.Module(DiTags.MODULE_MAIN) {
     bindSingleton { ToolCalendarCreateEvent(instance()) }
     bindSingleton { ToolCalendarDeleteEvent(instance()) }
     bindSingleton { ToolCalendarListCalendars(instance()) }
-    bindSingleton<CalendarListProvider>(overrides = true) {
-        {
-            ToolRunBashCommand.sh(CalendarAppleScriptCommands.listCalendarsCommand(""))
-                .lines()
-                .asSequence()
-                .map { it.trim() }
-                .filter { it.startsWith("- ") }
-                .map { it.removePrefix("- ").trim() }
-                .filter { it.isNotBlank() }
-                .distinct()
-                .sorted()
-                .toList()
+    if (MacAppEnvironment.isMac) {
+        bindSingleton<CalendarListProvider>(overrides = true) {
+            {
+                ToolRunBashCommand.sh(CalendarAppleScriptCommands.listCalendarsCommand(""))
+                    .lines()
+                    .asSequence()
+                    .map { it.trim() }
+                    .filter { it.startsWith("- ") }
+                    .map { it.removePrefix("- ").trim() }
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                    .sorted()
+                    .toList()
+            }
         }
     }
     bindSingleton { ToolCalendarListEvents() }
@@ -437,7 +440,28 @@ val mainDiModule = DI.Module(DiTags.MODULE_MAIN) {
         )
     }
     bindSingleton<AgentToolCatalog>(tag = DiTags.TAG_DESKTOP_TOOL_CATALOG) {
-        AgentToolCatalog(
+        val portableTools = mapOf(
+            ToolCategory.CONFIG to listOf(
+                instance<ToolSoundConfig>().toGiga(),
+                instance<ToolSoundConfigDiff>().toGiga(),
+                instance<ToolInstructionStore>().toGiga(),
+            ),
+            ToolCategory.DATA_ANALYTICS to listOf(
+                instance<ToolUploadFile>().toGiga(),
+                instance<ToolDownloadFile>().toGiga(),
+            ),
+            ToolCategory.TELEGRAM to listOf(
+                instance<ToolTelegramReadInbox>().toGiga(),
+                instance<ToolTelegramGetHistory>().toGiga(),
+                instance<ToolTelegramSetState>().toGiga(),
+                instance<ToolTelegramSend>().toGiga(),
+                instance<ToolTelegramForward>().toGiga(),
+                instance<ToolTelegramSearch>().toGiga(),
+                instance<ToolTelegramSavedMessages>().toGiga(),
+            ),
+        )
+        // These tools automate macOS apps and frameworks, so other hosts must not construct them.
+        val macOsTools = if (MacAppEnvironment.isMac) {
             mapOf(
                 ToolCategory.BROWSER to listOf(
                     instance<ToolCreateNewBrowserTab>().toGiga(),
@@ -446,11 +470,6 @@ val mainDiModule = DI.Module(DiTags.MODULE_MAIN) {
                     instance<ToolFocusOnTab>().toGiga(),
                     instance<ToolChromeInfo>().toGiga(),
                     instance<ToolOpenDefaultBrowser>().toGiga(),
-                ),
-                ToolCategory.CONFIG to listOf(
-                    instance<ToolSoundConfig>().toGiga(),
-                    instance<ToolSoundConfigDiff>().toGiga(),
-                    instance<ToolInstructionStore>().toGiga(),
                 ),
                 ToolCategory.NOTES to listOf(
                     instance<ToolOpenNote>().toGiga(),
@@ -462,10 +481,6 @@ val mainDiModule = DI.Module(DiTags.MODULE_MAIN) {
                 ToolCategory.APPLICATIONS to listOf(
                     instance<ToolShowApps>().toGiga(),
                     instance<ToolOpen>().toGiga(),
-                ),
-                ToolCategory.DATA_ANALYTICS to listOf(
-                    instance<ToolUploadFile>().toGiga(),
-                    instance<ToolDownloadFile>().toGiga(),
                 ),
                 ToolCategory.CALENDAR to listOf(
                     instance<ToolCalendarCreateEvent>().toGiga(),
@@ -486,21 +501,15 @@ val mainDiModule = DI.Module(DiTags.MODULE_MAIN) {
                     instance<ToolTextReplace>().toGiga(),
                     instance<ToolTextUnderSelection>().toGiga(),
                 ),
-                ToolCategory.TELEGRAM to listOf(
-                    instance<ToolTelegramReadInbox>().toGiga(),
-                    instance<ToolTelegramGetHistory>().toGiga(),
-                    instance<ToolTelegramSetState>().toGiga(),
-                    instance<ToolTelegramSend>().toGiga(),
-                    instance<ToolTelegramForward>().toGiga(),
-                    instance<ToolTelegramSearch>().toGiga(),
-                    instance<ToolTelegramSavedMessages>().toGiga(),
-                ),
                 ToolCategory.DESKTOP to listOf(
                     instance<ToolTakeScreenshot>().toGiga(),
                     instance<ToolStartScreenRecording>().toGiga(),
                 ),
             )
-        )
+        } else {
+            emptyMap()
+        }
+        AgentToolCatalog(portableTools + macOsTools)
     }
     bindSingleton {
         ToolsFactory(

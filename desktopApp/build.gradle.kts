@@ -38,6 +38,7 @@ plugins {
 val distributionPackageName = "Souz AI"
 val distributionBundleId = "ru.souz"
 val distributionDockName = "Souz AI"
+val isMacHost = System.getProperty("os.name", "").lowercase().contains("mac")
 val macSigningEnabled = providers.gradleProperty("mac.signing.enabled").orElse("false").map(String::toBoolean)
 val macSigningIdentity = providers.gradleProperty("mac.signing.identity").orNull?.trim().orEmpty().ifBlank { null }
 val macNotarizationEnabled = providers.gradleProperty("mac.notarization.enabled").orElse("false").map(String::toBoolean)
@@ -184,7 +185,7 @@ compose.desktop {
         val sqliteLibraryName = "libsqlitejdbc.dylib"
 
         buildTypes.release.proguard {
-            isEnabled.set(System.getProperty("os.name", "").lowercase().contains("mac"))
+            isEnabled.set(isMacHost)
             optimize.set(false)
             obfuscate.set(false)
             joinOutputJars.set(false)
@@ -260,24 +261,27 @@ compose.desktop {
                 }
             }
 
-            // macOS dark mode support, works only on the release build, not in debug
-            // Include both architectures so universal bundles are not pinned to build-host arch.
-            jvmArgs("-Djava.library.path=$nativeLibraryPath")
-            // Force JNA to load the bundled dispatcher and never unpack jna*.tmp at runtime.
-            jvmArgs("-Djna.boot.library.path=$nativeLibraryPath")
-            jvmArgs("-Djna.nosys=true")
-            // Force sqlite-jdbc to use bundled native binary and avoid sqlite-*.tmp extraction.
-            jvmArgs("-Dorg.sqlite.lib.path=$sqliteLibraryPath")
-            jvmArgs("-Dorg.sqlite.lib.name=$sqliteLibraryName")
-            // Safety net: never let JNativeHook extract into Contents/app (which breaks code signature).
-            jvmArgs("-Djnativehook.lib.path=/tmp")
-            jvmArgs("-Dapple.awt.application.appearance=system")
-            // Needed for reflective access to AWT peers to attach NSVisualEffectView on macOS.
-            jvmArgs("--add-opens=java.desktop/java.awt=ALL-UNNAMED")
-            jvmArgs("--add-opens=java.desktop/sun.lwawt=ALL-UNNAMED")
-            jvmArgs("--add-opens=java.desktop/sun.lwawt.macosx=ALL-UNNAMED")
-            jvmArgs("-Xdock:icon=src/main/resources/icon-light.icns")
-            jvmArgs("-Xdock:name=$distributionDockName")
+            // Compose runs and packages for the host OS; these options point at macOS resources and APIs.
+            if (isMacHost) {
+                // macOS dark mode support, works only on the release build, not in debug
+                // Include both architectures so universal bundles are not pinned to build-host arch.
+                jvmArgs("-Djava.library.path=$nativeLibraryPath")
+                // Force JNA to load the bundled dispatcher and never unpack jna*.tmp at runtime.
+                jvmArgs("-Djna.boot.library.path=$nativeLibraryPath")
+                jvmArgs("-Djna.nosys=true")
+                // Force sqlite-jdbc to use bundled native binary and avoid sqlite-*.tmp extraction.
+                jvmArgs("-Dorg.sqlite.lib.path=$sqliteLibraryPath")
+                jvmArgs("-Dorg.sqlite.lib.name=$sqliteLibraryName")
+                // Safety net: never let JNativeHook extract into Contents/app (which breaks code signature).
+                jvmArgs("-Djnativehook.lib.path=/tmp")
+                jvmArgs("-Dapple.awt.application.appearance=system")
+                // Needed for reflective access to AWT peers to attach NSVisualEffectView on macOS.
+                jvmArgs("--add-opens=java.desktop/java.awt=ALL-UNNAMED")
+                jvmArgs("--add-opens=java.desktop/sun.lwawt=ALL-UNNAMED")
+                jvmArgs("--add-opens=java.desktop/sun.lwawt.macosx=ALL-UNNAMED")
+                jvmArgs("-Xdock:icon=src/main/resources/icon-light.icns")
+                jvmArgs("-Xdock:name=$distributionDockName")
+            }
         }
     }
 }
@@ -310,7 +314,7 @@ tasks.register<Test>("verifyMacReleaseShrinking") {
     group = "verification"
     description = "Verify the packaged macOS release classpath and construct its retained icons."
     dependsOn("testClasses", "createReleaseDistributable")
-    onlyIf { System.getProperty("os.name", "").lowercase().contains("mac") }
+    onlyIf { isMacHost }
     testClassesDirs = sourceSets.test.get().output.classesDirs
     classpath = sourceSets.test.get().runtimeClasspath
     useJUnitPlatform()
@@ -342,9 +346,7 @@ val syncReleaseAppRuntimeArtifacts by tasks.registering {
     description = "Sync the native speech bridge into the release app bundle."
     mustRunAfter("createReleaseDistributable")
 
-    onlyIf {
-        System.getProperty("os.name", "").lowercase().contains("mac")
-    }
+    onlyIf { isMacHost }
 
     doLast {
         val appBundle = releaseAppBundleDir.get().asFile
@@ -370,9 +372,7 @@ val patchReleaseRuntimeInfoPlist by tasks.registering {
     dependsOn(syncReleaseAppRuntimeArtifacts)
     mustRunAfter(syncReleaseAppRuntimeArtifacts)
 
-    onlyIf {
-        System.getProperty("os.name", "").lowercase().contains("mac")
-    }
+    onlyIf { isMacHost }
 
     doLast {
         val appBundle = releaseAppBundleDir.get().asFile
@@ -395,11 +395,7 @@ val resignReleaseAppForNotarization by tasks.registering {
     description = "Re-sign bundled native libraries in the release app before DMG packaging/notarization."
     dependsOn(patchReleaseRuntimeInfoPlist)
 
-    onlyIf {
-        macSigningEnabled.get() &&
-            macSigningIdentity != null &&
-            System.getProperty("os.name", "").lowercase().contains("mac")
-    }
+    onlyIf { isMacHost && macSigningEnabled.get() && macSigningIdentity != null }
 
     doLast {
         val identity = requireNotNull(macSigningIdentity) {
@@ -501,10 +497,7 @@ val adHocSignReleaseAppBundle by tasks.registering {
     dependsOn(patchReleaseRuntimeInfoPlist)
     mustRunAfter(patchReleaseRuntimeInfoPlist)
 
-    onlyIf {
-        !macSigningEnabled.get() &&
-            System.getProperty("os.name", "").lowercase().contains("mac")
-    }
+    onlyIf { isMacHost && !macSigningEnabled.get() }
 
     doLast {
         val appBundle = releaseAppBundleDir.get().asFile
