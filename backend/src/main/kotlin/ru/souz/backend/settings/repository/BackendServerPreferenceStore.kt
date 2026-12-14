@@ -1,6 +1,6 @@
 package ru.souz.backend.settings.repository
 
 interface BackendServerPreferenceStore {
-    /** One consistent snapshot, including legacy deployments with only some fields persisted. */
+    /** One complete server login or its rejection fingerprint. Empty until the first write. */
     var codexState: Map<String, String>
 }

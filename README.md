@@ -54,7 +54,7 @@ curl -X PATCH http://127.0.0.1:8080/v1/me/settings \
   -d '{"defaultModel":"gpt-5.2"}'
 ```
 
-For server-managed Codex OAuth, configure `CODEX_ACCESS_TOKEN`, `CODEX_REFRESH_TOKEN`, `CODEX_ACCOUNT_ID`, and `CODEX_EXPIRES_AT` (Unix epoch seconds) together, then select a Codex alias such as `gpt-5.5` through the settings API. Preserve the `postgres-data` volume and the same `SOUZ_MASTER_KEY` across container replacements so the backend can read rotated credentials. See the [single-process restriction for Codex OAuth](backend/docs/distributed-backend-boundary.md#invariant).
+For server-managed Codex OAuth, configure `CODEX_ACCESS_TOKEN`, `CODEX_REFRESH_TOKEN`, `CODEX_ACCOUNT_ID`, and `CODEX_EXPIRES_AT` (Unix epoch seconds) together, then select a Codex alias such as `gpt-5.5` through the settings API. Preserve the `postgres-data` volume across container replacements. Rotated Codex tokens are stored in plaintext in PostgreSQL. Restrict access to the database and its backups. See the [single-process restriction for Codex OAuth](backend/docs/distributed-backend-boundary.md#invariant).
 
 For custom endpoints and server-managed model aliases, see [named LLM connections](backend/docs/named-llm-connections.md).
 
