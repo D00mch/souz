@@ -20,8 +20,8 @@ type Channel = {
   resume(afterSeq:number):Promise<Ack> | undefined;
 };
 type Chat = {
-  events:ChatEvent[], cursor:number, webSearchEnabled?:boolean, ready?:Promise<Channel>,
-  timeout?:NodeJS.Timeout, retire?:()=>void,
+  owner:string, events:ChatEvent[], cursor:number, webSearchEnabled?:boolean, ready?:Promise<Channel>,
+  timeout?:NodeJS.Timeout, retire?:()=>void, revokeSearch?:()=>void,
 };
 type Tool = {
   summary:{toolCallId:string, name:string}, threadId:string, started:number,
@@ -31,6 +31,7 @@ type Tool = {
 export function souzChats(backend:string, verifyOwner:(owner:Owner, id:string)=>Promise<unknown>,
   connect:(url:string)=>Socket = url => new WebSocket(url)) {
   const chats = new Map<string, Chat>();
+  const searchDisabledOwners = new Set<string>();
   let closing = false;
   const endpoint = backend.replace(/^http/, "ws") + "/v1/ws?clientType=" + clientType;
   const keyFor = (tester:Owner, chatId:string) => JSON.stringify([tester.id, chatId]);
@@ -38,14 +39,14 @@ export function souzChats(backend:string, verifyOwner:(owner:Owner, id:string)=>
   async function open(tester:Owner, chatId:string, threadId?:string, webSearchEnabled?:boolean):Promise<Channel> {
     if (closing) throw new RequestError(503, "chat_socket_unavailable");
     const key = keyFor(tester, chatId);
-    const chat:Chat = chats.get(key) ?? {events:[], cursor:0};
+    const chat:Chat = chats.get(key) ?? {owner:tester.id, events:[], cursor:0};
     if (!chats.has(key)) {
       if (chats.size >= maxChats) throw new RequestError(503, "chat_capacity");
       chats.set(key, chat);
     }
     const setWebSearch = (id:string|undefined, allowed?:boolean) => {
       if (!id || allowed === undefined) return;
-      chat.webSearchEnabled = allowed;
+      chat.webSearchEnabled = allowed && !searchDisabledOwners.has(tester.id);
     };
     setWebSearch(threadId, webSearchEnabled);
     if (chat.ready) return chat.ready;
@@ -54,6 +55,10 @@ export function souzChats(backend:string, verifyOwner:(owner:Owner, id:string)=>
       resolve:(ack:Ack)=>void, reject:(reason:Error)=>void,
     }>();
     const toolResults = new Map<string, Tool>();
+    chat.revokeSearch = () => {
+      for (const call of toolResults.values())
+        if (call.summary.name === webSearchTool.name) call.controller.abort();
+    };
     let subscribed = false;
     let subscribing:Promise<Ack> | undefined;
     let disconnected = false;
@@ -195,7 +200,7 @@ export function souzChats(backend:string, verifyOwner:(owner:Owner, id:string)=>
         else if (name === demoTrainTool.name) result = runDemoTrainTool(args);
         else if (name === "orion.tools.list") {
           const available = webSearchAllowed && await activeStandConnections()
-            .then(({items}) => polzaSearchAvailable(items)).catch(() => false);
+            .then(({items}) => polzaSearchAvailable(items)).catch(() => false) && chat.webSearchEnabled === true;
           const tools = available ? [webSearchTool] : [];
           result = {status:"succeeded", result:{tools}};
         }
@@ -219,7 +224,7 @@ export function souzChats(backend:string, verifyOwner:(owner:Owner, id:string)=>
         const text = JSON.stringify({...frame, chatId});
         const request = pending.get(frame.requestId);
         if (request) {
-          if (request.text !== text || request.webSearch !== webSearch) throw new RequestError(409, "chat_request_conflict");
+          if (request.text !== text) throw new RequestError(409, "chat_request_conflict");
           return request.result;
         }
         if (pending.size >= maxCommands) throw new RequestError(503, "chat_capacity");
@@ -267,6 +272,18 @@ export function souzChats(backend:string, verifyOwner:(owner:Owner, id:string)=>
   }
 
   return {
+    setWebSearchEnabled(tester:Owner, enabled:boolean) {
+      if (enabled) searchDisabledOwners.delete(tester.id);
+      else {
+        // Revocation overrides stale browser polls and submissions still awaiting their ACK.
+        searchDisabledOwners.add(tester.id);
+        for (const chat of chats.values()) {
+          if (chat.owner !== tester.id) continue;
+          chat.webSearchEnabled = false;
+          chat.revokeSearch?.();
+        }
+      }
+    },
     close() {
       closing = true;
       for (const chat of chats.values()) {

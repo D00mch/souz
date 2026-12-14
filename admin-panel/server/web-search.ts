@@ -67,6 +67,7 @@ export async function searchWithPolza(query:unknown, signal:AbortSignal):Promise
       stream:false,
     };
     if (connection.disableThinking) body.thinking = {type:"disabled"};
+    signal.throwIfAborted();
     const response = await fetch(polzaBaseUrl + "/chat/completions", {
       method:"POST", headers:{Authorization:"Bearer " + apiKey, "Content-Type":"application/json"},
       body:JSON.stringify(body), redirect:"error", signal:AbortSignal.any([signal, AbortSignal.timeout(35_000)]),

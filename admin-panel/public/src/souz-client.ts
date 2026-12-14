@@ -72,6 +72,8 @@ let changingMcp = false;
 let savedTheme = document.documentElement.dataset.theme;
 let draftInterfaceLanguage = "";
 let savedPolzaSearch = preference("localStorage", polzaSearchKey) === "true";
+let changingPolzaSearch = false;
+let polzaSearchProblem = false;
 let pendingPreferences = false;
 settingsFooter.hidden = false;
 
@@ -148,13 +150,13 @@ function renderPolzaSearchSetting() {
   const active = panelWebSearchEnabled();
   const needsConnection = available === false;
   polzaSearchCard.dataset.state = needsConnection ? "connection-required" : active ? "active" : "inactive";
-  polzaSearchState.textContent = t(needsConnection ? "Connection required" : active ? "Active" : "Inactive");
-  polzaSearchAction.disabled = available !== true || changingKey || savingPreferences;
-  polzaSearchAction.textContent = t(active ? "Disconnect" : "Connect");
-  polzaSearchAction.classList.toggle("primary", !active);
-  polzaSearchWarning.hidden = !needsConnection;
+  polzaSearchState.textContent = t(changingPolzaSearch ? "Saving connection…" : needsConnection ? "Connection required" : active ? "Active" : "Inactive");
+  polzaSearchAction.disabled = changingPolzaSearch || (available !== true && !savedPolzaSearch) || changingKey || savingPreferences;
+  polzaSearchAction.textContent = t(savedPolzaSearch ? "Disconnect" : "Connect");
+  polzaSearchAction.classList.toggle("primary", !savedPolzaSearch);
+  polzaSearchWarning.hidden = !needsConnection && !polzaSearchProblem;
   if (!polzaSearchWarning.hidden) {
-    polzaSearchWarning.textContent = t(connections.enabled() === false
+    polzaSearchWarning.textContent = t(polzaSearchProblem ? "Could not save settings." : connections.enabled() === false
       ? "Ask the stand administrator to configure a Polza connection to activate web search."
       : "Activating this skill requires a Polza connection under Model → External connections.");
   }
@@ -719,11 +721,22 @@ window.addEventListener("storage", (event) => {
   if (!keepPreview) applyTheme(savedTheme);
   refreshSettingsFooter();
 });
-polzaSearchAction.onclick = () => {
+polzaSearchAction.onclick = async () => {
   if (polzaSearchAction.disabled) return;
-  savedPolzaSearch = !savedPolzaSearch;
-  remember("localStorage", polzaSearchKey, String(savedPolzaSearch));
+  const enabled = !savedPolzaSearch;
+  changingPolzaSearch = true;
+  polzaSearchProblem = false;
   renderPolzaSearchSetting();
+  try {
+    await api.webSearch(enabled);
+    savedPolzaSearch = enabled;
+    remember("localStorage", polzaSearchKey, String(enabled));
+  } catch {
+    polzaSearchProblem = true;
+  } finally {
+    changingPolzaSearch = false;
+    renderPolzaSearchSetting();
+  }
 };
 for (const event of ["input", "change"]) {
   settingsView.addEventListener(event, (e) => {

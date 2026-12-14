@@ -161,3 +161,23 @@ test("replayed transient events are deduplicated and idle polling backs off", as
   assert.equal(run.events.length, 1);
   assert.equal(run.pendingTurn!.pollDelay, 2000);
 });
+
+test("Disconnect removes a running turn's latched search preference from subsequent polls", async () => {
+  const run = running();
+  let enabled = true;
+  const polls:string[] = [];
+  const api = panelApi(async path => {
+    if (path.endsWith("/messages")) return {execution:{id:"thread"}};
+    polls.push(path);
+    return {items:[]};
+  });
+  const step = () => advanceLive(run, {api, recordStep() {}, scheduleStep() {}, archiveChat() {},
+    panelWebSearchEnabled:() => enabled, runName:() => "Chat"});
+  await step();
+  assert.match(polls[0], /webSearch=true/);
+  enabled = false;
+  run.pendingTurn!.nextStatusCheck = 0;
+  await step();
+  assert.doesNotMatch(polls[1], /webSearch=true/);
+  assert.equal(run.pendingTurn!.webSearch, false);
+});

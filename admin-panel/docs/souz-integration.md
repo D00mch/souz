@@ -8,6 +8,8 @@ The inspector combines durable events and execution usage from Souz with transie
 
 Web search authorization belongs to the connected panel chat and survives completion of its local turn. An opted-in chat can serve searches from other conversations of the same owner. Cross-channel tool calls use a correlation UUID in `threadId`; echo it in the result independently of the panel's local execution ID. An explicit disabled search preference blocks search and omits it from discovery.
 
+Disconnect revokes search across the selected owner's panel channels, including idle chats, and aborts pending search requests. The server keeps this revocation until an explicit Connect; stale polling preferences and delayed submission acknowledgements cannot authorize search. The browser confirms the server update before displaying the saved choice.
+
 ## Configuration readiness
 
 The Compose launcher waits up to 60 seconds for a new revision and 90 seconds for the last stable revision. A failed new revision triggers one fallback to the stable revision. The panel Compose override limits backend failure restarts to three.

@@ -103,6 +103,12 @@ async function api(request:IncomingMessage, url:URL, signal:AbortSignal) {
   const tester = testers.get(url.searchParams.get("owner") || defaultTester!.id);
   if (!tester) throw new RequestError(404, "unknown_tester");
   const read = (path:string, timeout?:number) => souz(tester, path, "GET", undefined, timeout, signal);
+  if (pathname === "/api/web-search" && method === "PATCH") {
+    const input = z.object({enabled:z.boolean()}).safeParse(await requestJson(request));
+    if (!input.success) throw new RequestError(400, "invalid_settings");
+    chatSockets.setWebSearchEnabled(tester, input.data.enabled);
+    return input.data;
+  }
   if (pathname === "/api/stand-connections/check" && method === "POST")
     return checkStandConnectionDraft(await requestJson(request), tester.id, signal);
   const standConnection = pathname.match(/^\/api\/stand-connections(?:\/([a-f0-9-]{36})(\/check)?)?$/);

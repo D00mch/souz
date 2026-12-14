@@ -72,6 +72,8 @@ export function panelApi(request:Request) {
     checkMcp:async (draft:{serverId:string, server:Settings["mcp"][string]}) =>
       z.object({status:z.string()}).parse(await request("mcp/check", "POST", draft)),
     connections:async () => connectionState.parse(await request("stand-connections")),
+    webSearch:async (enabled:boolean) =>
+      z.object({enabled:z.boolean()}).parse(await request("web-search", "PATCH", {enabled})),
     connection:async (suffix:string, method:"POST"|"PUT"|"DELETE", body?:ConnectionDraft) =>
       connectionResult.parse(await request("stand-connections" + suffix, method, body)),
     create:async (body:z.infer<typeof createChat>, signal:AbortSignal) =>

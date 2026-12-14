@@ -171,10 +171,9 @@ test("shutdown closes sockets, rejects pending work and blocks new connections",
   assert.equal(sockets.length, 1);
 });
 
-test("opted-in search serves cross-channel correlation IDs during and after a local turn", async t => {
-  const {sockets, chats} = mockChats(t);
-  await mkdir(connections);
-  await mkdir(secrets);
+async function configureSearch(t:TestContext) {
+  await mkdir(connections, {recursive:true});
+  await mkdir(secrets, {recursive:true});
   await writeFile(join(connections, "applied"), "base");
   const documents = [{url:"https://source.example.test/", title:"Fixture", text:"Synthetic search excerpt."}];
   let searches = 0;
@@ -196,7 +195,12 @@ test("opted-in search serves cross-channel correlation IDs during and after a lo
   assert.deepEqual(await saveStandConnection("POST", undefined, {...draft, receipt:checked.receipt}, tester.id), {saved:true});
   const state = await standConnectionState();
   await writeFile(join(connections, "applied"), state.desiredRevision!);
+  return {documents, searches:() => searches};
+}
 
+test("opted-in search serves cross-channel correlation IDs during and after a local turn", async t => {
+  const {sockets, chats} = mockChats(t);
+  const {documents, searches} = await configureSearch(t);
   const pending = chats.send(tester, chatId, submit, true);
   await tick();
   let [socket] = sockets;
@@ -227,11 +231,11 @@ test("opted-in search serves cross-channel correlation IDs during and after a lo
   socket.accept();
   await resumed;
   assert.equal((await invoke("reconnected", "web.search", "cross-channel-reconnected")).status, "succeeded");
-  assert.equal(searches, 4);
+  assert.equal(searches(), 4);
   await chats.resume(tester, chatId, 1, "t", false);
   assert.equal((await invoke("disabled", "web.search", "cross-channel-3")).error?.code, "client_tool_unavailable");
   assert.deepEqual((await invoke("disabled-discovery", "orion.tools.list", "cross-channel-4")).result, {tools:[]});
-  assert.equal(searches, 4);
+  assert.equal(searches(), 4);
 });
 
 test("search stays disabled by default and a rejected submission cannot authorize it", async t => {
@@ -255,3 +259,89 @@ test("search stays disabled by default and a rejected submission cannot authoriz
   await rejected;
   await invoke("after-rejection");
 });
+
+test("Disconnect revokes every owner channel despite stale polls, late ACKs and reconnects", async t => {
+  const {sockets, chats} = mockChats(t);
+  await configureSearch(t);
+  t.mock.method(globalThis, "fetch", () => assert.fail("Revoked search must not contact a provider."));
+  const owners = [tester, tester, {id:"another-owner"}];
+  for (const [index, owner] of owners.entries()) {
+    const pending = chats.send(owner, chatId + index, submit, true);
+    await tick();
+    // Leave one submit ACK in flight when Disconnect is applied.
+    if (index !== 1) sockets[index].receive({kind:"ack", chatId:chatId + index,
+      status:"accepted", requestId:submit.requestId, thread:{id:"t"}});
+    else {
+      chats.setWebSearchEnabled(tester, false);
+      const retry = chats.send(owner, chatId + index, submit, false);
+      await tick();
+      assert.equal(sockets[index].frames.length, 1);
+      sockets[index].receive({kind:"ack", chatId:chatId + index,
+        status:"accepted", requestId:submit.requestId, thread:{id:"t"}});
+      await retry;
+    }
+    await pending;
+  }
+  sockets[0].receive({kind:"event", chatId:chatId + 0, seq:1, threadId:"t", type:"thread.completed"});
+  const staleSubmit = chats.send(tester, chatId + 0, {...submit, requestId:"stale-submit"}, true);
+  await tick();
+  sockets[0].receive({kind:"ack", chatId:chatId + 0, status:"accepted", requestId:"stale-submit", thread:{id:"later"}});
+  await staleSubmit;
+  for (const [index, socket] of sockets.entries()) {
+    if (index < 2) await chats.resume(tester, chatId + index, 1, "t", true);
+    const invoke = async (id:string, name:string) => {
+      socket.receive({kind:"event", chatId:chatId + index, seq:null, threadId:"cross-channel",
+        type:"tool.call.started", payload:{toolCallId:id, name, arguments:{query:"Synthetic query"}}});
+      return socket.result(id);
+    };
+    assert.deepEqual((await invoke("discover", "orion.tools.list")).result,
+      {tools:index < 2 ? [] : [(await import("../server/web-search.ts")).webSearchTool]});
+    if (index < 2) assert.equal((await invoke("search", "web.search")).error?.code, "client_tool_unavailable");
+  }
+  sockets[0].close();
+  const resumed = chats.resume(tester, chatId + 0, 1, "t", true);
+  await tick();
+  const reconnected = sockets.at(-1)!;
+  reconnected.receive({kind:"ack", chatId:chatId + 0, status:"accepted", requestId:reconnected.frames[0].requestId});
+  await resumed;
+  reconnected.receive({kind:"event", chatId:chatId + 0, seq:null, threadId:"cross-channel",
+    type:"tool.call.started", payload:{toolCallId:"reconnected", name:"web.search", arguments:{query:"Synthetic query"}}});
+  assert.equal((await reconnected.result("reconnected")).error?.code, "client_tool_unavailable");
+  // Only an explicit Connect can allow a later opt-in.
+  chats.setWebSearchEnabled(tester, true);
+  await chats.resume(tester, chatId + 0, 1, "t", true);
+  reconnected.receive({kind:"event", chatId:chatId + 0, seq:null, threadId:"cross-channel",
+    type:"tool.call.started", payload:{toolCallId:"enabled", name:"orion.tools.list"}});
+  assert.deepEqual((await reconnected.result("enabled")).result,
+    {tools:[(await import("../server/web-search.ts")).webSearchTool]});
+});
+
+for (const stage of ["preparing", "fetching"] as const) {
+  test("Disconnect aborts search while " + stage + " without starting another provider request", async t => {
+    const {sockets, chats} = mockChats(t);
+    await configureSearch(t);
+    const started = chats.send(tester, chatId, submit, true);
+    await tick();
+    const [socket] = sockets;
+    socket.accept();
+    await started;
+    const fetching = Promise.withResolvers<AbortSignal>();
+    let requests = 0;
+    t.mock.method(globalThis, "fetch", (_url:string, {signal}:RequestInit) => {
+      requests++;
+      fetching.resolve(signal!);
+      return new Promise<Response>((_, reject) => signal!.addEventListener("abort", () => reject(signal!.reason), {once:true}));
+    });
+    socket.receive({kind:"event", seq:null, threadId:"cross-channel", type:"tool.call.started",
+      payload:{toolCallId:"search", name:"web.search", arguments:{query:"Synthetic query"}}});
+    const signal = stage === "fetching" ? await fetching.promise : undefined;
+    chats.setWebSearchEnabled(tester, false);
+    assert.equal((await socket.result("search")).status, "failed");
+    assert.equal(requests, stage === "fetching" ? 1 : 0);
+    if (signal) assert.equal(signal.aborted, true);
+    socket.receive({kind:"event", seq:null, threadId:"another-channel", type:"tool.call.started",
+      payload:{toolCallId:"later", name:"web.search", arguments:{query:"Synthetic query"}}});
+    assert.equal((await socket.result("later")).error?.code, "client_tool_unavailable");
+    assert.equal(requests, stage === "fetching" ? 1 : 0);
+  });
+}
