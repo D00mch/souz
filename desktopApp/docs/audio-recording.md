@@ -4,6 +4,8 @@
 ambient streaming (`ActiveRecorderPcmAudioFrameSource`). Its blocking Java Sound
 capture job can survive stop/start cycles on the prepared line.
 
+Windows push-to-talk holds Ctrl+Left Alt+Space. The native listener releases the gesture when Space, Ctrl or left Alt is released. It ignores ordinary Space and AltGr. The voice controller processes hold and release in order. Right Option remains the macOS shortcut.
+
 Lifecycle transitions use `stateMutex`. The current session channel is published
 through `MutableStateFlow`; each completed frame reads its thread-safe snapshot
 before `trySend`. Do not cache that destination across reads or hold the lifecycle

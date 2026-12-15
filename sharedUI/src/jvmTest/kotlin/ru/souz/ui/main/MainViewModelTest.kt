@@ -39,6 +39,7 @@ import ru.souz.agent.state.AgentContext
 import ru.souz.agent.state.AgentSettings
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
+import org.junit.jupiter.params.provider.ValueSource
 import org.kodein.di.DI
 import org.kodein.di.bind
 import org.kodein.di.bindSingleton
@@ -55,6 +56,7 @@ import souz.sharedui.generated.resources.onboarding_input_permission_request
 import souz.sharedui.generated.resources.voice_error_local_macos_audio_too_long
 import souz.sharedui.generated.resources.voice_error_local_macos_unavailable
 import souz.sharedui.generated.resources.voice_error_tool_review_pending
+import souz.sharedui.generated.resources.voice_shortcut_option
 import souz.sharedui.generated.resources.voice_status_processing_input
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.getStringArray
@@ -422,8 +424,11 @@ class MainViewModelTest {
         }
     }
 
-    @Test
-    fun `active run voice continuation bypasses review without cancellation`() = runTest(mainDispatcher) {
+    @ParameterizedTest(name = "active run voice continuation with hotkey={0}")
+    @ValueSource(booleans = [false, true])
+    fun `active run voice continuation bypasses review without cancellation`(
+        hotkey: Boolean,
+    ) = runTest(mainDispatcher) {
         val response = CompletableDeferred<String>()
         val recognizedTexts = ArrayDeque(
             listOf("initial voice request", "voice continuation", "rejected continuation"),
@@ -431,6 +436,7 @@ class MainViewModelTest {
         var cancellationCalls = 0
         val harness = createHarness(
             activeAgentId = AgentId.SKILLS_GRAPH,
+            nativeVoiceHotkeyEnabled = hotkey,
             executeBehavior = { response.await() },
             submitActiveRunBehavior = { it != "rejected continuation" },
             onCancelActiveJob = { cancellationCalls += 1 },
@@ -441,12 +447,16 @@ class MainViewModelTest {
 
         try {
             val viewModel = harness.viewModel
+            fun setMicPressed(pressed: Boolean) {
+                if (hotkey) harness.pressVoiceHotkey(pressed)
+                else viewModel.send(if (pressed) MainEvent.StartListening else MainEvent.StopListening)
+            }
             runCurrent()
 
             prepareAudioCapture(viewModel, byteArrayOf(1, 2, 3))
-            viewModel.send(MainEvent.StartListening)
+            setMicPressed(true)
             awaitState(viewModel) { it.isListening }
-            viewModel.send(MainEvent.StopListening)
+            setMicPressed(false)
 
             awaitState(viewModel) { state ->
                 state.isProcessing && state.chatMessages.any { it.isUser && it.text == "initial voice request" }
@@ -455,12 +465,12 @@ class MainViewModelTest {
             val cancellationsBeforeCapture = cancellationCalls
 
             prepareAudioCapture(viewModel, byteArrayOf(4, 5, 6))
-            viewModel.send(MainEvent.StartListening)
+            setMicPressed(true)
             val captureState = awaitState(viewModel) { it.isListening }
             assertTrue(captureState.isProcessing)
             assertEquals(cancellationsBeforeCapture, cancellationCalls)
 
-            viewModel.send(MainEvent.StopListening)
+            setMicPressed(false)
             val continuedState = awaitState(viewModel) { state ->
                 state.chatMessages.any { it.isUser && it.text == "voice continuation" }
             }
@@ -724,6 +734,31 @@ class MainViewModelTest {
         } finally {
             harness.clear()
         }
+    }
+
+    @Test
+    fun `a second hold cannot hide a release and closing discards the active recording`() = runTest(mainDispatcher) {
+        val harness = createHarness(nativeVoiceHotkeyEnabled = true)
+        val recorder = testAudioRecorder(harness.viewModel)
+        try {
+            runCurrent()
+            recorder.emitOnStop(byteArrayOf(1, 2, 3))
+            harness.pressVoiceHotkey(true)
+            runCurrent()
+            assertEquals(UiAudioRecordingState.Recording, recorder.recordingState.value)
+
+            harness.pressVoiceHotkey(false)
+            harness.pressVoiceHotkey(true)
+            runCurrent()
+            assertEquals(UiAudioRecordingState.Idle, recorder.recordingState.value)
+            advanceTimeBy(301)
+            runCurrent()
+            assertEquals(2, recorder.startCalls)
+        } finally {
+            harness.clear()
+        }
+        runCurrent()
+        assertEquals(UiAudioRecordingState.Idle, recorder.recordingState.value)
     }
 
     @Test
@@ -1112,11 +1147,13 @@ class MainViewModelTest {
 
     @Test
     fun `onboarding shows welcome text and marks onboarding as completed`() = runTest(mainDispatcher) {
+        val expectedOnboardingText = "Welcome! Hold Right Option"
+        coEvery { getString(Res.string.voice_shortcut_option) } returns "Right Option"
+        coEvery { getString(Res.string.onboarding_display_text, "Right Option") } returns expectedOnboardingText
         val harness = createHarness(needsOnboarding = true)
 
         try {
             val viewModel = harness.viewModel
-            val expectedOnboardingText = getString(Res.string.onboarding_display_text)
 
             val onboardingState = awaitState(viewModel) { state ->
                 state.chatMessages.any { !it.isUser && it.text == expectedOnboardingText }
@@ -1888,6 +1925,7 @@ class MainViewModelTest {
         val audioRecorder = TestAudioRecorder()
         val desktopPermissionService = mockk<PermissionPromptService>(relaxed = true) {
             every { supportsInputMonitoringPermission } returns true
+            every { voiceInputShortcutLabel } returns null
         }
         var voiceHotkeyCallback: ((Boolean) -> Unit)? = null
         every { desktopPermissionService.isSandboxed } returns false

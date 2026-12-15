@@ -146,6 +146,7 @@ internal fun ChatInputWithQuickSettings(
     onStopSpeaking: () -> Unit,
     enabled: Boolean,
     isSandboxed: Boolean,
+    voiceInputShortcutLabel: String?,
     focusRequester: FocusRequester,
     selectedModel: String,
     availableModelAliases: List<String>,
@@ -334,6 +335,7 @@ internal fun ChatInputWithQuickSettings(
                         onPressEnd = onStopListening,
                         onStopSpeaking = onStopSpeaking,
                         isSandboxed = isSandboxed,
+                        voiceInputShortcutLabel = voiceInputShortcutLabel,
                     )
 
                     if (!isProcessing || allowActiveRunInput) {
@@ -715,6 +717,7 @@ private fun VoiceToggleButton(
     onPressEnd: () -> Unit,
     onStopSpeaking: () -> Unit,
     isSandboxed: Boolean,
+    voiceInputShortcutLabel: String?,
 ) {
     val isSpeaking = speakingMessageId != null
     val canInteract = enabled || isSpeaking
@@ -777,7 +780,10 @@ private fun VoiceToggleButton(
         isSpeaking -> stringResource(Res.string.tooltip_stop_speech)
         disabledReason != null -> disabledReason
         isSandboxed -> stringResource(Res.string.tooltip_hold_mic_button)
-        else -> stringResource(Res.string.tooltip_hold_option)
+        else -> stringResource(
+            Res.string.tooltip_hold_shortcut,
+            voiceInputShortcutLabel ?: stringResource(Res.string.voice_shortcut_option),
+        )
     }
 
     Box(modifier = Modifier.size(VoiceButtonSize)) {

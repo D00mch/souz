@@ -21,6 +21,7 @@ interface PermissionPromptService {
     val isSandboxed: Boolean
     val isHeadless: Boolean
     val supportsInputMonitoringPermission: Boolean
+    val voiceInputShortcutLabel: String? get() = null
 
     fun requestInputMonitoringAccessPromptIfNeeded()
     fun registerNativeHook(): Boolean
