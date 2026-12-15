@@ -44,7 +44,7 @@ Both profile types accept `timeoutMs` from 1 to 300000 milliseconds per model re
 
 List distinct named models or built-in Codex selectors in dispatch order. For example, `CodexGpt61Sol` and `gpt-6.1-sol` identify the same stage. Routing and subagents can select a cascade. Execution records retain its public name and primary provider.
 
-Only an explicit cascade can switch providers. Each stage uses its own [retry budget](execution-openapi-and-events.md#safe-change-guidance). After retries, connection errors, HTTP 5xx, 401–403, 408, 429 and explicit `model_not_found` errors can advance to the next stage. Cancellation and the first published stream result prevent any switch. [Direct vision](images.md#model-input) uses only the primary stage. Dedicated vision observations can travel through a text cascade.
+Only an explicit cascade can switch providers. Each stage uses its own [retry budget](execution-openapi-and-events.md#safe-change-guidance). After retries, connection errors, HTTP 5xx, 401–403, 408, 429 and explicit `model_not_found` errors can advance to the next stage. Cancellation and the first published stream result prevent any switch. Pixels can advance only within the cascade selected by `SOUZ_ATTACHMENTS_VISION_MODEL`. Text cascades reuse its observations across retries and fallbacks. [Image routing](images.md#model-input)
 
 ## Context and output limits
 

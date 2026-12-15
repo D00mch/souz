@@ -134,7 +134,7 @@ import ru.souz.tool.web.internal.WebResearchClient
 import ru.souz.backend.attachments.ImageGeneration
 import ru.souz.backend.client.ClientImages
 import ru.souz.backend.llm.ImageModelRoute
-import ru.souz.backend.llm.validateVisionModel
+import ru.souz.backend.llm.resolveVisionRoute
 
 internal object BackendDiTags {
     const val LOG_OBJECT_MAPPER = "backendLogObjectMapper"
@@ -567,7 +567,7 @@ fun backendDiModule(
     bindSingleton {
         // Validate image selection before constructing HTTP dependencies or accepting text turns.
         instance<ImageModelRoute>()
-        validateVisionModel(appConfig.visionModel, instance())
+        instance<NamedLlmConfig>().resolveVisionRoute(appConfig.visionModel)
         val featureFlags = instance<BackendFeatureFlags>()
         val settingsResolver = instance<EffectiveSettingsResolver>()
         val userRepository = instance<UserRepository>()

@@ -39,7 +39,6 @@ import ru.souz.llms.anthropic.AnthropicChatAPI
 import ru.souz.llms.codex.CodexChatAPI
 import ru.souz.llms.codex.CodexOAuthService
 import ru.souz.llms.exceedsContextBudget
-import ru.souz.llms.findLLMModel
 import ru.souz.llms.http.ProviderHttpClients
 import ru.souz.llms.openai.OpenAICompatibleChatAPI
 import ru.souz.llms.resolveChatModel
@@ -64,7 +63,7 @@ internal class BackendExecutionLlmChatApi(
     private val llmConfig: NamedLlmConfig = NamedLlmConfig(),
     private val failureMemory: ModelFailureMemory = ModelFailureMemory(),
     private val attachmentStorage: AttachmentStorage? = null,
-    private val visionModel: String? = null,
+    visionModel: String? = null,
     private val voiceInput: VoiceAttachmentInput? = null,
 ) : LLMChatAPI, ChatInputPreparation {
     private val providerStateMutex = Mutex()
@@ -74,14 +73,10 @@ internal class BackendExecutionLlmChatApi(
     private val usageMutex = Mutex()
     private var usage = initialUsage
 
-    // Vision has its own model and retries, but shares this execution's credentials, usage and hook budget.
-    // Never send its pixels to the main conversation's text-model fallbacks.
+    private val visionRoute = llmConfig.resolveVisionRoute(visionModel)
+
     val visionGateway = VisionGateway { input ->
-        val route = when (visionModel) {
-            null -> currentRoute()
-            in llmConfig.selections -> llmConfig.selections.getValue(visionModel).first()
-            else -> requireNotNull(findLLMModel(visionModel)).let { RoutedModel(it.alias, it.provider) }
-        }
+        val route = visionRoute ?: currentRoute()
         check(route.provider.supportsImageInput()) { "Image understanding is unavailable for ${route.provider}" }
         val response = message(LLMRequest.Chat(
             model = route.model,
@@ -111,16 +106,18 @@ internal class BackendExecutionLlmChatApi(
             callProvider(LlmProvider.OPENAI, request, summaryApi(), streaming)?.let { emit(it) }
             return@flow
         }
-        val stages = chatRoutes(body) { reason ->
+        val route = chatRoute(body) { reason ->
             emit(LLMResponse.Chat.Error(-1, "Unsupported backend chat model: $reason."))
             return@flow
         }
+        val stages = llmConfig.selections[route.model] ?: listOf(route)
         val primary = stages.first()
+        val directVision = route == visionRoute || route in llmConfig.selections[visionRoute?.model].orEmpty()
         val prepared = body.copy(provider = primary.provider).withAttachmentImages(
-            userId, attachmentStorage, visionGateway.takeIf { visionModel != null }, settingsProvider.contextSize,
+            userId, attachmentStorage, visionGateway.takeIf { visionRoute != null && !directVision }, settingsProvider.contextSize,
         )
-        // Only text (including dedicated vision observations) may move between providers.
-        val cascade = stages.size > 1 && prepared.messages.none { !it.attachments.isNullOrEmpty() }
+        // Only the operator-selected vision cascade may forward pixels to its fallbacks.
+        val cascade = stages.size > 1 && (directVision || prepared.messages.none { !it.attachments.isNullOrEmpty() })
         val candidates = if (cascade) {
             stages.asSequence().filter(failureMemory::shouldTry).ifEmpty { sequenceOf(primary) }
         } else sequenceOf(primary)
@@ -206,7 +203,7 @@ internal class BackendExecutionLlmChatApi(
         return llmConfig.selections[id]?.first() ?: RoutedModel(id, model.provider)
     }
 
-    private inline fun chatRoutes(body: LLMRequest.Chat, reject: (String) -> Nothing): List<RoutedModel> {
+    private inline fun chatRoute(body: LLMRequest.Chat, reject: (String) -> Nothing): RoutedModel {
         val provider = body.provider
         if (provider != null && provider !in BackendLlmSupport.chatProviders) reject("provider $provider is unsupported")
         val selection = if (provider == LlmProvider.OPENAI && body.model == LLMModel.OpenAICompatibleCustom.alias) {
@@ -216,13 +213,13 @@ internal class BackendExecutionLlmChatApi(
             if (provider != null && provider != LlmProvider.OPENAI && provider != stages.first().provider) {
                 reject("provider $provider does not match $selection")
             }
-            return stages
+            return RoutedModel(selection, stages.first().provider)
         }
-        if (provider != null) return listOf(RoutedModel(selection, provider))
+        if (provider != null) return RoutedModel(selection, provider)
         val resolved = resolveChatModel(selection, BackendLlmSupport.chatProviders, settingsProvider.gigaModel)
         if (resolved !is ModelResolution.Resolved) reject(resolved.description())
         val id = settingsProvider.executionModelId(resolved.value)
-        return llmConfig.selections[id] ?: listOf(RoutedModel(id, resolved.value.provider))
+        return RoutedModel(id, llmConfig.selections[id]?.first()?.provider ?: resolved.value.provider)
     }
 
     private suspend fun apiFor(route: RoutedModel) = apiFor(route.provider, llmConfig.models[route.model])

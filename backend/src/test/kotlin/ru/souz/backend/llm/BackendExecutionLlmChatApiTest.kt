@@ -209,19 +209,21 @@ class BackendExecutionLlmChatApiTest {
         val input = chat("text-chain").copy(provider = LlmProvider.OPENAI, messages = listOf(
             LLMRequest.Message(LLMMessageRole.user, "compare these screenshots", files = files),
         ))
-        var visionCalls = 0
+        val pixelCalls = mutableListOf<String>()
         var mainCalls = 0
-        var visionFail = false
+        var cancelVision = false
         val models = NamedLlmConfig(listOf("text", "vision", "backup").associateWith {
             NamedLlmModel.OpenAI("upstream-$it", "https://$it.test/v1", "$it-key")
-        }, cascades = mapOf("text-chain" to listOf("text", "backup")))
-        facadeFixture(llmConfig = models, attachmentStorage = storage, visionModel = "vision",
+        }, cascades = mapOf("text-chain" to listOf("text", "backup"), "vision-chain" to listOf("text", "vision")))
+        facadeFixture(llmConfig = models, attachmentStorage = storage, visionModel = "vision-chain",
+            failureMemory = ModelFailureMemory(threshold = 100),
             retryPolicy = BackendProviderRetryPolicy(max429Retries = 1),
             providerApiOverride = { StubChatApi(message = { request ->
-                if (request.model == "upstream-vision") {
-                    visionCalls++
-                    assertEquals(2, request.messages.sumOf { it.attachments.orEmpty().size })
-                    if (visionFail) LLMResponse.Chat.Error(503, "no vision") else
+                if (!request.messages.last().attachments.isNullOrEmpty()) {
+                    pixelCalls += request.model
+                    assertEquals(2, request.messages.last().attachments!!.size)
+                    if (cancelVision) throw CancellationException("stop vision")
+                    if (request.model == "upstream-text") LLMResponse.Chat.Error(502, "unavailable") else
                         ok(request.model).copy(choices = listOf(LLMResponse.Choice(
                             LLMResponse.Message("TWO_SCREENS", LLMMessageRole.assistant, functionsStateId = null), 0, null,
                         )))
@@ -239,16 +241,22 @@ class BackendExecutionLlmChatApiTest {
             }) },
         ).use { fixture ->
             assertEquals("upstream-backup", assertIs<LLMResponse.Chat.Ok>(fixture.api.message(input)).model)
-            assertEquals(1, visionCalls, "Text retries and fallback reuse the analysis")
+            val visionAttempts = listOf("upstream-text", "upstream-vision")
+            assertEquals(visionAttempts, pixelCalls, "Text retries and fallback reuse the analysis")
             fixture.api.messageStream(input).toList()
-            assertEquals(2, visionCalls)
+            assertEquals(visionAttempts + visionAttempts, pixelCalls)
             assertEquals(files, input.messages.single().files)
             assertTrue(input.messages.single().attachments.isNullOrEmpty(), "Input projection must not mutate history")
-            visionFail = true
-            assertFailsWith<IllegalStateException> {
-                fixture.api.visionGateway.analyze(VisionInput(List(2) { ImageSource.read(pixels) }, "compare"))
+            for ((selection, expected) in mapOf("vision-chain" to visionAttempts, "vision" to listOf("upstream-vision"))) {
+                pixelCalls.clear()
+                val direct = assertIs<LLMResponse.Chat.Ok>(fixture.api.message(input.copy(model = selection)))
+                assertEquals("TWO_SCREENS", direct.choices.single().message.content)
+                assertEquals(expected, pixelCalls)
             }
-            assertEquals(3, visionCalls, "The explicit vision route receives images directly without text fallback")
+            pixelCalls.clear()
+            cancelVision = true
+            assertFailsWith<CancellationException> { fixture.api.message(input) }
+            assertEquals(listOf("upstream-text"), pixelCalls)
         }
     }
 
