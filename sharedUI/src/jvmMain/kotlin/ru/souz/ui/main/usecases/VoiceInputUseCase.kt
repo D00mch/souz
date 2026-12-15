@@ -78,7 +78,9 @@ class VoiceInputUseCase(
                     if (release.isCompleted) return@collect
                     startRecordingInternal(scope, voiceInputStartBlocker)
                     release.await()
-                    stopRecording()?.let { onRecognizedInput(it) }
+                    stopRecording()?.let { input ->
+                        scope.launch { onRecognizedInput(input) }
+                    }
                 }
             }
             permissionPromptService.registerVoiceInputHotkey(

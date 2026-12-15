@@ -39,6 +39,7 @@ import ru.souz.agent.state.AgentContext
 import ru.souz.agent.state.AgentSettings
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
+import org.junit.jupiter.params.provider.ValueSource
 import org.kodein.di.DI
 import org.kodein.di.bind
 import org.kodein.di.bindSingleton
@@ -423,8 +424,11 @@ class MainViewModelTest {
         }
     }
 
-    @Test
-    fun `active run voice continuation bypasses review without cancellation`() = runTest(mainDispatcher) {
+    @ParameterizedTest(name = "active run voice continuation with hotkey={0}")
+    @ValueSource(booleans = [false, true])
+    fun `active run voice continuation bypasses review without cancellation`(
+        hotkey: Boolean,
+    ) = runTest(mainDispatcher) {
         val response = CompletableDeferred<String>()
         val recognizedTexts = ArrayDeque(
             listOf("initial voice request", "voice continuation", "rejected continuation"),
@@ -432,6 +436,7 @@ class MainViewModelTest {
         var cancellationCalls = 0
         val harness = createHarness(
             activeAgentId = AgentId.SKILLS_GRAPH,
+            nativeVoiceHotkeyEnabled = hotkey,
             executeBehavior = { response.await() },
             submitActiveRunBehavior = { it != "rejected continuation" },
             onCancelActiveJob = { cancellationCalls += 1 },
@@ -442,12 +447,16 @@ class MainViewModelTest {
 
         try {
             val viewModel = harness.viewModel
+            fun setMicPressed(pressed: Boolean) {
+                if (hotkey) harness.pressVoiceHotkey(pressed)
+                else viewModel.send(if (pressed) MainEvent.StartListening else MainEvent.StopListening)
+            }
             runCurrent()
 
             prepareAudioCapture(viewModel, byteArrayOf(1, 2, 3))
-            viewModel.send(MainEvent.StartListening)
+            setMicPressed(true)
             awaitState(viewModel) { it.isListening }
-            viewModel.send(MainEvent.StopListening)
+            setMicPressed(false)
 
             awaitState(viewModel) { state ->
                 state.isProcessing && state.chatMessages.any { it.isUser && it.text == "initial voice request" }
@@ -456,12 +465,12 @@ class MainViewModelTest {
             val cancellationsBeforeCapture = cancellationCalls
 
             prepareAudioCapture(viewModel, byteArrayOf(4, 5, 6))
-            viewModel.send(MainEvent.StartListening)
+            setMicPressed(true)
             val captureState = awaitState(viewModel) { it.isListening }
             assertTrue(captureState.isProcessing)
             assertEquals(cancellationsBeforeCapture, cancellationCalls)
 
-            viewModel.send(MainEvent.StopListening)
+            setMicPressed(false)
             val continuedState = awaitState(viewModel) { state ->
                 state.chatMessages.any { it.isUser && it.text == "voice continuation" }
             }
@@ -1138,11 +1147,13 @@ class MainViewModelTest {
 
     @Test
     fun `onboarding shows welcome text and marks onboarding as completed`() = runTest(mainDispatcher) {
+        val expectedOnboardingText = "Welcome! Hold Right Option"
+        coEvery { getString(Res.string.voice_shortcut_option) } returns "Right Option"
+        coEvery { getString(Res.string.onboarding_display_text, "Right Option") } returns expectedOnboardingText
         val harness = createHarness(needsOnboarding = true)
 
         try {
             val viewModel = harness.viewModel
-            val expectedOnboardingText = getString(Res.string.onboarding_display_text, getString(Res.string.voice_shortcut_option))
 
             val onboardingState = awaitState(viewModel) { state ->
                 state.chatMessages.any { !it.isUser && it.text == expectedOnboardingText }
