@@ -51,7 +51,7 @@ class BackendChannelToolsTest {
                 sync.connected(target)
                 coVerify(exactly = 1) { chats.clientToolReceivers(target.userId, listOf(target.id), PERSONALITY_SYNC_COMMAND) }
                 coVerify(exactly = 1) { chats.clientToolReceivers(any(), any(), any()) }
-                coVerify(exactly = 0) { chats.clientToolCatalogues(any(), any(), any()) }
+                coVerify(exactly = 0) { chats.clientToolCatalogues(any(), any()) }
             } finally {
                 peer.close()
                 subscriber.close()
@@ -218,7 +218,7 @@ class BackendChannelToolsTest {
             coEvery { get(target.userId, target.id) } returns target
             val channel = ClientToolChannel(target.id, target.clientType, false)
             val tool = ClientToolDefinition("orion.call", "Control device", ru.souz.llms.LLMRequest.Parameters("object"))
-            coEvery { clientToolCatalogues(target.userId, listOf(target.id), any()) } returns listOf(ClientToolCatalogue(channel, listOf(tool)))
+            coEvery { clientToolCatalogues(target.userId, listOf(target.id)) } returns listOf(ClientToolCatalogue(channel, listOf(tool)))
         }
         val bus = AgentEventBus()
         val events = AgentEventService(chats, mockk(), bus)
