@@ -2,6 +2,7 @@ package ru.souz.ui.main.usecases
 
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.collect
@@ -17,6 +18,7 @@ import ru.souz.tool.SelectionApprovalCandidate
 import ru.souz.tool.SelectionApprovalRequest
 import ru.souz.tool.SelectionApprovalSource
 import ru.souz.tool.ToolPermissionBroker
+import ru.souz.ui.host.PermissionPromptService
 import ru.souz.ui.main.MainState
 import ru.souz.ui.main.SelectionDialogData
 import kotlin.test.Test
@@ -77,7 +79,23 @@ class PermissionsUseCaseTest {
         assertEquals(listOf("chat", "next"), fixture.dialogs.filterNotNull().map { it.message })
     }
 
-    private fun TestScope.fixture(): Fixture {
+    @Test
+    fun `hosts without input monitoring prompts still attempt hook registration without starting a watcher`() = runTest {
+        val service = mockk<PermissionPromptService> {
+            every { isSandboxed } returns false
+            every { isHeadless } returns false
+            every { supportsInputMonitoringPermission } returns false
+            every { registerNativeHook() } returns false
+        }
+        val fixture = fixture(service)
+        assertFalse(fixture.useCase.registerNativeHook())
+        verify(exactly = 1) { service.registerNativeHook() }
+        fixture.useCase.handleMissingInputMonitoringPermission(backgroundScope)
+        runCurrent()
+        assertEquals(MainState().statusMessage, fixture.state.statusMessage)
+    }
+
+    private fun TestScope.fixture(service: PermissionPromptService = mockk()): Fixture {
         val chats = Source("chats")
         val contacts = Source("contacts")
         val useCase = PermissionsUseCase(
@@ -85,7 +103,7 @@ class PermissionsUseCaseTest {
             toolPermissionBroker = mockk<ToolPermissionBroker> { every { requests } returns emptyFlow() },
             selectionApprovalSources = setOf(chats, contacts),
             speechUseCase = mockk(),
-            permissionPromptService = mockk(),
+            permissionPromptService = service,
         )
         val fixture = Fixture(useCase, chats, contacts)
         backgroundScope.launch {

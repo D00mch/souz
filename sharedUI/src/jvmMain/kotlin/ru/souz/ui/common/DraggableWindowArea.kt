@@ -10,14 +10,13 @@ fun DraggableWindowArea(
 ) {
     val windowScope = LocalWindowScope.current
     
-    if (windowScope != null) {
+    if (windowScope != null && (windowScope.window as? java.awt.Frame)?.isUndecorated != false) {
         with(windowScope) {
             WindowDraggableArea {
                 content()
             }
         }
     } else {
-        // Fallback if no WindowScope available
         content()
     }
 }

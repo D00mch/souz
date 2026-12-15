@@ -7,11 +7,14 @@ import ru.souz.ui.host.PermissionPromptService
 import ru.souz.ui.host.VoiceInputHotkeyRegistration
 import java.awt.GraphicsEnvironment
 
-class MacDesktopPermissionService : PermissionPromptService {
-    private val l = LoggerFactory.getLogger(MacDesktopPermissionService::class.java)
+class DesktopPermissionService : PermissionPromptService {
+    private val l = LoggerFactory.getLogger(DesktopPermissionService::class.java)
 
     override val isSandboxed: Boolean
         get() = MacAppEnvironment.isSandboxed
+
+    override val supportsInputMonitoringPermission: Boolean
+        get() = MacAppEnvironment.isMac
 
     override val isHeadless: Boolean
         get() = GraphicsEnvironment.isHeadless()

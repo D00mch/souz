@@ -72,7 +72,7 @@ import ru.souz.ui.settings.SupportLogSender
 import ru.souz.service.observability.DesktopStructuredLogger
 import ru.souz.service.observability.StructuredLoggingAgentTelemetry
 import ru.souz.service.permissions.MacAppEnvironment
-import ru.souz.service.permissions.MacDesktopPermissionService
+import ru.souz.service.permissions.DesktopPermissionService
 import ru.souz.service.telegram.TelegramService
 import ru.souz.service.telegram.TelegramBotController
 import ru.souz.tool.*
@@ -174,7 +174,7 @@ val mainDiModule = DI.Module(DiTags.MODULE_MAIN) {
     bindSingleton { InMemoryAudioRecorder(instance()) }
     bindSingleton<UiAudioRecorder>(overrides = true) { instance<InMemoryAudioRecorder>() }
     bindSingleton<PcmAudioFrameSource> { ActiveRecorderPcmAudioFrameSource(instance()) }
-    bindSingleton<PermissionPromptService>(overrides = true) { MacDesktopPermissionService() }
+    bindSingleton<PermissionPromptService>(overrides = true) { DesktopPermissionService() }
 
     // DB
     bindSingleton<CoroutineScope> {
