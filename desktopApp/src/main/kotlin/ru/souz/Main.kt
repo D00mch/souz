@@ -125,8 +125,9 @@ fun main() {
                 println("Failed to set dock icon: ${e.message}")
             }
 
-            val maxWindowWidthPx = 896
-            val maxWindowHeightPx = 700
+            val nativeWindowsFrame = remember { System.getProperty("os.name").startsWith("Windows", ignoreCase = true) }
+            val maxWindowWidthPx = if (nativeWindowsFrame) Int.MAX_VALUE else 896
+            val maxWindowHeightPx = if (nativeWindowsFrame) Int.MAX_VALUE else 700
             val initialWidth = settingsProvider.initialWindowWidthDp
                 .coerceIn(MAIN_WINDOW_MIN_WIDTH_PX, maxWindowWidthPx)
                 .dp
@@ -139,7 +140,6 @@ fun main() {
                 height = initialHeight,
                 position = WindowPosition.Aligned(Alignment.BottomEnd)
             )
-            val nativeWindowsFrame = remember { System.getProperty("os.name").startsWith("Windows", ignoreCase = true) }
             val windowController = rememberDockWindowController(windowState, enabled = isMacOs)
             val onWindowClose = if (isMacOs) windowController::hideWindow else ::exitApplication
 
