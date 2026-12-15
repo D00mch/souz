@@ -1,5 +1,6 @@
 package ru.souz.backend.llm
 
+import ru.souz.agent.spi.RoutedModel
 import ru.souz.backend.common.BackendConfigurationException
 import ru.souz.backend.config.NamedLlmConfig
 import ru.souz.backend.config.NamedLlmModel
@@ -17,15 +18,19 @@ import ru.souz.llms.runtime.ImageGenerationGateway
 import ru.souz.llms.runtime.supportsImageInput
 
 /** The operator chooses a vision-capable model; an image-capable protocol alone cannot guarantee that. */
-internal fun validateVisionModel(selection: String?, models: NamedLlmConfig) {
-    if (selection == null || selection in models.models) return
-    val model = findLLMModel(selection)
-    if (model == null || model == LLMModel.OpenAICompatibleCustom || !model.provider.supportsImageInput()) {
-        throw BackendConfigurationException(
-            "Unsupported SOUZ_ATTACHMENTS_VISION_MODEL / souz.attachments.visionModel '$selection'. " +
-                "Use a configured connection name or an OpenAI, Codex or Anthropic model selector.",
-        )
+internal fun NamedLlmConfig.resolveVisionRoute(selection: String?): RoutedModel? {
+    if (selection == null) return null
+    selections[selection]?.let { stages ->
+        if (stages.all { it.provider.supportsImageInput() }) return RoutedModel(selection, stages.first().provider)
     }
+    val model = findLLMModel(selection)
+    if (model != null && model != LLMModel.OpenAICompatibleCustom && model.provider.supportsImageInput()) {
+        return RoutedModel(model.alias, model.provider)
+    }
+    throw BackendConfigurationException(
+        "Unsupported SOUZ_ATTACHMENTS_VISION_MODEL / souz.attachments.visionModel '$selection'. " +
+            "Choose a vision-capable model or a cascade with image input on every stage.",
+    )
 }
 
 /** Validated at host startup; credentials and accounting are supplied per execution. */
