@@ -22,31 +22,22 @@ data class ClientToolChannel(
 
 data class ClientToolCatalogue(val channel: ClientToolChannel, val tools: List<ClientToolDefinition>)
 
-internal class UserClientTool(val definition: ClientToolDefinition) {
-    val channels = sortedMapOf<UUID, ClientToolChannel>(compareBy { it.toString() })
-}
+internal class UserClientTool(val definition: ClientToolDefinition, val channels: Map<UUID, ClientToolChannel>)
 
 internal suspend fun ChatRepository.userClientTools(
     userId: String,
     events: AgentEventService,
     excludedNames: Set<String> = emptySet(),
-    toolName: String? = null,
-): Map<String, UserClientTool> {
-    val selected = sortedMapOf<String, UserClientTool>()
-    val unavailable = excludedNames.toMutableSet()
-    for ((channel, tools) in clientToolCatalogues(userId, events.liveChatIds(userId), toolName)) {
-        for (definition in tools.filter { it.name != CLIENT_TOOL_DISCOVERY_NAME } + discoveryTool) {
-            val name = definition.name
-            if (name in unavailable || isHostSkillId(name)) continue
-            val tool = selected.getOrPut(name) { UserClientTool(definition) }
-            if (tool.definition == definition) {
-                tool.channels[channel.id] = channel
-            } else {
-                // A conflicting definition invalidates the name even for explicit routing.
-                selected.remove(name)
-                unavailable.add(name)
-            }
-        }
-    }
-    return selected
-}
+): Map<String, UserClientTool> =
+    clientToolCatalogues(userId, events.liveChatIds(userId)).sortedBy { it.channel.id.toString() }
+        .flatMap { (channel, tools) ->
+            (tools.filterNot { it.name == CLIENT_TOOL_DISCOVERY_NAME } + discoveryTool)
+                .filter { it.name !in excludedNames && !isHostSkillId(it.name) }
+                .map { it to channel }
+        }.groupBy { it.first.name }
+        .mapNotNull { (name, providers) ->
+            val definition = providers.first().first
+            // A conflict hides the name even for explicit routing.
+            if (providers.any { it.first != definition }) null
+            else name to UserClientTool(definition, providers.associate { (_, channel) -> channel.id to channel })
+        }.toMap(sortedMapOf())
