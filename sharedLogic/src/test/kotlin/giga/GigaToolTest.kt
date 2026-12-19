@@ -87,7 +87,7 @@ class GigaToolTest {
     }
 
     @Test
-    fun `successful raw string tool result is wrapped as giga json object`() = runBlocking {
+    fun `text after a numeric prefix is preserved in the tool result`() = runBlocking {
         val tool = object : ToolSetup<TestInput> {
             override val name: String = "RawResult"
             override val description: String = "Returns raw text"
@@ -101,13 +101,13 @@ class GigaToolTest {
         val result = tool.toGiga<TestInput>().invoke(
             LLMResponse.FunctionCall(
                 name = "RawResult",
-                arguments = mapOf("value" to "plain result"),
+                arguments = mapOf("value" to "12 test"),
             )
         )
         val content = restJsonMapper.readTree(result.content)
 
         assertEquals(LLMMessageRole.function, result.role)
-        assertEquals("plain result", content["result"].asText())
+        assertEquals("12 test", content["result"].asText())
     }
 
     @Test

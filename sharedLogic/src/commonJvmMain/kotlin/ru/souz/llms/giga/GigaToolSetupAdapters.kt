@@ -1,5 +1,6 @@
 package ru.souz.llms.giga
 
+import com.fasterxml.jackson.databind.DeserializationFeature
 import kotlinx.coroutines.CancellationException
 import ru.souz.llms.LLMMessageRole
 import ru.souz.llms.LLMRequest
@@ -133,11 +134,14 @@ fun Throwable.toGigaToolMessage(name: String?): LLMRequest.Message {
     )
 }
 
+private val toolResultReader = restJsonMapper.reader()
+    .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+
 @PublishedApi
 internal fun String.toGigaFunctionResultContent(): String {
     val result = trim()
     if (result.isNotEmpty()) {
-        val parsed = runCatching { restJsonMapper.readTree(result) }.getOrNull()
+        val parsed = runCatching { toolResultReader.readTree(result) }.getOrNull()
         if (parsed?.isObject == true) return result
         if (parsed != null && !parsed.isNull) {
             return restJsonMapper.writeValueAsString(mapOf("result" to parsed))
