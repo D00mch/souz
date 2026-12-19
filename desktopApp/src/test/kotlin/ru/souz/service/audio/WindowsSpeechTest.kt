@@ -1,5 +1,7 @@
 package ru.souz.service.audio
 
+import com.sun.jna.platform.win32.COM.util.IDispatch
+import com.sun.jna.platform.win32.COM.util.annotation.ComMethod
 import com.sun.jna.platform.win32.COM.util.annotation.ComObject
 import com.sun.jna.platform.win32.COM.util.annotation.ComProperty
 import io.mockk.every
@@ -47,6 +49,7 @@ class WindowsSpeechTest {
     fun `native speech applies rate and purges the queue on cancellation`() = runBlocking {
         assumeTrue(System.getProperty("os.name").startsWith("Windows", ignoreCase = true))
         WindowsSpeech.withVoice(MutedVoice::class.java) { voice ->
+            assumeTrue(voice.getAudioOutputs("", "").count > 0, "No SAPI audio output is installed.")
             voice.setVolume(0)
             withTimeout(7.seconds) {
                 WindowsSpeech.play(voice, "Local speech output test.", speed = DEFAULT_SPEED + 60)
@@ -71,9 +74,17 @@ class WindowsSpeechTest {
 
 @ComObject(progId = "SAPI.SpVoice")
 internal interface MutedVoice : SapiVoice {
+    @ComMethod(name = "GetAudioOutputs")
+    fun getAudioOutputs(required: String, optional: String): SapiAudioOutputs
+
     @ComProperty(name = "Volume")
     fun setVolume(volume: Int)
 
     @ComProperty(name = "Rate")
     fun getRate(): Int
+}
+
+internal interface SapiAudioOutputs : IDispatch {
+    @get:ComProperty(name = "Count")
+    val count: Int
 }
