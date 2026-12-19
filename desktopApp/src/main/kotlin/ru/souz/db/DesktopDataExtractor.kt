@@ -60,7 +60,7 @@ class DesktopDataExtractor(
 
     fun files(): Sequence<StorredData> = runCatching {
         val res = ToolListFiles(filesToolUtil).invoke(
-            ToolListFiles.Input(System.getenv("HOME"), 3),
+            ToolListFiles.Input("~", 3),
             ToolInvocationMeta.localDefault(),
         )
         res.trim('[', ']')

@@ -6,6 +6,7 @@ import org.junit.jupiter.api.assertThrows
 import java.nio.file.Files
 import java.nio.file.Path
 import ru.souz.db.SettingsProvider
+import ru.souz.db.SettingsProviderImpl
 import ru.souz.runtime.sandbox.local.LocalRuntimeSandbox
 import ru.souz.test.createSymbolicLinkOrSkip
 import kotlin.io.path.createDirectories
@@ -43,10 +44,10 @@ class LocalRuntimeSandboxTest {
     }
 
     @Test
-    fun `marks forbidden descendants as unsafe after sandbox path expansion`() {
+    fun `marks forbidden and default app data descendants as unsafe after sandbox path expansion`() {
         val home = createTempDirectory("sandbox-home-")
         val stateRoot = createTempDirectory("sandbox-state-")
-        val forbiddenRoot = home.resolve("Library").createDirectories()
+        val forbiddenRoot = home.resolve("Private").createDirectories()
         val safeFile = home.resolve("workspace/notes.txt").apply {
             parent.createDirectories()
             writeText("ok")
@@ -55,17 +56,24 @@ class LocalRuntimeSandboxTest {
             parent.createDirectories()
             writeText("nope")
         }
+        val appDataFolder = if (System.getProperty("os.name").startsWith("Windows")) "AppData" else "Library"
+        val appDataFile = home.resolve(appDataFolder).resolve("Browser/Login Data").apply {
+            parent.createDirectories()
+            writeText("nope")
+        }
         val sandbox = createSandbox(
             home = home,
             stateRoot = stateRoot,
-            forbiddenFolders = listOf(forbiddenRoot.toString()),
+            forbiddenFolders = SettingsProviderImpl.DEFAULT_FORBIDDEN_FOLDERS + forbiddenRoot.toString(),
         )
 
         val safePath = sandbox.fileSystem.resolvePath(safeFile.toString())
         val blockedPath = sandbox.fileSystem.resolvePath(forbiddenFile.toString())
+        val appDataPath = sandbox.fileSystem.resolvePath(appDataFile.toString())
 
         assertTrue(sandbox.fileSystem.isPathSafe(safePath))
         assertFalse(sandbox.fileSystem.isPathSafe(blockedPath))
+        assertFalse(sandbox.fileSystem.isPathSafe(appDataPath))
     }
 
     @Test
