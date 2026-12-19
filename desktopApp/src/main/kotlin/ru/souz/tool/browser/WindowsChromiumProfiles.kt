@@ -11,7 +11,7 @@ internal class WindowsChromiumProfiles(private val localAppData: Path?) {
         val history = profileFile(browser, "History") ?: return ""
         val config = SQLiteConfig().apply {
             setReadOnly(true)
-            setBusyTimeout(1_000)
+            busyTimeout = 1_000
         }
         return config.createConnection("jdbc:sqlite:$history").use { connection ->
             connection.prepareStatement(

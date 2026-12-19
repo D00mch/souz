@@ -16,6 +16,8 @@ internal class ToolWindowsBrowserInfo(
     private val browser: BrowserType,
     private val profiles: WindowsChromiumProfiles,
 ) : ToolSetup<ToolWindowsBrowserInfo.Input> {
+    // The tool schema uses enum names verbatim. Keep the same values as ChromeInfo and SafariInfo.
+    @Suppress("EnumEntryName")
     enum class InfoType { history, bookmarks }
 
     data class Input(
