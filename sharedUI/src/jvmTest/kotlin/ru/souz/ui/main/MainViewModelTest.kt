@@ -1886,7 +1886,9 @@ class MainViewModelTest {
         every { telegramBotController.incomingMessages } returns incomingMessages
         every { telegramBotController.cleanCommands } returns cleanCommands
         val audioRecorder = TestAudioRecorder()
-        val desktopPermissionService = mockk<PermissionPromptService>(relaxed = true)
+        val desktopPermissionService = mockk<PermissionPromptService>(relaxed = true) {
+            every { supportsInputMonitoringPermission } returns true
+        }
         var voiceHotkeyCallback: ((Boolean) -> Unit)? = null
         every { desktopPermissionService.isSandboxed } returns false
         every { desktopPermissionService.isHeadless } answers {
