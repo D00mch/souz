@@ -16,6 +16,11 @@ class DesktopPermissionService : PermissionPromptService {
     override val supportsInputMonitoringPermission: Boolean
         get() = MacAppEnvironment.isMac
 
+    override val voiceInputShortcutLabel: String?
+        get() = "Ctrl+Left Alt+Space".takeIf {
+            System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
+        }
+
     override val isHeadless: Boolean
         get() = GraphicsEnvironment.isHeadless()
 
@@ -58,6 +63,7 @@ class DesktopPermissionService : PermissionPromptService {
         GlobalScreen.addNativeKeyListener(listener)
         return {
             runCatching { GlobalScreen.removeNativeKeyListener(listener) }
+            listener.close()
         }
     }
 }

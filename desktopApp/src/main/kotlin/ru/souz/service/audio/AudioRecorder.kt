@@ -25,7 +25,7 @@ class InMemoryAudioRecorder(
         recordingState.collect { state ->
             when (state) {
                 is UiAudioRecordingState.Starting -> l.info("Recording state: Starting audio recording...")
-                is UiAudioRecordingState.Recording -> l.info("Recording state: Recording... (press Option + 2 to stop)")
+                is UiAudioRecordingState.Recording -> l.info("Recording state: Recording")
                 is UiAudioRecordingState.Stopping -> l.info("Recording state: Stopping recording...")
                 is UiAudioRecordingState.Idle -> {
                     l.info("Recording state: Idle")
