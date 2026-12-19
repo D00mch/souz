@@ -42,7 +42,9 @@ class Say : UiSpeechPlayer {
     override fun queue(text: String, speed: Int?) {
         val effectiveSpeed = speed ?: ConfigStore.get(SPEED_KEY, DEFAULT_SPEED)
         managingScope.launch {
-            val job = voiceScope.launch { playText(text, effectiveSpeed) }
+            val job = voiceScope.launch {
+                if (windows) playWindowsText(text, effectiveSpeed) else playMacText(text, effectiveSpeed)
+            }
             jobs.add(job)
             updateSpeakingState()
             job.invokeOnCompletion {
@@ -67,19 +69,18 @@ class Say : UiSpeechPlayer {
         }
     }
 
-    // The voice worker serializes utterances. Cancelling its job purges SAPI playback.
-    private suspend fun playText(text: String, speed: Int) {
-        if (windows) {
-            try {
-                WindowsSpeech.play(text, speed)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                log.warn("Windows speech playback failed", error)
-            }
-            return
+    private suspend fun playWindowsText(text: String, speed: Int) {
+        try {
+            WindowsSpeech.play(text, speed)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            log.warn("Windows speech playback failed", error)
         }
+    }
 
+    // Waiting on the dedicated voice thread keeps successive say processes from overlapping.
+    private fun playMacText(text: String, speed: Int) {
         stopSayProcess()
         val saveEnding = "$text "
         sayProcess = ProcessBuilder("say", "-r", "$speed", "--", saveEnding).start()
