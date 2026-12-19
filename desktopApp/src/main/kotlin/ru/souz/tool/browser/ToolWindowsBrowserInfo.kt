@@ -2,6 +2,8 @@ package ru.souz.tool.browser
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.sqlite.SQLiteErrorCode
+import org.sqlite.SQLiteException
 import ru.souz.llms.ToolInvocationMeta
 import ru.souz.tool.BadInputException
 import ru.souz.tool.FewShotExample
@@ -35,7 +37,12 @@ internal class ToolWindowsBrowserInfo(
     override fun invoke(input: Input, meta: ToolInvocationMeta): String {
         if (input.count !in 1..250) throw BadInputException("Count must be between 1 and 250.")
         return when (input.type) {
-            InfoType.history -> profiles.history(browser, input.count)
+            InfoType.history -> try {
+                profiles.history(browser, input.count)
+            } catch (e: SQLiteException) {
+                if (e.resultCode != SQLiteErrorCode.SQLITE_BUSY && e.resultCode != SQLiteErrorCode.SQLITE_LOCKED) throw e
+                throw BadInputException("${browser.prettyName} history is busy. Try again after closing the browser.")
+            }
             InfoType.bookmarks -> profiles.bookmarks(browser, input.count)
         }
     }

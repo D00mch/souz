@@ -72,12 +72,27 @@ class WindowsBrowserTest {
         val result = tool.invoke(ToolWindowsBrowserInfo.Input(ToolWindowsBrowserInfo.InfoType.history, count = 1), meta)
         assertTrue(result.endsWith("|https://example.test/new|Newest"))
         assertEquals(1, result.lines().size)
-        val index = DesktopDataExtractor(mockk(), mockk()) { count -> profiles.history(BrowserType.CHROME, count) }
+        val index = DesktopDataExtractor(mockk(), mockk()) { count -> profiles.history(BrowserType.CHROME, count) }.browserHistory()
         assertEquals(
             listOf("Newest, https://example.test/new", "Older, https://example.test/old"),
-            index.browserHistory().map { it.text.substringBeforeLast(", ") },
+            index.map { it.text.substringBeforeLast(", ") },
         )
-        assertTrue(index.browserHistory().all { it.type == StorredType.BROWSER_HISTORY })
+        assertTrue(index.all { it.type == StorredType.BROWSER_HISTORY })
+    }
+
+    @Test
+    fun reportsLockedHistoryWithoutExposingTheProfilePath() {
+        val profile = Files.createDirectories(temp.resolve("Microsoft/Edge/User Data/Default"))
+        val tool = ToolWindowsBrowserInfo(BrowserType.EDGE, WindowsChromiumProfiles(temp))
+        DriverManager.getConnection("jdbc:sqlite:${profile.resolve("History")}").use { connection ->
+            connection.createStatement().use {
+                it.execute("BEGIN EXCLUSIVE")
+                val error = assertFailsWith<BadInputException> {
+                    tool.invoke(ToolWindowsBrowserInfo.Input(ToolWindowsBrowserInfo.InfoType.history), meta)
+                }
+                assertTrue("Microsoft Edge" in error.message.orEmpty() && temp.toString() !in error.message.orEmpty())
+            }
+        }
     }
 
     @Test
