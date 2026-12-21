@@ -16,6 +16,19 @@ import kotlin.test.assertFalse
 
 class OutlookMailTest {
     @Test
+    fun `search passes the supplied phrase to the Outlook inbox`() = runTest {
+        GraphFixture { 200 to """{"value":[{"id":"mail-42"}]}""" }.use { fixture ->
+            val search = OutlookMail(fixture.graph, MailSendApproval(ToolRunBashCommand))
+                .tools().single { it.fn.name == "MailSearch" }
+            val call = LLMResponse.FunctionCall("MailSearch", mapOf("query" to "Счёт \"Orbit\""))
+            assertContains(search.invoke(call).content.orEmpty(), "mail-42")
+            val request = fixture.requests.single()
+            assertEquals("/v1.0/me/mailFolders/inbox/messages", request.path)
+            assertContains(request.query.orEmpty().split('&'), "\$search=\"Счёт \\\"Orbit\\\"\"")
+        }
+    }
+
+    @Test
     fun `draft is the default and an approved reply goes once to the exact previewed address`() = runTest {
         GraphFixture { request ->
             when (request.path) {

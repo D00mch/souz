@@ -45,7 +45,7 @@ internal class OutlookMail(
             val limit = input.limit.coerceIn(1, 100)
             val items = graph.session().collect(
                 "/mailFolders/inbox/messages",
-                mapOf("\$search" to "\"\$query\"", "\$select" to summaryFields, "\$top" to limit.toString()),
+                mapOf("\$search" to "\"$query\"", "\$select" to summaryFields, "\$top" to limit.toString()),
                 limit,
             )
             restJsonMapper.writeValueAsString(items)
