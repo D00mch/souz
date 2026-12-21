@@ -11,6 +11,7 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
+import com.sun.jna.Platform
 import androidx.compose.ui.window.rememberWindowState
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
@@ -35,6 +36,7 @@ import ru.souz.service.maintenance.DesktopStateCleanup
 import ru.souz.service.observability.DesktopStructuredLogger
 import ru.souz.service.permissions.AppRelauncher
 import ru.souz.service.permissions.MacAppEnvironment
+import ru.souz.tool.browser.detectWindowsDefaultBrowser
 import ru.souz.ui.host.DesktopSettingsHostPreferences
 import ru.souz.ui.host.SettingsHostPreferences
 import ru.souz.ui.rememberDockWindowController
@@ -51,7 +53,12 @@ fun main() {
     AppRelauncher.removeConsumedArguments()
     logStartupPlatformInfo()
     val settingsHostPreferences = DesktopSettingsHostPreferences()
-    val agentRuntimeEnvironment = DesktopAgentRuntimeEnvironment(settingsHostPreferences.originalLocale)
+    val locale = settingsHostPreferences.originalLocale
+    val agentRuntimeEnvironment = if (Platform.isWindows()) {
+        DesktopAgentRuntimeEnvironment(locale, ::detectWindowsDefaultBrowser)
+    } else {
+        DesktopAgentRuntimeEnvironment(locale)
+    }
     settingsHostPreferences.applyInterfaceLanguage()
 
     application(exitProcessOnExit = false) {

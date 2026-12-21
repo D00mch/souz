@@ -39,6 +39,7 @@ class WindowsKeyboardTest {
     @Test
     fun refusesToSendAfterFocusChanges() {
         every { user32.GetForegroundWindow() } returnsMany listOf(target, HWND(Pointer.createConstant(11)))
+        every { user32.GetAsyncKeyState(any()) } returns 0
 
         val dispatch = prepareWindowsCtrlShortcut(KeyEvent.VK_V, user32)
         assertFailsWith<BadInputException> { dispatch() }

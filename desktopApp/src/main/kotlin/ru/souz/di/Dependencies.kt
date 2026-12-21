@@ -51,6 +51,7 @@ import ru.souz.llms.local.LocalModelProfiles
 import ru.souz.llms.local.LocalModelStore
 import ru.souz.llms.local.LocalProviderAvailability
 import ru.souz.service.keys.Keys
+import ru.souz.service.keys.prepareWindowsCtrlShortcut
 import ru.souz.llms.tunnel.AiTunnelVoiceAPI
 import ru.souz.llms.openai.OpenAIVoiceAPI
 import ru.souz.llms.runtime.ApiClassifier
@@ -88,8 +89,8 @@ import ru.souz.tool.files.*
 import ru.souz.tool.mail.*
 import ru.souz.tool.notes.*
 import ru.souz.tool.textReplace.*
-import ru.souz.service.keys.prepareWindowsCtrlShortcut
 import java.awt.event.KeyEvent
+import java.nio.file.Path
 import ru.souz.tool.math.ToolCalculator
 import ru.souz.ui.main.usecases.MemoryConversationCleanup
 import ru.souz.ui.main.usecases.MemoryServiceConversationCleanup
@@ -293,12 +294,26 @@ val mainDiModule = DI.Module(DiTags.MODULE_MAIN) {
     bindSingleton { ToolReadPdfPages(instance()) }
     if (windowsDesktop) bindSingleton { WindowsApplications() }
     bindSingleton { ToolOpen(instance(), instance(), if (windowsDesktop) instance<WindowsApplications>() else null) }
-    bindSingleton { ToolCreateNewBrowserTab(instance()) }
+    if (windowsDesktop) {
+        bindSingleton { WindowsChromiumProfiles(System.getenv("LOCALAPPDATA")?.let { Path.of(it) }) }
+        bindSingleton(tag = BrowserType.CHROME) { ToolWindowsBrowserInfo(BrowserType.CHROME, instance()) }
+        bindSingleton(tag = BrowserType.EDGE) { ToolWindowsBrowserInfo(BrowserType.EDGE, instance()) }
+    }
+    bindSingleton {
+        val apps = if (windowsDesktop) instance<WindowsApplications>() else null
+        ToolCreateNewBrowserTab(instance(), openWindowsUrl = apps?.let { it::openUrl })
+    }
     bindSingleton { ToolSafariInfo(instance()) }
-    bindSingleton { ToolBrowserHotkeys(instance()) }
+    bindSingleton {
+        val press = if (windowsDesktop) ::pressWindowsBrowserHotkey else instance<Keys>()::press
+        ToolBrowserHotkeys(press)
+    }
     bindSingleton { ToolFocusOnTab(instance()) }
     bindSingleton { ToolChromeInfo(instance()) }
-    bindSingleton { ToolOpenDefaultBrowser(instance(), instance()) }
+    bindSingleton {
+        val apps = if (windowsDesktop) instance<WindowsApplications>() else null
+        ToolOpenDefaultBrowser(instance(), instance(), openOnWindows = apps?.let { { openWindowsDefaultBrowser(it) } })
+    }
     bindSingleton { ToolSoundConfig(ConfigStore) }
     bindSingleton { ToolSoundConfigDiff(ConfigStore) }
     bindSingleton { ToolInstructionStore(ConfigStore, instance()) }
@@ -375,7 +390,14 @@ val mainDiModule = DI.Module(DiTags.MODULE_MAIN) {
     bindSingleton { ToolTelegramSearch(instance()) }
     bindSingleton { ToolTelegramSavedMessages(instance()) }
 
-    bindSingleton { DesktopDataExtractor(instance(), instance()) }
+    bindSingleton {
+        val profiles = if (windowsDesktop) instance<WindowsChromiumProfiles>() else null
+        DesktopDataExtractor(
+            instance(),
+            instance(),
+            windowsHistory = profiles?.let { { count -> it.history(detectWindowsDefaultBrowser(), count) } },
+        )
+    }
     bindSingleton { DesktopStructuredLogger() }
     bindSingleton<AgentTelemetry> { StructuredLoggingAgentTelemetry() }
 
@@ -534,6 +556,13 @@ val mainDiModule = DI.Module(DiTags.MODULE_MAIN) {
         }
         val windowsTools = if (windowsDesktop) {
             mapOf(
+                ToolCategory.BROWSER to listOf(
+                    instance<ToolCreateNewBrowserTab>().toGiga(),
+                    instance<ToolBrowserHotkeys>().toGiga(),
+                    instance<ToolWindowsBrowserInfo>(tag = BrowserType.CHROME).toGiga(),
+                    instance<ToolWindowsBrowserInfo>(tag = BrowserType.EDGE).toGiga(),
+                    instance<ToolOpenDefaultBrowser>().toGiga(),
+                ),
                 ToolCategory.DESKTOP to listOf(instance<ToolTakeScreenshot>().toGiga()),
                 ToolCategory.TEXT_REPLACE to listOf(
                     instance<ToolGetClipboard>().toGiga(),
