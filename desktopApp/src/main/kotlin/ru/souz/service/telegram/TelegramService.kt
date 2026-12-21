@@ -655,15 +655,11 @@ class TelegramService(
         startClientIfNeeded()
     }
 
-    suspend fun shutdown() = withContext(Dispatchers.IO) {
+    suspend fun shutdown(): Unit = withContext(Dispatchers.IO) {
         clientMutex.withLock {
             val factory = clientFactory ?: return@withLock
             clientFactory = null
-            try {
-                clientRef.getAndSet(null)?.sendClose()
-            } finally {
-                factory.close()
-            }
+            factory.use { clientRef.getAndSet(null)?.sendClose() }
         }
     }
 
