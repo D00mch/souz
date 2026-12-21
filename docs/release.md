@@ -10,3 +10,13 @@ Release-specific notes moved from `AGENTS.md`.
 - App Store sandbox entitlements include Calendar access + Downloads and user-selected file access, and runtime Info.plist adds calendar privacy usage descriptions; sandbox builds also degrade voice hotkey behavior gracefully when global input monitoring is unavailable (microphone-button voice input still works). `FilesToolUtil` also maps `~` to the real user home under sandbox (instead of container home), so `~/Downloads` resolves to the actual Downloads folder.
 - macOS runtime image explicitly includes `java.net.http` so release app bundles contain `java.net.http.HttpClient` used by Telegram service startup.
 - Homebrew distribution is documented in `docs/homebrew.md`.
+
+## Windows Development Packages
+
+Use a Windows x64 host with JDK 21. Set `WIX_PATH` to the WiX 3.14.1 directory containing `candle.exe` and `light.exe` when building the MSI. The release distributable is a self-contained application image. The MSI uses a per-user installation, a Start menu entry, and a desktop shortcut. Preserve the upgrade UUID across versions.
+
+```sh
+./gradlew :desktopApp:createReleaseDistributable :desktopApp:packageReleaseMsi
+```
+
+The development MSI is unsigned. Shell-script Skills require Git for Windows on the target machine.
