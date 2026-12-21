@@ -197,6 +197,34 @@ class ClipboardTransactionsTest {
     }
 
     @Test
+    fun windowsPasteRestoresAnEmptyClipboard() {
+        clipboard.setContents(null, null)
+        val paste = ToolTextReplace(ToolRunBashCommand, prepareWindowsPaste = {
+            {
+                assertEquals("replacement", clipboard.getData(DataFlavor.stringFlavor))
+            }
+        })
+
+        assertEquals("ok", paste.invoke(ToolTextReplace.Input("replacement"), meta))
+        assertEquals(false, clipboard.isDataFlavorAvailable(DataFlavor.stringFlavor))
+    }
+
+    @Test
+    fun windowsCopyRestoresOriginalAfterReadingSelection() {
+        val dispatch: () -> Unit = {
+            assertTrue(clipboard.getData(DataFlavor.stringFlavor).toString().startsWith("SOUZ_SELECTION_MARKER_"))
+            clipboard.setContents(StringSelection("selected"), null)
+        }
+        val copy = ToolTextUnderSelection(ToolRunBashCommand, ToolGetClipboard(), prepareWindowsCopy = {
+            assertSame(original, clipboard.getContents(null))
+            dispatch
+        })
+
+        assertEquals("selected", copy.invoke(ToolTextUnderSelection.Input, meta))
+        assertSame(original, clipboard.getContents(null))
+    }
+
+    @Test
     fun `cancelled child restores clipboard and a waiting child can be cancelled`() = runBlocking {
         val entered = CompletableDeferred<Unit>()
         val blockedThread = CompletableDeferred<Thread>()
