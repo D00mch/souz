@@ -10,9 +10,9 @@ import it.tdlight.client.TelegramError
 import it.tdlight.jni.TdApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -22,6 +22,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import org.slf4j.LoggerFactory
 import ru.souz.db.ConfigStore
 import ru.souz.ui.host.TelegramUiService
@@ -50,7 +51,7 @@ private const val TELEGRAM_CHAT_AMBIGUITY_GAP = 80
 
 class TelegramService(
     telegramPlatformSupport: TelegramPlatformSupport = TelegramPlatformSupport,
-    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val scope: CoroutineScope,
     private val controlBotConfigProvider: TelegramBotConfigProvider = PreferencesTelegramBotConfigProvider,
 ) : TelegramUiService {
 
@@ -80,7 +81,7 @@ class TelegramService(
         extractMessageText = { message -> extractMessageText(message) },
     )
 
-    private val clientFactoryRef = AtomicReference<SimpleTelegramClientFactory?>(null)
+    private var clientFactory: SimpleTelegramClientFactory? = null
     private val clientMutex = Mutex()
 
     private val clientRef = AtomicReference<SimpleTelegramClient?>(null)
@@ -576,9 +577,11 @@ class TelegramService(
                 return
             }
 
+            scope.ensureActive()
             val settings = buildTdLibSettings()
             val builder = runCatching {
-                resolveClientFactory().builder(settings)
+                val factory = clientFactory ?: SimpleTelegramClientFactory().also { clientFactory = it }
+                factory.builder(settings)
             }.onFailure(::onUnhandledError).getOrElse { throw it }
 
             val updateClientRef = AtomicReference<SimpleTelegramClient?>(null)
@@ -652,13 +655,15 @@ class TelegramService(
         startClientIfNeeded()
     }
 
-    private fun resolveClientFactory(): SimpleTelegramClientFactory {
-        clientFactoryRef.get()?.let { return it }
-        val created = SimpleTelegramClientFactory()
-        return if (clientFactoryRef.compareAndSet(null, created)) {
-            created
-        } else {
-            clientFactoryRef.get() ?: created
+    suspend fun shutdown() = withContext(Dispatchers.IO) {
+        clientMutex.withLock {
+            val factory = clientFactory ?: return@withLock
+            clientFactory = null
+            try {
+                clientRef.getAndSet(null)?.sendClose()
+            } finally {
+                factory.close()
+            }
         }
     }
 
