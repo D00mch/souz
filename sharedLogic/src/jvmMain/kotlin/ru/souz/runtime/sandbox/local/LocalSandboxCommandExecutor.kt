@@ -127,7 +127,7 @@ internal class LocalSandboxCommandExecutor(
  * Git for Windows bash, found next to `git.exe` on `PATH` (`Git\cmd`, `Git\bin`, `Git\mingw64\bin`) or in the default
  * install folders. An app started from the Start menu has only `Git\cmd` on `PATH`, where plain `bash` is the WSL launcher.
  */
-internal fun gitBash(
+fun gitBash(
     path: String? = System.getenv("PATH"),
     programFiles: String? = System.getenv("ProgramFiles"),
     localAppData: String? = System.getenv("LOCALAPPDATA"),
