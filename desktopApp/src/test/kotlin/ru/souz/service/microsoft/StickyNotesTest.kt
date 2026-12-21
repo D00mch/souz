@@ -37,11 +37,12 @@ class StickyNotesTest {
 
     @Test
     fun `write permission guards creation and Graph deletes only the reviewed version`() = runTest {
+        var deleteStatus = 412
         GraphFixture { request ->
-            when (request.method) {
-                "GET" -> 200 to note
-                "POST" -> 201 to note
-                "DELETE" -> 412 to ""
+            when ("${request.method} ${request.path}") {
+                "GET /v1.0/me/notes/note-id" -> 200 to note
+                "POST /v1.0/me/notes" -> 201 to note
+                "DELETE /v1.0/me/notes/note-id" -> deleteStatus to ""
                 else -> 404 to ""
             }
         }.use { fixture ->
@@ -60,9 +61,10 @@ class StickyNotesTest {
             assertEquals(content, payload.path("body").path("content").asText())
             val delete = LLMResponse.FunctionCall("DeleteNote", mapOf("noteId" to "note-id"))
             assertContains(tools.getValue(delete.name).invoke(delete).content.orEmpty(), "changed after review")
-            val deleted = fixture.requests.single { it.method == "DELETE" }
-            assertEquals("/v1.0/me/notes/note-id", deleted.path)
-            assertEquals("\"version-one\"", deleted.ifMatch)
+            deleteStatus = 204
+            assertContains(tools.getValue(delete.name).invoke(delete).content.orEmpty(), "Sticky Note deleted.")
+            val versions = fixture.requests.filter { it.method == "DELETE" }.map { it.ifMatch }
+            assertEquals(listOf("\"version-one\"", "\"version-one\""), versions)
         }
     }
 
