@@ -1,14 +1,16 @@
 package ru.souz.tool.desktop
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import ru.souz.llms.ToolInvocationMeta
-
 import ru.souz.tool.*
-import java.io.File
+import java.nio.file.Path
 import java.text.SimpleDateFormat
 import java.util.*
 
 class ToolTakeScreenshot(
     private val bash: ToolRunBashCommand,
+    private val captureOnWindows: ((String) -> Path)? = null,
 ) : ToolSetup<ToolTakeScreenshot.Input> {
 
     data class Input(
@@ -17,8 +19,9 @@ class ToolTakeScreenshot(
     )
 
     override val name: String = "TakeScreenshot"
-    override val description: String = "Takes an instant screenshot of the main screen and saves it to the Desktop. " +
-            "Returns the path to the saved file so it can be inspected with ViewImage."
+    override val description: String =
+        "Takes an instant screenshot of ${if (captureOnWindows != null) "all screens" else "the main screen"} " +
+            "and saves it to the Desktop. Returns the path to the saved file so it can be inspected with ViewImage."
 
     override val fewShotExamples = listOf(
         FewShotExample(
@@ -46,7 +49,10 @@ class ToolTakeScreenshot(
             if (sanitized.isBlank()) "" else "_$sanitized"
         } else ""
 
-        val fileName = "Screenshot_$timestamp$safeSuffix.png"
+        val filePrefix = "Screenshot_$timestamp$safeSuffix"
+        captureOnWindows?.let { return "Screenshot saved to: ${it(filePrefix)}" }
+
+        val fileName = "$filePrefix.png"
         val homeDir = System.getProperty("user.home")
         val desktopPath = "$homeDir/Desktop/$fileName"
         
@@ -56,5 +62,6 @@ class ToolTakeScreenshot(
         return "Screenshot saved to: $desktopPath"
     }
 
-    override suspend fun suspendInvoke(input: Input, meta: ToolInvocationMeta): String = invoke(input, meta)
+    override suspend fun suspendInvoke(input: Input, meta: ToolInvocationMeta): String =
+        if (captureOnWindows != null) withContext(Dispatchers.IO) { invoke(input, meta) } else invoke(input, meta)
 }
