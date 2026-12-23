@@ -50,6 +50,25 @@ class BackendClientRestE2eTest {
     }
 
     @Test
+    fun `a REST turn ignores thousands of unrelated catalogues and malformed legacy tools`() =
+        backendE2eTest("rest_catalogue_history", configureApp = { it.copy(clientRest = clients) }) {
+            val empty = UUID.fromString(createChat().jsonBody()["chatId"].asText())
+            val tools = clientToolsJson("device.status", "device.volume").replace("Invoke ", "a".repeat(14_000))
+            val seed = write("/v1/chats", """{"tools":$tools}""")
+            assertEquals(HttpStatusCode.Created, seed.status)
+            seedDisconnectedCatalogues(seed.jsonBody()["chatId"].asText())
+
+            // Only named live channels can contribute stored tools, even within the same integration.
+            val selected = backend.chatRepository.clientToolCatalogues(user, listOf(empty))
+            assertEquals(empty, selected.single().channel.id)
+            assertTrue(selected.single().tools.isEmpty())
+            backend.awaitExecution(submit(empty, "hello"))
+            val result = restGet("/v1/chats/$empty/result")
+            assertEquals(HttpStatusCode.OK, result.status)
+            assertTrue(result.jsonBody()["text"].asText().isNotBlank())
+        }
+
+    @Test
     fun `history creates the chat once and appends only valid batches`() =
         backendE2eTest("rest_append", configureApp = { it.copy(clientRest = clients) }) {
             val chat = UUID.randomUUID()

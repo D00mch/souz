@@ -559,3 +559,22 @@ internal class BackendE2eBackend(
 internal fun clientToolsJson(vararg names: String): String = ru.souz.llms.restJsonMapper.writeValueAsString(
     names.map { ru.souz.backend.client.ClientToolDefinition(it, "Invoke $it", ru.souz.llms.LLMRequest.Parameters("object")) },
 )
+
+internal fun BackendE2eScope.seedDisconnectedCatalogues(seedChatId: String) {
+    // Reproduce accumulated history. The last row cannot be decoded as either catalogue type.
+    sql { connection ->
+        connection.prepareStatement(
+            """
+            insert into chats (id, user_id, client_type, request_id, payload_hash, client_integration_id,
+                               client_tools, discovered_client_tools)
+            select gen_random_uuid(), user_id, client_type, 'history-' || i, payload_hash, client_integration_id,
+                   case when i = 5001 then '{}'::jsonb else client_tools end,
+                   case when i = 5001 then '[]'::jsonb end
+            from chats cross join generate_series(1, 5001) i where id = ?
+            """.trimIndent()
+        ).use {
+            it.setObject(1, UUID.fromString(seedChatId))
+            assertEquals(5001, it.executeUpdate())
+        }
+    }
+}

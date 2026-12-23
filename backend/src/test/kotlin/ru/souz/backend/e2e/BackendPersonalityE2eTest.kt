@@ -177,21 +177,7 @@ class BackendPersonalityE2eTest {
         backendE2eTest("personality_history", llm = personalityApi()) {
             val tools = clientToolsJson(PERSONALITY_SYNC_COMMAND, "device.status").replace("Invoke ", "a".repeat(14_000))
             val receiver = createPublicChat(owner, tools = tools)
-            // Reproduce accumulated history. The last row cannot be decoded as either catalogue type.
-            backend.sql { connection ->
-                connection.prepareStatement(
-                    """
-                    insert into chats (id, user_id, client_type, request_id, payload_hash, client_tools, discovered_client_tools)
-                    select gen_random_uuid(), user_id, client_type, 'history-' || i, payload_hash,
-                           case when i = 5001 then '{}'::jsonb else client_tools end,
-                           case when i = 5001 then '[]'::jsonb end
-                    from chats cross join generate_series(1, 5001) i where id = ?
-                    """.trimIndent()
-                ).use {
-                    it.setObject(1, UUID.fromString(receiver))
-                    assertEquals(5001, it.executeUpdate())
-                }
-            }
+            seedDisconnectedCatalogues(receiver)
             withPublicSocket(receiver) { socket ->
                 val frame = snapshot(socket)
                 assertEquals(receiver, frame["chatId"].asText())
