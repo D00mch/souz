@@ -1,16 +1,12 @@
 package ru.souz.backend.e2e
 
 import com.fasterxml.jackson.databind.JsonNode
-import com.sun.net.httpserver.HttpServer
 import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
 import io.ktor.client.request.get
-import io.ktor.client.request.header
 import io.ktor.client.request.patch
 import io.ktor.client.request.post
 import io.ktor.websocket.Frame
-import java.net.InetSocketAddress
 import java.util.UUID
-import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertEquals
@@ -23,9 +19,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
-import ru.souz.backend.client.AtlasToolCatalogConfig
-import ru.souz.backend.client.ClientRestIntegration
-import ru.souz.backend.client.ClientRestTransportConfig
 import ru.souz.backend.http.BackendHttpRoutes
 import ru.souz.backend.personality.PERSONALITY_SYNC_COMMAND
 import ru.souz.backend.personality.PERSONALITY_VALIDATION_PROMPT
@@ -221,48 +214,6 @@ class BackendPersonalityE2eTest {
                 }
             }
         }
-
-    @Test
-    fun `personality sync reaches a receiver declared only in Atlas`() {
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        val origin = "http://127.0.0.1:${server.address.port}"
-        val receiver = ClientRestIntegration("test-proxy", outboundToken = "test-outbound",
-            atlasProject = "speaker", toolCallUrl = "$origin/v1/tool/call")
-        val config = ClientRestTransportConfig(mapOf("test" to receiver), atlas = AtlasToolCatalogConfig(origin, "ift", "test-atlas"))
-        val signature = restJsonMapper.readTree(clientToolsJson(PERSONALITY_SYNC_COMMAND)).single()
-        val commands = CopyOnWriteArrayList<JsonNode>()
-        server.createContext("/v1/environments/ift/apps/speaker") { exchange ->
-            val catalog = """
-                {"generation":1,"record":{"registry":{"id":"speaker","format":"app-catalog.project","revision":"1"},
-                 "content":{"speaker":{"functions":[{"registry":{"format":"gigachat.signature"},"content":$signature}]}}}}
-            """.trimIndent().encodeToByteArray()
-            exchange.sendResponseHeaders(200, catalog.size.toLong())
-            exchange.responseBody.use { it.write(catalog) }
-        }
-        server.createContext("/v1/tool/call") { exchange ->
-            commands.add(restJsonMapper.readTree(exchange.requestBody))
-            val reply = """{"status":"succeeded","result":{"outcome":"applied","revision":2}}""".encodeToByteArray()
-            exchange.sendResponseHeaders(200, reply.size.toLong())
-            exchange.responseBody.use { it.write(reply) }
-        }
-        server.start()
-        try {
-            backendE2eTest("personality_atlas", llm = personalityApi(), configureApp = { it.copy(clientRest = config) }) {
-                client.post(BackendHttpRoutes.CHATS) {
-                    trusted(owner, receiver.proxyToken)
-                    header("Idempotency-Key", UUID.randomUUID().toString())
-                }.also { assertEquals(201, it.status.value) }
-                turn(createPublicChat(owner), "brief")
-                assertEquals("synced", toolResult()["sync"].asText())
-                val command = commands.single()
-                assertEquals(PERSONALITY_SYNC_COMMAND, command["name"].asText())
-                assertEquals("brief", command.at("/arguments/parameters/personality").asText())
-                assertFalse(PERSONALITY_SYNC_COMMAND in llm.requests.last().messages.first().content)
-            }
-        } finally {
-            server.stop(0)
-        }
-    }
 
     @Test
     fun `unknown and empty catalogues save immediately and discovered support synchronizes after restart`() {

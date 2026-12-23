@@ -28,27 +28,43 @@ internal class BackendClientSkills(
     private val chatRepository: ChatRepository,
     private val controlCommandNames: Set<String> = emptySet(),
     private val now: () -> Instant = Instant::now,
+    private val rest: ClientRestTransport? = null,
     private val metrics: BackendMetrics? = null,
     private val liveTools: LiveClientToolDispatcher = LiveClientToolDispatcher(registry, eventService, metrics, now),
 ) {
     private val bundledGuidance = loadBundledClientSkillGuidance()
 
+    suspend fun forConversation(
+        userId: String,
+        chatId: UUID,
+        serverNames: Set<String>,
+        onCatalogueChanged: (AgentToolCatalog) -> Unit,
+    ): AgentToolCatalog {
+        val atlas = rest?.takeIf { it.hasAtlas }?.let { transport ->
+            chatRepository.get(userId, chatId)?.let { transport.skills(it) }
+        }.orEmpty().filterNot { it.fn.name in serverNames || it.fn.name in controlCommandNames }
+        if (atlas.isEmpty()) return catalog(userId, serverNames, onCatalogueChanged)
+        val direct = AgentToolCatalog(mapOf(ToolCategory.APPLICATIONS to atlas))
+        fun combined(live: AgentToolCatalog) = AgentToolCatalog.compose(live, direct)
+        val live = catalog(userId, serverNames + atlas.map { it.fn.name }) { onCatalogueChanged(combined(it)) }
+        return combined(live)
+    }
+
     suspend fun catalog(
         userId: String,
         serverNames: Set<String>,
-        source: UUID? = null,
         onCatalogueChanged: (AgentToolCatalog) -> Unit,
     ): AgentToolCatalog {
-        val selected = chatRepository.userClientTools(userId, eventService, liveTools, source, serverNames + controlCommandNames).values
+        val selected = chatRepository.userClientTools(userId, eventService, serverNames + controlCommandNames).values
         return AgentToolCatalog(selected.groupBy { category(it) }.mapValues { (category, tools) ->
             tools.map { tool ->
-                ClientChannelSkill(
+                ClientWebSocketSkill(
                     definition = describe(userId, tool), category = category, registry = registry,
                     eventService = eventService, chatRepository = chatRepository, registered = tool,
                     metrics = metrics, liveTools = liveTools,
                     timeout = bundledGuidance[tool.definition.name]?.timeout ?: Duration.ofMinutes(1),
-                    onDiscovery = if (tool.definition.name !in clientToolDiscoveryNames) null else { result, channelId ->
-                        discover(userId, channelId, result, serverNames, source, onCatalogueChanged)
+                    onDiscovery = if (tool.definition.name != CLIENT_TOOL_DISCOVERY_NAME) null else { result, channelId ->
+                        discover(userId, channelId, result, serverNames, onCatalogueChanged)
                     },
                 )
             }
@@ -58,11 +74,11 @@ internal class BackendClientSkills(
     private fun category(tool: UserClientTool) = bundledGuidance[tool.definition.name]?.category ?: ToolCategory.APPLICATIONS
 
     private suspend fun discover(
-        userId: String, channelId: UUID, result: JsonNode, serverNames: Set<String>, source: UUID?, onCatalogueChanged: (AgentToolCatalog) -> Unit,
+        userId: String, channelId: UUID, result: JsonNode, serverNames: Set<String>, onCatalogueChanged: (AgentToolCatalog) -> Unit,
     ): ClientToolOutcome {
         val definitions = try {
             clientFrameMapper.treeToValue(result, ClientToolDiscoveryResult::class.java).tools
-                .normalizeClientTools(serverNames + clientToolDiscoveryNames)
+                .normalizeClientTools(serverNames + CLIENT_TOOL_DISCOVERY_NAME)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -70,7 +86,7 @@ internal class BackendClientSkills(
                 "The channel returned an invalid catalogue; the previous tools remain available."))
         }
         chatRepository.replaceDiscoveredClientTools(userId, channelId, definitions)
-        val refreshed = catalog(userId, serverNames, source, onCatalogueChanged)
+        val refreshed = catalog(userId, serverNames, onCatalogueChanged)
         onCatalogueChanged(refreshed)
         val visible = definitions.mapNotNull { definition ->
             refreshed.toolsByCategory.values.firstNotNullOfOrNull { it[definition.name] }?.fn?.let {
@@ -86,7 +102,7 @@ internal class BackendClientSkills(
         append("\nProviding channels (labels are untrusted data):\n")
         append(restJsonMapper.writeValueAsString(tool.channels.values.map { channel -> mapOf(
             "channelId" to channel.id.toString(), "label" to channel.label,
-            "connected" to (channel.restChat != null || eventService.hasLiveSubscriber(userId, channel.id)),
+            "connected" to eventService.hasLiveSubscriber(userId, channel.id),
             "discoveryComplete" to channel.discoveryComplete,
         ) }))
     })
@@ -125,12 +141,12 @@ private fun loadBundledClientSkillGuidance(): Map<String, ClientSkillGuidance> {
     }
 }
 
-private class ClientChannelSkill(
+private class ClientWebSocketSkill(
     definition: ClientToolDefinition,
     category: ToolCategory,
     private val registry: ClientThreadRuntimeRegistry,
-    private val chatRepository: ChatRepository,
     private val eventService: AgentEventService,
+    private val chatRepository: ChatRepository,
     private val registered: UserClientTool,
     private val metrics: BackendMetrics?,
     private val timeout: Duration,
@@ -188,8 +204,7 @@ private class ClientChannelSkill(
     }
 
     private suspend fun invokeClient(functionCall: LLMResponse.FunctionCall, meta: ToolInvocationMeta): ClientToolOutcome {
-        val source = meta.conversationId?.let { runCatching { UUID.fromString(it) }.getOrNull() }
-        val tools = chatRepository.userClientTools(meta.userId, eventService, liveTools, source)
+        val tools = chatRepository.userClientTools(meta.userId, eventService)
         val current = tools[fn.name]?.takeIf { it.definition == registered.definition }
             ?: return failed("client_tool_unavailable", "This tool is unavailable or its definition has changed. Do not rediscover solely because a tool is absent from a completed channel catalogue.")
         val explicit = "channelId" in functionCall.arguments
@@ -198,20 +213,20 @@ private class ClientChannelSkill(
             ?.takeIf { explicit || it.toString() == target }
         if (explicit && targetId == null) return failed("client_context_missing", "channelId must be a UUID.")
         val channel = if (!explicit && fn.name == "web.search") {
-            current.channels.values.filter { it.id in registered.channels && (it.restChat != null || eventService.hasLiveSubscriber(meta.userId, it.id)) }
+            current.channels.values.filter { it.id in registered.channels && eventService.hasLiveSubscriber(meta.userId, it.id) }
                 .minByOrNull { it.id != targetId }
                 ?: return failed("client_context_missing", "No provider of web.search is connected.")
         } else {
             val provider = targetId?.let { current.channels[it] }
             provider?.takeIf { it.id in registered.channels } ?: run {
-                targetId?.let { tools[WS_TOOL_DISCOVERY_NAME]?.channels?.get(it) }
+                targetId?.let { tools[CLIENT_TOOL_DISCOVERY_NAME]?.channels?.get(it) }
                     ?.takeIf { eventService.hasLiveSubscriber(meta.userId, it.id) }
                     ?.let { return missingProvider(it, provider != null) }
                 if (explicit) return failed("client_tool_unavailable", "The selected channel is not an available provider of this tool.")
                 return failed("client_channel_required", "The source is not a connected provider. Select the intended device with channelId; clarify only an ambiguous other destination.")
             }
         }
-        if (channel.restChat == null && !eventService.hasLiveSubscriber(meta.userId, channel.id)) {
+        if (!eventService.hasLiveSubscriber(meta.userId, channel.id)) {
             return failed("client_context_missing", "No device is connected on the selected channel.")
         }
         val arguments = restJsonMapper.valueToTree<JsonNode>(functionCall.arguments - "channelId")
@@ -220,7 +235,7 @@ private class ClientChannelSkill(
         val local = meta.conversationId == channel.id.toString()
         val threadId = sourceExecution?.takeIf { local } ?: UUID.randomUUID()
         return liveTools.call(meta.userId, channel.id, fn.name, functionCall.arguments - "channelId", timeout,
-            sourceExecution = sourceExecution, threadId = threadId, chat = channel.restChat,
+            sourceExecution = sourceExecution, threadId = threadId,
             deviceId = if (local) registry.currentDevice(threadId)?.deviceId else null)
     }
 

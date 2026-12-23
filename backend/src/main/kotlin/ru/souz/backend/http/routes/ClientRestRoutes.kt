@@ -9,6 +9,7 @@ import io.ktor.openapi.GenericElement
 import io.ktor.openapi.JsonSchema
 import io.ktor.openapi.JsonType
 import io.ktor.openapi.Operation
+import io.ktor.openapi.Parameters
 import io.ktor.openapi.Responses
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.header
@@ -61,7 +62,7 @@ import ru.souz.jobs.JobSchedule
 import ru.souz.jobs.JobStatus
 
 internal const val IDEMPOTENCY_KEY = "Idempotency-Key"
-private val clientRestPaths = Regex("/v1/chats/[^/]+/(turns(/[^/]+/result)?|history|threads/[^/]+/cancel)")
+private val clientRestPaths = Regex("/v1/chats/[^/]+/(turns|result|history|threads/[^/]+/cancel)")
 
 internal fun ApplicationCall.isClientRestRequest(): Boolean = when (val path = request.path()) {
     "/v1/chats" -> request.httpMethod == HttpMethod.Post && request.header(IDEMPOTENCY_KEY) != null
@@ -104,29 +105,28 @@ internal data class ClientRestHistory(val role: String, val text: String? = null
 }
 
 internal data class ClientRestTurn(
-    val turnId: String,
     val deviceId: String,
     val threadId: String? = null,
     val text: String? = null,
     val source: String? = null,
-    val deviceType: String? = null,
+    val deviceType: String,
     val capabilities: List<String> = emptyList(),
     val locale: String? = null,
     val timeZone: String? = null,
-    val model: String? = null,
     val history: List<ClientRestHistory> = emptyList(),
     val attachments: List<ClientAttachment> = emptyList(),
 ) {
-    fun toInput(userId: String): ConversationTurn {
+    fun toInput(userId: String, key: UUID): ConversationTurn {
         val deviceCapabilities = capabilities.toSet()
-        if (deviceId.length > 128 || deviceId.any(Char::isISOControl) || deviceCapabilities.size != capabilities.size ||
+        if (deviceId.length > 128 || deviceId.any(Char::isISOControl) || deviceType.isBlank() ||
+            deviceType.any(Char::isISOControl) || deviceCapabilities.size != capabilities.size ||
             (text == null && source != null) || (text != null && text.length > 32_000) || history.size > 64
         ) throw ClientContractException("invalid_request", "Invalid turn.")
         return ConversationTurn(
-            uuid(turnId).toString(), threadId?.let(::uuid),
-            ClientDevice(userId, deviceId, deviceType ?: "unknown", deviceCapabilities),
+            key.toString(), threadId?.let(::uuid),
+            ClientDevice(userId, deviceId, deviceType, deviceCapabilities),
             text?.let { RecognizedTextContent("text", source ?: "text", it) },
-            ClientRequestMeta(locale, timeZone, model).takeIf { locale != null || timeZone != null || model != null },
+            ClientRequestMeta(locale, timeZone).takeIf { locale != null || timeZone != null },
             attachments, history.map(ClientRestHistory::toInput),
         )
     }
@@ -194,7 +194,7 @@ internal fun Route.clientRestRoutes(deps: BackendHttpDependencies) {
 
     post("$chatPath/turns") {
         call.clientRestCommand(deps) { chat, bytes ->
-            val turn = call.decodeClientRest<ClientRestTurn>(bytes).toInput(chat.userId)
+            val turn = call.decodeClientRest<ClientRestTurn>(bytes).toInput(chat.userId, uuid(call.request.header(IDEMPOTENCY_KEY)))
             val threadId = deps.publicClientService.submitRestTurn(chat, turn, deps.clientRestTransport.hasWebhook(chat))
             call.respond(HttpStatusCode.Accepted, ClientRestThreadId(threadId.toString()))
         }
@@ -202,11 +202,12 @@ internal fun Route.clientRestRoutes(deps: BackendHttpDependencies) {
         operationId = "submitRestTurn",
         tag = BackendOpenApiTags.CHATS,
         summary = "Submit a client turn",
-        description = "Use a globally unique UUID for turnId across all chats. Reuse it only to retry the same turn.",
+        description = "Creates the chat if missing. Use a fresh Idempotency-Key per turn and reuse it only for identical retries. " +
+            "Optional history contains up to 64 ordered entries. The final result is delivered asynchronously.",
     ) {
-        parameters { uuidPathParameter("chatId", "Client chat ID.") }
+        parameters { clientWriteParameters() }
         requestBody {
-            jsonBody<ClientRestTurn> { it.copy(required = listOf("turnId", "deviceId"), example = turnExample) }
+            jsonBody<ClientRestTurn> { it.copy(required = listOf("deviceId", "deviceType"), example = turnExample) }
         }
         responses {
             jsonResponse<ClientRestThreadId>(HttpStatusCode.Accepted, "Accepted, or the saved receipt on an identical retry.")
@@ -221,17 +222,16 @@ internal fun Route.clientRestRoutes(deps: BackendHttpDependencies) {
             deps.publicClientService.appendRestHistory(chat, "history:$key", entries.map(ClientRestHistory::toInput))
             call.respond(HttpStatusCode.NoContent)
         }
-    }.describeV1("appendRestHistory", BackendOpenApiTags.CHATS, "Append history without starting the agent") {
-        parameters {
-            uuidPathParameter("chatId", "Client chat ID.")
-            header(IDEMPOTENCY_KEY) { required = true; schema = JsonSchema(type = JsonType.STRING, format = "uuid") }
-        }
-        requestBody { jsonBody<List<ClientRestHistory>>() }
+    }.describeV1("appendRestHistory", BackendOpenApiTags.CHATS, "Append history without starting the agent",
+        "Creates the chat if missing. Append 1 to 64 ordered entries. Use a fresh Idempotency-Key per batch.",
+    ) {
+        parameters { clientWriteParameters() }
+        requestBody { jsonBody<List<ClientRestHistory>> { it.copy(minItems = 1, maxItems = 64) } }
         responses { emptyResponse(HttpStatusCode.NoContent, "History stored."); clientRestErrors() }
     }
 
     post("$chatPath/threads/{threadId}/cancel") {
-        call.clientRestCommand(deps) { chat, bytes ->
+        call.clientRestCommand(deps, existing = true) { chat, bytes ->
             if (bytes.isNotEmpty()) throw ClientContractException("invalid_request", "Cancellation requires an empty body.")
             deps.publicClientService.cancelRestThread(chat, call.requireThreadId())
             call.respond(HttpStatusCode.NoContent)
@@ -244,32 +244,44 @@ internal fun Route.clientRestRoutes(deps: BackendHttpDependencies) {
         responses { emptyResponse(HttpStatusCode.NoContent, "Cancellation accepted or thread already terminal."); clientRestErrors() }
     }
 
-    get("$chatPath/turns/{turnId}/result") {
+    get("$chatPath/result") {
         val chat = call.requireRestChatAccess(deps)
-        val result = deps.clientDelivery.result(chat.userId, chat.id, uuid(call.parameters["turnId"]))
+        val result = deps.clientDelivery.result(chat.userId, chat.id)
         if (result == null) call.respond(HttpStatusCode.NoContent) else call.respond(result)
-    }.describeV1("getClientRestResult", BackendOpenApiTags.CHATS, "Read the saved final for a client turn") {
+    }.describeV1("getClientRestResult", BackendOpenApiTags.CHATS, "Read the result of the latest accepted turn") {
         parameters {
             uuidPathParameter("chatId", "Client chat ID.")
-            uuidPathParameter("turnId", "Client-assigned turn ID.")
         }
         responses {
             jsonResponse<ClientRestResult>(HttpStatusCode.OK, "Saved final text, attachments or error.")
-            emptyResponse(HttpStatusCode.NoContent, "The turn is still pending.")
+            emptyResponse(HttpStatusCode.NoContent, "No turn yet or the latest turn is pending.")
             clientRestErrors()
         }
     }
 }
 
-private suspend inline fun ApplicationCall.clientRestCommand(deps: BackendHttpDependencies, command: (Chat, ByteArray) -> Unit) {
-    val chat = requireRestChatAccess(deps)
+private fun Parameters.Builder.clientWriteParameters() {
+    uuidPathParameter("chatId", "Client-assigned chat ID, stable across turns.")
+    header(IDEMPOTENCY_KEY) { required = true; schema = JsonSchema(type = JsonType.STRING, format = "uuid") }
+}
+
+private suspend inline fun ApplicationCall.clientRestCommand(
+    deps: BackendHttpDependencies,
+    existing: Boolean = false,
+    command: (Chat, ByteArray) -> Unit,
+) {
+    val chat = if (existing) requireRestChatAccess(deps) else {
+        val identity = restClientIdentity(deps)
+        val now = Instant.now()
+        Chat(requireChatId(), identity.userId, null, false, now, now, clientIntegrationId = identity.integrationId)
+    }
     val body = clientRestBody()
     try {
         command(chat, body)
     } catch (route: ClientThreadOwner) {
         val forwarded = if (request.header(REST_FORWARDED) == null) {
             deps.clientRestTransport.forward(
-                route.owner, request.path(), chat.userId, checkNotNull(trustedProxyCredential()), body,
+                route.owner, request.path(), chat.userId, checkNotNull(trustedProxyCredential()), body, request.header(IDEMPOTENCY_KEY),
             )
         } else null
         if (forwarded == null) throw ClientContractException("thread_unavailable", "The thread owner is unavailable.")
@@ -327,13 +339,13 @@ private fun parseThreadCursor(value: String): ClientThreadCursor {
 private fun Responses.Builder.clientRestErrors() {
     jsonResponse<ClientRestError>(HttpStatusCode.BadRequest, "Invalid request.")
     jsonResponse<ClientRestError>(HttpStatusCode.Unauthorized, "Trusted proxy authentication is required.")
-    jsonResponse<ClientRestError>(HttpStatusCode.NotFound, "Chat, thread or turn not found.")
+    jsonResponse<ClientRestError>(HttpStatusCode.NotFound, "Chat or thread not found.")
     jsonResponse<ClientRestError>(HttpStatusCode.Conflict, "The request conflicts with existing data.")
     jsonResponse<ClientRestError>(HttpStatusCode.ServiceUnavailable, "The active thread owner is unavailable.")
 }
 
 private val turnExample = GenericElement(mapOf(
-    "turnId" to GenericElement("22222222-2222-4222-8222-222222222222"),
+    "deviceType" to GenericElement("SBERBOOM_AURA"),
     "deviceId" to GenericElement("living-room"),
     "text" to GenericElement("And after that?"),
     "history" to GenericElement(listOf(

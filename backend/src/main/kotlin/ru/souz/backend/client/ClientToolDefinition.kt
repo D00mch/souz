@@ -15,9 +15,7 @@ data class ClientToolDefinition(
 
 internal data class ClientToolDiscoveryResult(val tools: List<ClientToolDefinition>)
 
-internal const val WS_TOOL_DISCOVERY_NAME = "orion.tools.list"
-internal const val REST_TOOL_DISCOVERY_NAME = "client.tools.list"
-internal val clientToolDiscoveryNames = setOf(WS_TOOL_DISCOVERY_NAME, REST_TOOL_DISCOVERY_NAME)
+internal const val CLIENT_TOOL_DISCOVERY_NAME = "orion.tools.list"
 
 internal fun List<ClientToolDefinition>.normalizeClientTools(
     serverNames: Set<String>

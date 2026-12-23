@@ -22,6 +22,7 @@ import ru.souz.backend.attachments.AttachmentException
 import ru.souz.backend.chat.model.Chat
 import ru.souz.backend.chat.model.ChatRole
 import ru.souz.backend.chat.repository.ChatRepository
+import ru.souz.backend.chat.repository.ChatRequestConflictException
 import ru.souz.backend.client.model.ClientRequest
 import ru.souz.backend.client.repository.ClientFollowUpInput
 import ru.souz.backend.client.repository.ClientHistoryInput
@@ -113,6 +114,23 @@ internal class PublicClientService(
         return checkNotNull(request.threadId)
     }
 
+    private suspend fun ensureRestChat(chat: Chat, allowCreate: Boolean) {
+        val stored = chatRepository.getById(chat.id) ?: if (allowCreate) {
+            try {
+                // Internal chats are excluded from lease recovery. A client-owned UUID still identifies a public chat.
+                chatRepository.getOrCreate(chat.copy(
+                    requestId = "rest.chat:${chat.id}",
+                    payloadHash = PublicPayloadHash.ofValue(chat.id),
+                ))
+            } catch (_: ChatRequestConflictException) {
+                null
+            }
+        } else null
+        if (stored == null || stored.userId != chat.userId || stored.clientIntegrationId != chat.clientIntegrationId ||
+            stored.clientType != chat.clientType || stored.archived
+        ) throw ClientContractException("chat_not_found", "Chat not found.")
+    }
+
     private fun turnKey(chat: Chat, turn: ConversationTurn, kind: String): ClientRequestKey {
         validateDevice(chat, turn.device)
         turn.text?.validatedText()
@@ -136,6 +154,7 @@ internal class PublicClientService(
         chat: Chat, turn: ConversationTurn, key: ClientRequestKey, now: Instant,
     ): ClientRequestResult {
         val history = turn.history.map { it.historyInput() }
+        if (key.kind == REST_TURN) ensureRestChat(chat, allowCreate = turn.threadId == null)
         val result = clientRequestRepository.resolveMessage(
             userId = chat.userId, key = key, requestedThreadId = turn.threadId,
             rejectedRequest = rejectedMessageRequest(key, now),
@@ -150,11 +169,14 @@ internal class PublicClientService(
                 attachments = turn.attachments.importFiles(chat.userId, attachmentStorage),
                 history = history,
             )
-            // A concurrent first turn can win the chat lock while we prepare the new execution.
-            val resolved = if (result == ClientRequestResult.CreateThread) startThread(chat, turn, key, now, input) else result
-            if (resolved is ClientRequestResult.Continue) {
-                continueThread(chat, turn.device, key, resolved.execution.id, now, input)
-            } else resolved
+            // The thread may open or close while the input is being prepared. Recheck under the chat lock.
+            var resolved = result
+            while (resolved == ClientRequestResult.CreateThread || resolved is ClientRequestResult.Continue) {
+                resolved = if (resolved is ClientRequestResult.Continue) {
+                    continueThread(chat, turn, key, resolved.execution.id, now, input)
+                } else startThread(chat, turn, key, now, input)
+            }
+            resolved
         } catch (error: AttachmentException) {
             throw ClientContractException("invalid_request", "Attachment rejected: ${error.code}.")
         }
@@ -164,7 +186,9 @@ internal class PublicClientService(
         if (history.isEmpty() || history.size > 64) throw ClientContractException("invalid_request", "Expected 1 to 64 history entries.")
         val key = ClientRequestKey(chat.id, requestId, "rest.history", PublicPayloadHash.ofValue(history))
         val receipt = key.request(null, ConversationReceipt(), Instant.now())
-        clientRequestRepository.commitHistory(chat.userId, key, history.map { it.historyInput() }, receipt).requireRestSuccess()
+        val inputs = history.map { it.historyInput() }
+        ensureRestChat(chat, allowCreate = true)
+        clientRequestRepository.commitHistory(chat.userId, key, inputs, receipt).requireRestSuccess()
     }
 
     private fun HistoryAppendPayload.historyInput(): ClientHistoryInput {
@@ -387,7 +411,7 @@ internal class PublicClientService(
 
     private suspend fun continueThread(
         chat: Chat,
-        device: ClientDevice,
+        turn: ConversationTurn,
         key: ClientRequestKey,
         threadId: UUID,
         now: Instant,
@@ -399,6 +423,7 @@ internal class PublicClientService(
             threadId = threadId,
             afterSeq = afterSeq,
             input = input,
+            allowNewThread = key.kind == REST_TURN && turn.threadId == null,
             acceptedRequest = turnReceipt(key, threadId, created = false, now),
             rejectedRequest = rejectedMessageRequest(key, now),
         )
@@ -406,7 +431,7 @@ internal class PublicClientService(
             registry.awaitRuntimeAvailable(threadId)
         } == true
         if (runtimeAvailable) {
-            registry.acceptInput(threadId, device) { afterSeq -> commit(afterSeq, input) }?.let { return it }
+            registry.acceptInput(threadId, turn.device) { afterSeq -> commit(afterSeq, input) }?.let { return it }
         }
         return commit(afterSeq = 0L, input = null)
     }
@@ -462,7 +487,7 @@ internal class PublicClientService(
             throw ClientContractException("invalid_request", "device.userId does not own the chat.")
         }
         device.deviceId.required("device.deviceId")
-        if (device.deviceType !in supportedDeviceTypes) throw ClientContractException("invalid_request", "Unsupported deviceType.")
+        if (chat.clientIntegrationId == null && device.deviceType !in supportedDeviceTypes) throw ClientContractException("invalid_request", "Unsupported deviceType.")
         if (!supportedDeviceCapabilities.containsAll(device.capabilities)) {
             throw ClientContractException("invalid_request", "Unsupported device capability.")
         }

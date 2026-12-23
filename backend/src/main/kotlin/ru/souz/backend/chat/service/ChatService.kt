@@ -6,7 +6,6 @@ import java.util.UUID
 import ru.souz.backend.client.PublicPayloadHash
 import ru.souz.backend.client.ClientToolDefinition
 import ru.souz.backend.client.normalizeClientTools
-import ru.souz.backend.client.REST_TOOL_DISCOVERY_NAME
 import ru.souz.backend.chat.model.Chat
 import ru.souz.backend.chat.repository.ChatRequestConflictException
 import ru.souz.backend.chat.repository.ChatRepository
@@ -69,9 +68,7 @@ class ChatService(
         clientIntegrationId: String? = null,
     ): CreateClientChatResult {
         val normalizedTitle = title?.trim()?.takeIf { it.isNotEmpty() }
-        val normalizedTools = tools.normalizeClientTools(
-            if (clientIntegrationId == null) serverToolNames else serverToolNames + REST_TOOL_DISCOVERY_NAME,
-        )
+        val normalizedTools = tools.normalizeClientTools(serverToolNames)
         if (parameters.size > 128 || parameters.any { (key, value) -> key.length > 256 || value.length > PersonalitySnapshot.MAX_PROMPT_LENGTH } ||
             parameters["your_name"]?.contains('\u0000') == true
         ) {

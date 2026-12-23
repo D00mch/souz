@@ -1,10 +1,13 @@
 package ru.souz.backend.e2e
 
+import com.sun.net.httpserver.HttpServer
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.http.HttpStatusCode
+import java.net.InetSocketAddress
 import java.time.Instant
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.UUID
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -12,6 +15,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import ru.souz.backend.client.AtlasToolCatalogConfig
 import ru.souz.backend.client.ClientRestIntegration
 import ru.souz.backend.client.ClientRestTransportConfig
 import ru.souz.backend.config.BackendFeatureFlags
@@ -31,6 +35,157 @@ class BackendClientRestE2eTest {
             trusted(user, token)
             header("Idempotency-Key", key.toString())
         }
+
+    private suspend fun BackendE2eScope.write(path: String, body: String, key: UUID? = UUID.randomUUID()) =
+        client.post(path) {
+            trusted(user, REST_TEST_PROXY_TOKEN)
+            if (key != null) header("Idempotency-Key", key.toString())
+            jsonBody(body)
+        }
+
+    private suspend fun BackendE2eScope.submit(chat: UUID, text: String): UUID {
+        val response = write("/v1/chats/$chat/turns", """{"deviceId":"device","deviceType":"SBERBOOM_AURA","text":"$text"}""")
+        assertEquals(HttpStatusCode.Accepted, response.status)
+        return UUID.fromString(response.jsonBody()["threadId"].asText())
+    }
+
+    @Test
+    fun `history creates the chat once and appends only valid batches`() =
+        backendE2eTest("rest_append", configureApp = { it.copy(clientRest = clients) }) {
+            val chat = UUID.randomUUID()
+            val path = "/v1/chats/$chat"
+            fun batch(n: Int) = restJsonMapper.writeValueAsString(List(n) { mapOf("role" to "user", "text" to "line $it") })
+            val key = UUID.randomUUID()
+            for (count in listOf(0, 65)) assertEquals(400, write("$path/history", batch(count), key).status.value)
+            val one = """{"deviceId":"device","deviceType":"product","text":"next"}"""
+            assertEquals(400, write("$path/turns", one, null).status.value)
+            assertEquals(400, write("$path/turns", one.replace("product", " "), key).status.value)
+            assertEquals(400, write("$path/turns", one.dropLast(1) + ""","history":${batch(65)}}""", key).status.value)
+            assertEquals(404, restGet("$path/result").status.value)
+            repeat(2) { assertEquals(204, write("$path/history", batch(64), key).status.value) }
+            assertEquals(409, write("$path/history", batch(63), key).status.value)
+            assertEquals(204, restGet("$path/result").status.value)
+            assertTrue(restGet("/v1/threads").jsonBody()["items"].isEmpty)
+            assertEquals(204, write("$path/history", batch(1)).status.value)
+            backend.awaitExecution(submit(chat, "next"))
+            val expected = List(64) { "line $it" } + "line 0" + "next"
+            assertEquals(expected, llm.requests.single().messages.map { it.content }.filter { it in expected })
+        }
+
+    @Test
+    fun `lease recovery fails a thread in an implicitly created chat and retains its final result`() =
+        backendE2eTest("rest_expired", configureApp = { it.copy(clientRest = clients) }) {
+            val chat = UUID.randomUUID()
+            llm.pausePromptUntilReleased("unfinished")
+            try {
+                val thread = submit(chat, "unfinished")
+                llm.awaitPrompt("unfinished")
+                backend.sql { connection ->
+                    connection.prepareStatement("update agent_executions set runtime_lease_until = now() - interval '1 minute' where id = ?").use {
+                        it.setObject(1, thread)
+                        assertEquals(1, it.executeUpdate())
+                    }
+                }
+                backend.recoverClientThreads()
+                assertEquals("thread_failed", restGet("/v1/chats/$chat/result").jsonBody()["error"].asText())
+            } finally {
+                llm.releasePrompt("unfinished")
+            }
+        }
+
+    @Test
+    fun `only unclaimed finals can be replaced and a retry blocks later deliveries for the same chat`() =
+        backendE2eTest("rest_outbox", configureApp = { it.copy(clientRest = clients) }) {
+            val chat = UUID.randomUUID()
+            val queue = backend.dependencies.clientDelivery
+            // Drive the real queue without a background consumer racing the assertions.
+            suspend fun complete(text: String): UUID {
+                val thread = submit(chat, text)
+                backend.awaitExecution(thread)
+                backend.sql { connection ->
+                    connection.prepareStatement("update client_rest_deliveries set pending = true where thread_id = ?").use {
+                        it.setObject(1, thread)
+                        assertEquals(1, it.executeUpdate())
+                    }
+                }
+                return thread
+            }
+            complete("first")
+            val second = complete("second")
+            val claim = checkNotNull(queue.claim(clients.integrations.keys))
+            assertEquals(second, claim.threadId)
+            assertEquals(chat, claim.event.chatId)
+            llm.pausePromptUntilReleased("third")
+            val third = try {
+                val thread = submit(chat, "third")
+                assertEquals(204, restGet("/v1/chats/$chat/result").status.value)
+                thread
+            } finally {
+                llm.releasePrompt("third")
+            }
+            backend.awaitExecution(third)
+            backend.sql { it.createStatement().use { sql -> sql.executeUpdate("update client_rest_deliveries set pending = true where thread_id = '$third'") } }
+            assertNull(queue.claim(clients.integrations.keys))
+            queue.settle(claim, 0)
+            val retry = checkNotNull(queue.claim(clients.integrations.keys))
+            assertEquals(claim.copy(attempt = 2), retry)
+            queue.settle(retry, null)
+            val last = checkNotNull(queue.claim(clients.integrations.keys))
+            assertEquals(third, last.threadId)
+            assertTrue(claim.deliveryKey != last.deliveryKey)
+            assertEquals(restGet("/v1/chats/$chat/result").jsonBody()["text"].asText(), last.event.text)
+        }
+
+    @Test
+    fun `a REST skill uses the pinned Atlas adapter and rechecks access before dispatch`() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val origin = "http://127.0.0.1:${server.address.port}"
+        val version = UUID.randomUUID()
+        val calls = CopyOnWriteArrayList<String>()
+        val snapshot = """
+            {"generation":1,"record":{"registry":{"id":"speaker","format":"app-catalog.project","revision":"1"},
+             "content":{"applications":[{"appVersions":[{"app_version_id":"$version","backend":{"executor_type":"orion_http",
+              "config":{"app_info":{},"adapters":{"clock":{"http":{"endpoint":"$origin/time","timeout":"2s"}}}}}}]}],
+             "speaker":{"functions":[{"registry":{"format":"gigachat.signature","speaker":{"route":{"skill":"clock"}}},
+              "app_version_id":"$version","content":{"name":"get_time","description":"Clock","parameters":{"type":"object"}}}]}}}}
+        """.trimIndent()
+        server.createContext("/v1/environments/ift/apps/speaker") { exchange ->
+            val access = exchange.requestURI.query == "access_only=true"
+            check(exchange.requestHeaders.getFirst("Authorization") == "Bearer test-atlas")
+            calls.add(if (access) "access" else "snapshot")
+            val data = if (access && "call" in calls) """{"generation":2,"stopped":true}""" else snapshot
+            exchange.sendResponseHeaders(200, data.length.toLong())
+            exchange.responseBody.use { it.write(data.encodeToByteArray()) }
+        }
+        server.createContext("/time") { exchange ->
+            check(exchange.requestHeaders.getFirst("Authorization") == null)
+            val request = restJsonMapper.readTree(exchange.requestBody)
+            check(request["messageName"].asText() == "MESSAGE_TO_SKILL")
+            check(request.at("/payload/function_call/name").asText() == "get_time")
+            check(request.at("/payload/device/deviceId").asText() == "device")
+            calls.add("call")
+            val body = """{"messageName":"DATA_FOR_GIGACHAT","messageId":${request["messageId"]},
+                "sessionId":${request["sessionId"]},"uuid":${request["uuid"]},
+                "payload":{"function_result":{"name":"get_time","content":"15:30"}}}""".encodeToByteArray()
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.start()
+        try {
+            val config = ClientRestTransportConfig(mapOf("test" to ClientRestIntegration(REST_TEST_PROXY_TOKEN, atlasProject = "speaker")),
+                atlas = AtlasToolCatalogConfig(origin, "ift", "test-atlas"))
+            backendE2eTest("rest_atlas", configureApp = { it.copy(clientRest = config) }) {
+                llm.requestSkill("get_time", emptyMap())
+                repeat(2) { backend.awaitExecution(submit(UUID.randomUUID(), "time")) }
+                assertEquals(listOf("snapshot", "access", "call", "access"), calls)
+                val results = llm.requests.flatMap { it.messages }.filter { it.name == "RunSkillCommand" }
+                assertTrue(results.any { "15:30" in it.content })
+                assertTrue(results.any { "tool_unavailable" in it.content })
+            }
+        } finally {
+            server.stop(0)
+        }
+    }
 
     @Test
     fun `scheduled tasks are owner scoped and filtered before paging`() {
@@ -78,7 +233,8 @@ class BackendClientRestE2eTest {
             val turn = UUID.randomUUID()
             suspend fun submit(id: UUID) = client.post("/v1/chats/$chat/turns") {
                 trusted(user, token = REST_TEST_PROXY_TOKEN)
-                jsonBody("""{"turnId":"$id","deviceId":"device","text":"Pick an option"}""")
+                header("Idempotency-Key", id.toString())
+                jsonBody("""{"deviceType":"SBERBOOM_AURA","deviceId":"device","text":"Pick an option"}""")
             }
             val submitted = submit(turn)
             assertEquals(HttpStatusCode.Accepted, submitted.status)
@@ -97,7 +253,7 @@ class BackendClientRestE2eTest {
                 trusted(user, token = REST_TEST_PROXY_TOKEN)
             }
             assertEquals(HttpStatusCode.NoContent, cancel.status)
-            val result = restGet("/v1/chats/$chat/turns/$turn/result")
+            val result = restGet("/v1/chats/$chat/result")
             assertEquals(HttpStatusCode.OK, result.status)
             assertEquals("thread_cancelled", result.jsonBody()["error"].asText())
 
@@ -123,7 +279,7 @@ class BackendClientRestE2eTest {
         val model = E2eLlmApi().apply { pauseUntilReleased() }
         val secondToken = "second-test-proxy"
         val integrations = clients.integrations +
-            ("second-client" to ClientRestIntegration(secondToken, "http://127.0.0.1:49102/events", "second-callback"))
+            ("second-client" to ClientRestIntegration(secondToken, "http://127.0.0.1:49102/events"))
         backendE2eTest("client_rest_e2e", llm = model,
             configureApp = { it.copy(clientRest = ClientRestTransportConfig(integrations)) },
         ) {
@@ -138,15 +294,17 @@ class BackendClientRestE2eTest {
                 val otherChat = createChat(key, secondToken)
                 assertEquals(HttpStatusCode.Created, otherChat.status)
                 assertTrue(chatId != otherChat.jsonBody()["chatId"].asText())
-                val turnId = UUID.randomUUID().toString()
+                val turnKey = UUID.randomUUID().toString()
                 val body = """
-                    {"turnId":"$turnId","deviceId":"living-room","text":"Continue the story",
+                    {"deviceId":"living-room","text":"Continue the story",
                      "deviceType":"smart_speaker","capabilities":["speech"],"source":"voice",
                      "history":[{"role":"user","text":"Once upon a time"},{"role":"assistant","text":"There was a castle."}]}
                 """.trimIndent()
-                val turns = "/v1/chats/$chatId/turns"
+                val lazyChat = UUID.randomUUID()
+                val turns = "/v1/chats/$lazyChat/turns"
                 suspend fun submit(input: String, token: String = REST_TEST_PROXY_TOKEN) = client.post(turns) {
                     trusted(user, token)
+                    header("Idempotency-Key", turnKey)
                     jsonBody(input)
                 }
                 val threadId = coroutineScope {
@@ -157,10 +315,10 @@ class BackendClientRestE2eTest {
                     assertEquals(listOf("threadId"), receipts.first().fieldNames().asSequence().toList())
                     receipts.first()["threadId"].asText()
                 }
-                val status = restGet("/v1/chats/$chatId/threads/$threadId?clientType=backend")
+                val status = restGet("/v1/chats/$lazyChat/threads/$threadId?clientType=backend")
                 assertEquals(HttpStatusCode.OK, status.status)
                 val otherUser = UUID.randomUUID().toString()
-                val resultPath = "$turns/$turnId/result"
+                val resultPath = "/v1/chats/$lazyChat/result"
                 for ((userId, token) in listOf(otherUser to REST_TEST_PROXY_TOKEN, user to secondToken)) {
                     val threads = restGet("/v1/threads?scope=all", userId, token)
                     assertEquals(HttpStatusCode.OK, threads.status)

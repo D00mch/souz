@@ -1,7 +1,6 @@
 package ru.souz.backend.client
 
 import com.fasterxml.jackson.core.JsonProcessingException
-import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.module.kotlin.readValue
 import java.io.IOException
 import java.net.URI
@@ -9,11 +8,9 @@ import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
-import java.time.Instant
 import java.security.MessageDigest
 import java.util.UUID
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
@@ -21,34 +18,25 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
 import ru.souz.backend.common.BackendConfigurationException
 import ru.souz.backend.chat.model.Chat
 import ru.souz.backend.events.model.AgentLiveEvent
 import ru.souz.backend.events.model.AssistantMessagePayload
 import ru.souz.backend.http.BackendOpenApiSecurity
-import ru.souz.llms.LLMRequest
+import ru.souz.llms.LLMToolSetup
 import ru.souz.backend.storage.postgres.PostgresClientDelivery
 import ru.souz.llms.restJsonMapper
-import ru.souz.mcp.McpHttpSession
-import ru.souz.mcp.McpNetworkPolicy
-import ru.souz.mcp.createMcpHttpClient
 
 internal const val REST_FORWARDED = "X-Souz-Forwarded"
 
 data class ClientRestIntegration(
     val proxyToken: String,
     val webhookUrl: String? = null,
-    val outboundToken: String? = null,
-    val mcpUrl: String? = null,
     val atlasProject: String? = null,
-    val toolCallUrl: String? = null,
-    val atlasExcludedTools: Set<String> = emptySet(),
+    val userChannel: String = "B2C",
 ) {
-    internal val authorizationHeader: String get() = "Bearer ${checkNotNull(outboundToken)}"
-
-    override fun toString(): String = "ClientRestIntegration(mcpEnabled=${mcpUrl != null}, atlasEnabled=${atlasProject != null})"
+    override fun toString(): String = "ClientRestIntegration(atlasEnabled=${atlasProject != null})"
 }
 
 data class ClientRestTransportConfig(
@@ -63,24 +51,10 @@ data class ClientRestTransportConfig(
             require(client.proxyToken.isNotBlank() && client.proxyToken == client.proxyToken.trim() && proxyTokens.add(client.proxyToken)) {
                 "Each REST client integration requires a distinct proxy token."
             }
-            val outboundToken = client.outboundToken
-            require(
-                if (outboundToken == null) client.webhookUrl == null && client.mcpUrl == null && client.toolCallUrl == null
-                else outboundToken.isNotBlank() && outboundToken.none(Char::isISOControl),
-            ) {
-                "A webhook or tool endpoint requires a valid outbound token."
-            }
             client.webhookUrl?.let(::validateEndpoint)
-            client.mcpUrl?.let(::validateEndpoint)
-            client.toolCallUrl?.let(::validateEndpoint)
-            val project = client.atlasProject
-            if (project != null) {
+            client.atlasProject?.let { project ->
                 require(project.matches(Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,63}"))) { "Invalid Atlas project ID." }
-                require(atlas != null && client.toolCallUrl != null && client.mcpUrl == null) {
-                    "Atlas-backed clients require Atlas configuration and toolCallUrl."
-                }
-            } else {
-                require(client.toolCallUrl == null && client.atlasExcludedTools.isEmpty()) { "Configure atlasProject for Atlas-backed tools." }
+                require(atlas != null && client.userChannel.isNotBlank()) { "Atlas project requires a catalogue and user channel." }
             }
         }
         require(ownerOrigin == null || restOrigin(ownerOrigin) != null) {
@@ -130,8 +104,6 @@ internal class ClientRestTransport(
     private val http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(2)).build()
     private val atlas = config.atlas?.let { AtlasToolCatalog(it, http) }
     private val webhookClients = config.integrations.filterValues { it.webhookUrl != null }
-    private val mcp = config.integrations.values.mapNotNull { it.mcpUrl }.toSet()
-        .takeIf { it.isNotEmpty() }?.let { createMcpHttpClient(McpNetworkPolicy(it)) }
     private val progress = Channel<AgentLiveEvent>(64)
     private val logger = LoggerFactory.getLogger(ClientRestTransport::class.java)
 
@@ -142,19 +114,12 @@ internal class ClientRestTransport(
         }?.key
     }
 
-    fun hasToolEndpoint(chat: Chat): Boolean = config.integrations[chat.clientIntegrationId]?.let {
-        it.toolCallUrl != null || it.mcpUrl != null
-    } == true
+    val hasAtlas: Boolean get() = atlas != null
 
-    suspend fun withAtlasTools(catalogue: ClientToolCatalogue): ClientToolCatalogue {
-        val chat = catalogue.channel.restChat ?: return catalogue
-        val client = config.integrations[chat.clientIntegrationId] ?: return catalogue
-        val project = client.atlasProject ?: return catalogue
-        val tools = checkNotNull(atlas).tools(project, client.atlasExcludedTools)
-        return catalogue.copy(
-            tools = (tools.orEmpty() + catalogue.tools).distinctBy { it.name },
-            channel = catalogue.channel.copy(discoveryComplete = tools != null, discoverable = false),
-        )
+    suspend fun skills(chat: Chat): List<LLMToolSetup> {
+        val client = config.integrations[chat.clientIntegrationId] ?: return emptyList()
+        val project = client.atlasProject ?: return emptyList()
+        return checkNotNull(atlas).skills(project, chat, client.userChannel, registry)
     }
 
     fun hasWebhook(chat: Chat): Boolean = chat.clientIntegrationId in webhookClients
@@ -170,9 +135,9 @@ internal class ClientRestTransport(
             val threadId = event.executionId ?: return
             val target = delivery.activeTurn(threadId, event.createdAt) ?: return
             val client = webhookClients[target.integrationId] ?: return
-            val order = registry.nextProgressOrder(threadId, target.turnId) ?: return
+            val order = registry.nextProgressOrder(threadId, target.requestKey) ?: return
             val text = (event.payload as AssistantMessagePayload).content
-            send(client, ClientRestEvent(target.turnId, false, text, order = order), Duration.ofSeconds(1))
+            send(client, ClientRestEvent(target.chatId, false, text, order = order), Duration.ofSeconds(1))
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -191,7 +156,7 @@ internal class ClientRestTransport(
                         delay(100.milliseconds)
                         continue
                     }
-                    val delivered = send(webhookClients.getValue(claim.integrationId), claim.event, Duration.ofSeconds(4))
+                    val delivered = send(webhookClients.getValue(claim.integrationId), claim.event, Duration.ofSeconds(4), claim.deliveryKey)
                     val retryDelay = if (delivered) null else 500L shl (claim.attempt - 1).coerceIn(0, 7)
                     delivery.settle(claim, retryDelay)
                 } catch (cancelled: CancellationException) {
@@ -204,9 +169,11 @@ internal class ClientRestTransport(
         }
     }
 
-    private suspend fun send(client: ClientRestIntegration, event: ClientRestEvent, timeout: Duration): Boolean = try {
+    private suspend fun send(
+        client: ClientRestIntegration, event: ClientRestEvent, timeout: Duration, deliveryKey: UUID? = null,
+    ): Boolean = try {
         val request = post(checkNotNull(client.webhookUrl), restJsonMapper.writeValueAsBytes(event), timeout)
-            .header("Authorization", client.authorizationHeader).build()
+            .apply { deliveryKey?.let { header("Idempotency-Key", it.toString()) } }.build()
         http.sendAsync(request, HttpResponse.BodyHandlers.discarding()).await().statusCode() in 200..299
     } catch (cancelled: CancellationException) {
         throw cancelled
@@ -216,7 +183,7 @@ internal class ClientRestTransport(
     }
 
     suspend fun forward(
-        owner: String, path: String, userId: String, proxyToken: String, body: ByteArray,
+        owner: String, path: String, userId: String, proxyToken: String, body: ByteArray, idempotencyKey: String?,
     ): HttpResponse<ByteArray>? {
         val origin = restOrigin(owner.substringBefore('#', missingDelimiterValue = "")) ?: return null
         if (origin.toString() == config.ownerOrigin) return null
@@ -224,6 +191,7 @@ internal class ClientRestTransport(
             .header(BackendOpenApiSecurity.USER_IDENTITY_HEADER, userId)
             .header(BackendOpenApiSecurity.PROXY_AUTH_HEADER, proxyToken)
             .header(REST_FORWARDED, "1")
+            .apply { idempotencyKey?.let { header("Idempotency-Key", it) } }
             .build()
         return try {
             http.sendAsync(request, HttpResponse.BodyHandlers.ofByteArray()).await()
@@ -232,113 +200,11 @@ internal class ClientRestTransport(
         }
     }
 
-    suspend fun callTool(
-        chat: Chat, threadId: UUID, callId: String, deadline: Instant, name: String, arguments: Map<String, Any?>,
-    ): ClientToolOutcome {
-        val client = config.integrations[chat.clientIntegrationId] ?: return failure("failed", "tool_unavailable")
-        val turn = delivery.activeTurn(threadId, Instant.now())?.takeIf { it.chatId == chat.id }
-        val routing = if (turn == null) "X-Chat-Id" to chat.id.toString() else "X-Turn-Id" to turn.turnId.toString()
-        val headers = mapOf(routing, "Authorization" to client.authorizationHeader,
-            "X-Tool-Call-Id" to callId, "X-Tool-Deadline-At" to deadline.toString())
-        val timeLeft = Duration.between(Instant.now(), deadline).toMillis()
-        return toolRequest(timeLeft, "client_tool_outcome_unknown") {
-            when {
-                client.toolCallUrl != null -> callRestTool(client.toolCallUrl, headers, Duration.ofMillis(timeLeft), name, arguments)
-                client.mcpUrl != null -> withMcpSession(client.mcpUrl, headers, timeLeft) { session ->
-                    parseClientRestToolOutcome(restJsonMapper.readTree(session.callTool(name, arguments)))
-                        ?: failure("failed", "invalid_tool_result")
-                }
-                else -> failure("failed", "tool_unavailable")
-            }
-        }
-    }
-
-    private suspend fun callRestTool(
-        endpoint: String, headers: Map<String, String>, timeout: Duration, name: String, arguments: Map<String, Any?>,
-    ): ClientToolOutcome {
-        val body = restJsonMapper.writeValueAsBytes(mapOf("name" to name, "arguments" to arguments))
-        val request = post(endpoint, body, timeout)
-        headers.forEach { (key, value) -> request.header(key, value) }
-        val reply = http.sendAsync(request.build(), HttpResponse.BodyHandlers.ofByteArray()).await()
-        return when (reply.statusCode()) {
-            200 -> parseToolOutcome(restJsonMapper.readTree(reply.body())) ?: failure("failed", "invalid_tool_result")
-            400 -> failure("failed", "invalid_client_tool_request")
-            404 -> failure("failed", "tool_unavailable")
-            else -> failure("failed", "client_tool_outcome_unknown")
-        }
-    }
-
-    suspend fun discoverTools(chat: Chat, timeout: Duration): ClientToolOutcome {
-        val client = config.integrations[chat.clientIntegrationId]
-        if (client?.mcpUrl == null) return failure("failed", "tool_unavailable")
-        val millis = timeout.toMillis()
-        return toolRequest(millis, "invalid_client_tool_catalogue") {
-            val definitions = client.listTools(chat, millis).map { tool ->
-                ClientToolDefinition(tool.name, tool.description.ifBlank { tool.name },
-                    restJsonMapper.treeToValue(tool.inputSchema, LLMRequest.Parameters::class.java))
-            }
-            ClientToolOutcome("succeeded", restJsonMapper.valueToTree(ClientToolDiscoveryResult(definitions)), null)
-        }
-    }
-
-    private suspend fun ClientRestIntegration.listTools(chat: Chat, millis: Long) =
-        withMcpSession(checkNotNull(mcpUrl), mapOf("Authorization" to authorizationHeader, "X-Chat-Id" to chat.id.toString()), millis) {
-            it.listTools()
-        }
-
-    private suspend fun <T> withMcpSession(
-        endpoint: String, headers: Map<String, String>, millis: Long, request: suspend (McpHttpSession) -> T,
-    ): T {
-        val session = McpHttpSession.connect(checkNotNull(mcp), endpoint, millis, requestHeaders = headers)
-        return try {
-            request(session)
-        } finally {
-            session.close()
-        }
-    }
-
-    private suspend fun toolRequest(millis: Long, failureCode: String, request: suspend () -> ClientToolOutcome) = try {
-        withTimeoutOrNull(millis.milliseconds) { request() } ?: failure("timed_out", "client_tool_timed_out")
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (_: Exception) {
-        failure("failed", failureCode)
-    }
-
     private fun post(url: String, body: ByteArray, timeout: Duration) = HttpRequest.newBuilder(URI.create(url))
         .timeout(timeout).header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofByteArray(body))
 
-    private fun failure(status: String, code: String) = ClientToolOutcome(status, null, ClientError(code, "REST client tool call failed."))
-
     override fun close() {
         progress.close()
-        mcp?.close()
         http.close()
     }
-}
-
-internal fun parseClientRestToolOutcome(response: JsonNode): ClientToolOutcome? {
-    val outcome = response.path("structuredContent")
-    if (outcome.path("status").asText() == "succeeded" && response.path("isError").asBoolean()) return null
-    return parseToolOutcome(outcome)
-}
-
-private fun parseToolOutcome(outcome: JsonNode): ClientToolOutcome? {
-    val status = outcome.path("status").asText()
-    val result = outcome["result"]?.takeUnless(JsonNode::isNull)
-    val error = outcome["error"]?.takeUnless(JsonNode::isNull)
-    if (status == "succeeded") {
-        return if (result?.isObject == true && error == null) {
-            ClientToolOutcome(status, result, null)
-        } else {
-            null
-        }
-    }
-    if (status !in supportedToolResultStatuses || result != null) return null
-    val clientError = error?.let {
-        val code = it.path("code").textValue() ?: return null
-        val message = it.path("message").textValue() ?: return null
-        ClientError(code, message)
-    }
-    return ClientToolOutcome(status, null, clientError)
 }

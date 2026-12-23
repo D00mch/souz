@@ -359,12 +359,11 @@ fun backendDiModule(
                 .toolsByCategory.values.flatMap { it.keys }.toSet() + BackendToolCapabilityPolicy.executionBoundToolNames,
         )
     }
-    bindSingleton {
-        LiveClientToolDispatcher(instance(), instance(), instance(), clientRest = instance(), clientImages = instanceOrNull())
-    }
+    bindSingleton { LiveClientToolDispatcher(instance(), instance(), instance()) }
     bindSingleton { PersonalitySync(instance(), instance(), instance(), instance()) }
     bindSingleton {
         BackendClientSkills(
+            rest = instance(),
             liveTools = instance(),
             registry = instance(),
             eventService = instance(),

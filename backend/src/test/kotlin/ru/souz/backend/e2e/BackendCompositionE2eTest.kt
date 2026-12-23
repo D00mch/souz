@@ -547,7 +547,7 @@ class BackendCompositionE2eTest {
             "/v1/scheduled-tasks" to setOf("get"),
             "/v1/chats/{chatId}/threads/{threadId}" to setOf("get"),
             "/v1/chats/{chatId}/turns" to setOf("post"),
-            "/v1/chats/{chatId}/turns/{turnId}/result" to setOf("get"),
+            "/v1/chats/{chatId}/result" to setOf("get"),
             "/v1/chats/{chatId}/history" to setOf("post"),
             "/v1/chats/{chatId}/threads/{threadId}/cancel" to setOf("post"),
             "/v1/chats/{chatId}/title" to setOf("patch"),

@@ -69,6 +69,7 @@ interface ClientRequestRepository {
         afterSeq: Long,
         input: ClientFollowUpInput?,
         acceptedRequest: ClientRequest,
+        allowNewThread: Boolean = false,
         rejectedRequest: (AgentExecution?) -> ClientRequest,
     ): ClientRequestResult
 

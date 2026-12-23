@@ -23,6 +23,7 @@ import ru.souz.backend.client.repository.ClientRequestResult
 import ru.souz.backend.execution.model.AgentExecution
 import ru.souz.backend.execution.model.AgentExecutionStatus
 import ru.souz.backend.execution.model.acceptsInput
+import ru.souz.backend.execution.model.isActive
 import ru.souz.backend.metrics.BackendMetrics
 
 class PostgresClientRequestRepository(
@@ -84,9 +85,11 @@ class PostgresClientRequestRepository(
         afterSeq: Long,
         input: ClientFollowUpInput?,
         acceptedRequest: ClientRequest,
+        allowNewThread: Boolean,
         rejectedRequest: (AgentExecution?) -> ClientRequest,
     ): ClientRequestResult = serialize(userId, key) {
         val execution = findExecution(userId, key.chatId, threadId)
+        if (allowNewThread && execution?.status?.isActive() == false) return@serialize ClientRequestResult.CreateThread
         if (key.kind == REST_TURN && execution?.status?.acceptsInput() == true) {
             execution.requireRestRuntime(input != null)
         }
@@ -203,15 +206,24 @@ class PostgresClientRequestRepository(
 
 private fun Connection.bindDelivery(key: ClientRequestKey, request: ClientRequest) {
     if (key.kind != REST_TURN) return
+    // Admission holds the chat lock. A claimed final must survive retries, even after a later turn.
     prepareStatement("""
-        insert into client_rest_deliveries(thread_id, turn_id, acknowledged)
-        values (?, ?, ?)
-        on conflict (thread_id) do update set turn_id = excluded.turn_id, bound_at = excluded.bound_at,
-            acknowledged = excluded.acknowledged
+        update client_rest_deliveries set pending = false
+        where chat_id = ? and thread_id <> ? and pending and attempts = 0
+    """.trimIndent()).use { statement ->
+        statement.setObject(1, key.chatId)
+        statement.setObject(2, request.threadId)
+        statement.executeUpdate()
+    }
+    prepareStatement("""
+        insert into client_rest_deliveries(thread_id, chat_id, request_key, pending)
+        values (?, ?, ?, ?)
+        on conflict (thread_id) do update set request_key = excluded.request_key, bound_at = excluded.bound_at
     """.trimIndent()).use { statement ->
         statement.setObject(1, request.threadId)
-        statement.setObject(2, UUID.fromString(key.requestId))
-        statement.setBoolean(3, !key.scheduleWebhook)
+        statement.setObject(2, key.chatId)
+        statement.setObject(3, UUID.fromString(key.requestId))
+        statement.setBoolean(4, key.scheduleWebhook)
         statement.executeUpdate()
     }
 }
