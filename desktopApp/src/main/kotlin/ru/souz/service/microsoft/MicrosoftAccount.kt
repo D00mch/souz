@@ -223,7 +223,8 @@ internal class MicrosoftAccount(
         const val authority = "https://login.microsoftonline.com/common/oauth2/v2.0"
         const val callbackPath = "/souz-microsoft"
         const val scopes = "offline_access https://graph.microsoft.com/User.Read " +
-            "https://graph.microsoft.com/Mail.ReadWrite https://graph.microsoft.com/Mail.Send"
+            "https://graph.microsoft.com/Mail.ReadWrite https://graph.microsoft.com/Mail.Send " +
+            "https://graph.microsoft.com/Calendars.ReadWrite"
         fun form(fields: Map<String, String>) = fields.entries.joinToString("&") { (key, value) ->
             "$key=${URLEncoder.encode(value, UTF_8)}"
         }

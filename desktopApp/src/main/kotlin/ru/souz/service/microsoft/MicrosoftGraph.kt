@@ -43,7 +43,7 @@ internal class MicrosoftGraph(
                 val page = request("GET", next)
                 val items = page.path("value")
                 if (!items.isArray) throw BadInputException("Microsoft Graph returned an invalid list.")
-                results.addAll(items.take(limit - results.size))
+                results.addAll(items.asSequence().take(limit - results.size).toList())
                 next = page.text("@odata.nextLink")?.let(URI::create)
             }
             return results
@@ -84,6 +84,8 @@ internal class MicrosoftGraph(
         private fun segment(value: String) = URLEncoder.encode(value, UTF_8).replace("+", "%20")
     }
 }
+
+internal fun JsonNode.requiredText(key: String) = text(key) ?: throw BadInputException("Microsoft Graph omitted $key.")
 
 internal class MicrosoftGraphException(val status: Int) : Exception(
     when (status) {

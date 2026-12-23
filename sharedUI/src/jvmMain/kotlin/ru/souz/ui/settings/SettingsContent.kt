@@ -398,13 +398,15 @@ fun GeneralSettingsContent(
 
             MicrosoftAccountSettings(state, onEvent)
 
-            CalendarDropdown(
-                selectedCalendar = state.defaultCalendar,
-                availableCalendars = state.availableCalendars,
-                isLoading = state.isLoadingCalendars,
-                onDropdownOpen = { onEvent(SettingsEvent.FetchCalendars) },
-                onCalendarSelected = { onEvent(SettingsEvent.SelectDefaultCalendar(it)) }
-            )
+            if (state.microsoftAccount == null || state.microsoftAccount == ru.souz.ui.host.MicrosoftAccountStatus.Connected) {
+                CalendarDropdown(
+                    selectedCalendar = state.defaultCalendar,
+                    availableCalendars = state.availableCalendars,
+                    isLoading = state.isLoadingCalendars,
+                    onDropdownOpen = { onEvent(SettingsEvent.FetchCalendars) },
+                    onCalendarSelected = { onEvent(SettingsEvent.SelectDefaultCalendar(it)) }
+                )
+            }
 
             SettingsSwitchCard(
                 title = stringResource(Res.string.setting_streaming_title),

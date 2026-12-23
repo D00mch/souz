@@ -156,6 +156,7 @@ import java.net.http.HttpClient
 import java.time.Duration
 import ru.souz.service.microsoft.MicrosoftAccount
 import ru.souz.service.microsoft.MicrosoftGraph
+import ru.souz.service.microsoft.OutlookCalendar
 import ru.souz.service.microsoft.OutlookMail
 import ru.souz.ui.host.MicrosoftAccountHost
 
@@ -316,6 +317,11 @@ val mainDiModule = DI.Module(DiTags.MODULE_MAIN) {
         bindSingleton<MicrosoftAccountHost> { instance<MicrosoftAccount>() }
         bindSingleton { MicrosoftGraph(instance(tag = "microsoftHttp"), instance<MicrosoftAccount>()::accessToken) }
         bindSingleton { OutlookMail(instance(), instance()) }
+        bindSingleton {
+            val settings = instance<SettingsProvider>()
+            OutlookCalendar(instance(), instance(), { settings.defaultCalendar })
+        }
+        bindSingleton<CalendarListProvider>(overrides = true) { instance<OutlookCalendar>()::names }
     }
     bindSingleton { ToolOpen(instance(), instance(), if (windowsDesktop) instance<WindowsApplications>() else null) }
     if (windowsDesktop) {
@@ -581,6 +587,7 @@ val mainDiModule = DI.Module(DiTags.MODULE_MAIN) {
         val windowsTools = if (windowsDesktop) {
             mapOf(
                 ToolCategory.MAIL to instance<OutlookMail>().tools(),
+                ToolCategory.CALENDAR to instance<OutlookCalendar>().tools(),
                 ToolCategory.BROWSER to listOf(
                     instance<ToolCreateNewBrowserTab>().toGiga(),
                     instance<ToolBrowserHotkeys>().toGiga(),

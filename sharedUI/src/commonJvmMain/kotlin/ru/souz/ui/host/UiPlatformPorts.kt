@@ -63,7 +63,7 @@ object NoopBackgroundIndexRefresher : BackgroundIndexRefresher {
     override suspend fun rebuildIndexNow() = Unit
 }
 
-typealias CalendarListProvider = () -> List<String>
+typealias CalendarListProvider = suspend () -> List<String>
 
 val NoopCalendarListProvider: CalendarListProvider = { emptyList() }
 
