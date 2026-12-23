@@ -1,7 +1,6 @@
 package ru.souz.backend.client
 
 import com.fasterxml.jackson.databind.JsonNode
-import java.util.UUID
 import ru.souz.agent.SubagentTool
 import ru.souz.agent.skills.isHostSkillId
 import ru.souz.backend.http.invalidV1Request
@@ -13,8 +12,6 @@ data class ClientToolDefinition(
     val description: String,
     val parameters: LLMRequest.Parameters,
 )
-
-data class DiscoveredClientTools(val channelId: UUID, val tools: List<ClientToolDefinition>)
 
 internal data class ClientToolDiscoveryResult(val tools: List<ClientToolDefinition>)
 
@@ -141,20 +138,16 @@ private fun propertyError(schema: LLMRequest.Property, value: JsonNode): String?
 }
 
 internal const val CLIENT_TOOL_ROUTING_INSTRUCTIONS =
-    "Client Skills are provided by channels of this user, independently of the source conversation. " +
-        "The current conversation channel is the default for local commands when it provides the tool; " +
-        "omit channelId to use it. The user's explicitly named other device takes priority: read the Skill's " +
-        "providing channels and pass that channelId to RunSkillCommand.arguments. " +
-        "A missing provider registration alone does not require rediscovery. The channel's discovery Skill description " +
-        "lists every channel with discoveryComplete: false means no successful catalogue for that channel, " +
-        "true includes a successful empty catalogue. If the intended connected channel is undiscovered, " +
-        "discover it before clarification or rejection; client_tool_discovery_required identifies that channel. " +
+    "Client Skills are shared across this user's connected channels. Conflicts hide a tool even with an explicit target. " +
+        "Omit channelId for local commands when the current channel provides the tool. If the user names another device, " +
+        "pass its channelId from the Skill's providers in RunSkillCommand.arguments. " +
+        "The orion.tools.list Skill lists connected channels. discoveryComplete=true includes successful empty catalogues. " +
+        "Discover an intended channel with discoveryComplete=false before clarification or rejection. " +
+        "client_tool_discovery_required identifies that channel. " +
         "If its catalogue is already complete and the tool is absent, report that capability as unavailable " +
         "without another discovery. Refresh a completed catalogue only for a requested refresh or changed capabilities. " +
         "Do not ask which device when the request means this device. " +
-        "Clarify only a genuinely ambiguous other destination; do not choose an arbitrary other device. " +
+        "Clarify only a genuinely ambiguous other destination. Never guess the device. " +
         "Only web.search may automatically use another connected provider when channelId is omitted. " +
         "channelId is reserved routing metadata, omitted from the registered schema and removed before dispatch. " +
-        "Complete any needed discovery on the selected channel before delegating. " +
-        "Discovery replaces that channel's discovered catalogue for this user. Conflicting definitions are unavailable. " +
-        "When delegating, include the selected channelId in the task."
+        "Complete any needed discovery before delegating and include the selected channelId in the task."

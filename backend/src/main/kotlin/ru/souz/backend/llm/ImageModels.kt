@@ -1,7 +1,9 @@
 package ru.souz.backend.llm
 
+import ru.souz.agent.spi.RoutedModel
 import ru.souz.backend.common.BackendConfigurationException
 import ru.souz.backend.config.NamedLlmConfig
+import ru.souz.backend.config.NamedLlmModel
 import ru.souz.backend.hooks.HookLlmBudget
 import ru.souz.backend.hooks.HookLlmBudget.Companion.withProviderCall
 import ru.souz.db.SettingsProvider
@@ -16,20 +18,24 @@ import ru.souz.llms.runtime.ImageGenerationGateway
 import ru.souz.llms.runtime.supportsImageInput
 
 /** The operator chooses a vision-capable model; an image-capable protocol alone cannot guarantee that. */
-internal fun validateVisionModel(selection: String?, models: NamedLlmConfig) {
-    if (selection == null || selection in models.models) return
-    val model = findLLMModel(selection)
-    if (model == null || model == LLMModel.OpenAICompatibleCustom || !model.provider.supportsImageInput()) {
-        throw BackendConfigurationException(
-            "Unsupported SOUZ_ATTACHMENTS_VISION_MODEL / souz.attachments.visionModel '$selection'. " +
-                "Use a configured connection name or an OpenAI, Codex or Anthropic model selector.",
-        )
+internal fun NamedLlmConfig.resolveVisionRoute(selection: String?): RoutedModel? {
+    if (selection == null) return null
+    selections[selection]?.let { stages ->
+        if (stages.all { it.provider.supportsImageInput() }) return RoutedModel(selection, stages.first().provider)
     }
+    val model = findLLMModel(selection)
+    if (model != null && model != LLMModel.OpenAICompatibleCustom && model.provider.supportsImageInput()) {
+        return RoutedModel(model.alias, model.provider)
+    }
+    throw BackendConfigurationException(
+        "Unsupported SOUZ_ATTACHMENTS_VISION_MODEL / souz.attachments.visionModel '$selection'. " +
+            "Choose a vision-capable model or a cascade with image input on every stage.",
+    )
 }
 
 /** Validated at host startup; credentials and accounting are supplied per execution. */
 internal class ImageModelRoute(selection: String, models: NamedLlmConfig) {
-    private val named = models.models[selection]
+    private val named = models.models[selection] as? NamedLlmModel.OpenAI
     private val builtin = findLLMModel(selection)
     private val provider = when {
         named != null || selection in OpenAIImageGenerationGateway.SUPPORTED_MODELS -> LlmProvider.OPENAI
@@ -52,7 +58,7 @@ internal class ImageModelRoute(selection: String, models: NamedLlmConfig) {
         budget: HookLlmBudget?,
     ): ImageGenerationGateway {
         val gateway = if (provider == LlmProvider.CODEX) {
-            CodexImageGenerationGateway(settings, oauth, clients.standard)
+            CodexImageGenerationGateway(oauth, clients.standard)
         } else {
             OpenAIImageGenerationGateway(
                 settings,

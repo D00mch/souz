@@ -137,7 +137,7 @@ import ru.souz.tool.web.internal.WebResearchClient
 import ru.souz.backend.attachments.ImageGeneration
 import ru.souz.backend.client.ClientImages
 import ru.souz.backend.llm.ImageModelRoute
-import ru.souz.backend.llm.validateVisionModel
+import ru.souz.backend.llm.resolveVisionRoute
 
 internal object BackendDiTags {
     const val LOG_OBJECT_MAPPER = "backendLogObjectMapper"
@@ -216,10 +216,7 @@ fun backendDiModule(
     bindSingleton<JobService> { instance<PostgresJobService>() }
     bindSingleton { PostgresReadinessProbe(instance<HikariDataSource>()) }
     bindSingleton<BackendServerPreferenceStore> {
-        PostgresBackendServerPreferenceStore(
-            dataSource = instance(),
-            masterKey = appConfig.masterKey ?: error("Master key is required."),
-        )
+        PostgresBackendServerPreferenceStore(instance())
     }
     bindSingleton { SystemBackendConfigSource.loadNamedModels() }
     bindSingleton { ImageModelRoute(appConfig.imageModel, instance()) }
@@ -331,7 +328,6 @@ fun backendDiModule(
     }
     bindSingleton {
         EffectiveSettingsResolver(
-            namedModelNames = instance<NamedLlmConfig>().models.keys,
             baseSettingsProvider = instance(),
             userSettingsRepository = instance(),
             userProviderKeyRepository = instance(),
@@ -345,6 +341,7 @@ fun backendDiModule(
             userSettingsRepository = instance(),
             effectiveSettingsResolver = instance(),
             mcpProfiles = appConfig.mcpProfiles,
+            mcpHttpClient = instance<ProviderHttpClients>().mcp,
         )
     }
     bindSingleton {
@@ -365,7 +362,7 @@ fun backendDiModule(
     bindSingleton {
         LiveClientToolDispatcher(instance(), instance(), instance(), clientRest = instance(), clientImages = instanceOrNull())
     }
-    bindSingleton { PersonalitySync(instance(), instance(), instance()) }
+    bindSingleton { PersonalitySync(instance(), instance(), instance(), instance()) }
     bindSingleton {
         BackendClientSkills(
             liveTools = instance(),
@@ -418,7 +415,6 @@ fun backendDiModule(
             complexityClassifier = instance<NamedLlmConfig>().routing?.let { instance<TaskComplexityClassifier>() },
             baseSettingsProvider = instance(),
             credentialResolver = instance(),
-            effectiveSettingsResolver = instance(),
             retryPolicy = appConfig.providerRetryPolicy,
             attachmentHistoryLimit = appConfig.attachmentHistoryLimit,
             imageModel = instance(),
@@ -555,7 +551,7 @@ fun backendDiModule(
     }
     bindSingleton {
         PublicClientService(
-            namedModelNames = instance<NamedLlmConfig>().models.keys,
+            namedModelNames = instance<NamedLlmConfig>().selections.keys,
             clientImages = instanceOrNull(),
             chatRepository = instance(),
             executionRepository = instance(),
@@ -584,7 +580,7 @@ fun backendDiModule(
     bindSingleton {
         // Validate image selection before constructing HTTP dependencies or accepting text turns.
         instance<ImageModelRoute>()
-        validateVisionModel(appConfig.visionModel, instance())
+        instance<NamedLlmConfig>().resolveVisionRoute(appConfig.visionModel)
         val featureFlags = instance<BackendFeatureFlags>()
         val settingsResolver = instance<EffectiveSettingsResolver>()
         val userRepository = instance<UserRepository>()

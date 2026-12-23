@@ -258,11 +258,8 @@ class BackendSubagentE2eTest {
                     trusted(userId)
                     jsonBody("""{"defaultModel":"${E2E_MODEL.alias}","streamingMessages":$streaming}""")
                 }
-                client.post(BackendHttpRoutes.chatMessages(chatId)) { trusted(userId); jsonBody("""{"content":"Delegate"}""") }
-                val events = eventually("cross-provider completion") {
-                    client.get(BackendHttpRoutes.chatEvents(chatId)) { trusted(userId) }.jsonBody()["items"]
-                        .takeIf { items -> items.any { it["type"].asText() == "execution.finished" } }
-                }
+                runHttpTurnWithConnectedClient(userId, chatId, "Delegate")
+                val events = client.get(BackendHttpRoutes.chatEvents(chatId)) { trusted(userId) }.jsonBody()["items"]
                 assertEquals(1, childRequests)
                 assertEquals(3, llm.requests.size)
                 val usage = events.single { it["type"].asText() == "execution.finished" }["payload"]
@@ -401,13 +398,8 @@ class BackendSubagentE2eTest {
             }
             assertEquals(HttpStatusCode.OK, settings.status)
             assertEquals(0, settings.jsonBody()["settings"]["enabledTools"].size())
-            assertEquals(HttpStatusCode.OK, client.post(BackendHttpRoutes.chatMessages(chatId)) {
-                trusted(userId); jsonBody("""{"content":"Delegate search"}""")
-            }.status)
-            val messages = eventually("parent recovery from unavailable server search") {
-                client.get(BackendHttpRoutes.chatMessages(chatId)) { trusted(userId) }.jsonBody()["items"]
-                    .takeIf { it.last()["content"].asText() == "parent recovered" }
-            }
+            runHttpTurnWithConnectedClient(userId, chatId, "Delegate search")
+            val messages = client.get(BackendHttpRoutes.chatMessages(chatId)) { trusted(userId) }.jsonBody()["items"]
 
             assertEquals(2, llm.requests.size)
             val inventory = llm.requests.first().messages.first().content

@@ -26,6 +26,7 @@ import ru.souz.backend.common.BackendLlmSupport
 import ru.souz.backend.config.BackendConfigSource
 import ru.souz.backend.config.BackendFeatureFlags
 import ru.souz.backend.http.BackendHttpRoutes
+import ru.souz.backend.llm.NAMED_LLM_CONFIG
 import ru.souz.backend.llm.withNamedLlmConfig
 import ru.souz.backend.storage.postgres.newPostgresSchema
 import ru.souz.llms.LLMModel
@@ -35,12 +36,17 @@ import ru.souz.llms.restJsonMapper
 
 class BackendCompositionE2eTest {
     @Test
-    fun `named-only deployment supports first message overrides and persisted selections`() = withNamedLlmConfig { source ->
+    fun `named-only deployment supports first message overrides and persisted selections`() = withNamedLlmConfig(
+        NAMED_LLM_CONFIG.replace("\"models\": {", """
+          "cascades":{"mixed":["swift","tv-agent"],"native":["swift","CodexGpt61Sol"]},
+          "models":{"swift":{"provider":"codex","modelId":"fast"},
+        """),
+    ) { source ->
         val http = HttpClient(MockEngine { request ->
             val body = restJsonMapper.readTree(request.body.toByteArray())
             assertEquals("shared-model", body["model"].asText())
             val stream = body["stream"].asBoolean()
-            val reply = """{"choices":[{"index":0,"message":{"role":"assistant","content":"named answer"},"delta":{"role":"assistant","content":"named answer"},"finish_reason":"stop"}],"created":1}"""
+            val reply = """{"choices":[{"index":0,"message":{"role":"assistant","content":"named answer"},"delta":{"role":"assistant","content":"named answer"},"finish_reason":"stop"}],"created":1,"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}"""
             respond(
                 if (stream) "data: $reply\n\ndata: [DONE]\n\n" else reply,
                 headers = headersOf(HttpHeaders.ContentType, if (stream) "text/event-stream" else "application/json"),
@@ -62,7 +68,8 @@ class BackendCompositionE2eTest {
             }.status)
             val bootstrap = client.get(BackendHttpRoutes.BOOTSTRAP) { trusted(userId) }.jsonBody()
             val serverModels = bootstrap["capabilities"]["models"].filter { it["serverManagedKey"].asBoolean() }
-            assertEquals(listOf("test-chat", "tv-agent"), serverModels.map { it["model"].asText() })
+            assertEquals(listOf("test-chat", "tv-agent", "mixed"), serverModels.map { it["model"].asText() })
+            assertEquals("codex", serverModels.last()["provider"].asText())
             val chatId = createPublicChat(userId)
             val first = client.post(BackendHttpRoutes.chatMessages(chatId)) {
                 trusted(userId); jsonBody("""{"content":"First message"}""")
@@ -73,7 +80,23 @@ class BackendCompositionE2eTest {
                 client.get(BackendHttpRoutes.chatMessages(chatId)) { trusted(userId) }.jsonBody()["items"]
                     .takeIf { it.last()["content"].asText() == "named answer" }
             }
-            for ((model, status) in listOf("missing-model" to HttpStatusCode.BadRequest, "tv-agent" to HttpStatusCode.OK)) {
+            val socketChat = createPublicChat(userId, requestId = "ws-override")
+            withPublicSocket(socketChat) { socket ->
+                socket.send(Frame.Text(messageFrame(socketChat, userId, "named-ws").replace(E2E_MODEL.alias, "mixed")))
+                val ack = readJson(socket)
+                assertEquals("accepted", ack["status"].asText())
+                assertEquals("thread.status", readJson(socket)["type"].asText())
+                assertEquals("thread.completed", readJson(socket)["type"].asText())
+                val execution = client.get(BackendHttpRoutes.execution(socketChat, ack["thread"]["id"].asText())) {
+                    trusted(userId)
+                }
+                assertEquals(HttpStatusCode.OK, execution.status)
+                val result = execution.jsonBody()
+                assertEquals("completed", result["status"].asText())
+                assertEquals("mixed", result["model"].asText())
+                assertTrue(result["usage"]["totalTokens"].asInt() > 0)
+            }
+            for ((model, status) in listOf("missing-model" to HttpStatusCode.BadRequest, "swift" to HttpStatusCode.BadRequest, "mixed" to HttpStatusCode.OK)) {
                 assertEquals(status, client.patch(BackendHttpRoutes.SETTINGS) {
                     trusted(userId); jsonBody("""{"defaultModel":"$model"}""")
                 }.status)
@@ -86,18 +109,11 @@ class BackendCompositionE2eTest {
                 client.get(BackendHttpRoutes.chatMessages(overrideChat)) { trusted(userId) }.jsonBody()["items"]
                     .takeIf { it.last()["content"].asText() == "named answer" }
             }
-            val socketChat = createPublicChat(userId, requestId = "ws-override")
-            withPublicSocket(socketChat) { socket ->
-                socket.send(Frame.Text(messageFrame(socketChat, userId, "named-ws").replace(E2E_MODEL.alias, "test-chat")))
-                assertEquals("accepted", readJson(socket)["status"].asText())
-                assertEquals("thread.status", readJson(socket)["type"].asText())
-                assertEquals("thread.completed", readJson(socket)["type"].asText())
-            }
             withPeerBackend { peer ->
                 val persisted = peer.json.readTree(peer.client.get(BackendHttpRoutes.ONBOARDING_STATE) { trusted(userId) }.bodyAsText())
                 assertTrue(persisted["completed"].asBoolean())
                 assertFalse(persisted["required"].asBoolean())
-                assertEquals("tv-agent", persisted["currentSettings"]["defaultModel"].asText())
+                assertEquals("mixed", persisted["currentSettings"]["defaultModel"].asText())
                 assertEquals("test-chat", peer.backend.executionRepository.listByChat(userId, UUID.fromString(chatId)).single().model)
                 assertEquals("test-chat", peer.client.get(BackendHttpRoutes.HEALTH).jsonBody()["model"].asText())
             }
@@ -523,6 +539,7 @@ class BackendCompositionE2eTest {
             "/v1/onboarding/state" to setOf("get"),
             "/v1/onboarding/complete" to setOf("post"),
             "/v1/me/settings" to setOf("get", "patch"),
+            "/v1/me/settings/mcp/check" to setOf("post"),
             "/v1/me/provider-keys" to setOf("get"),
             "/v1/me/provider-keys/{provider}" to setOf("put", "delete"),
             "/v1/chats" to setOf("get", "post"),
@@ -539,6 +556,7 @@ class BackendCompositionE2eTest {
             "/v1/chats/{chatId}/messages" to setOf("get", "post"),
             "/v1/chats/{chatId}/events" to setOf("get"),
             "/v1/chats/{chatId}/cancel-active" to setOf("post"),
+            "/v1/chats/{chatId}/executions/{executionId}" to setOf("get"),
             "/v1/chats/{chatId}/executions/{executionId}/cancel" to setOf("post"),
             "/v1/options/{optionId}/answer" to setOf("post"),
         )

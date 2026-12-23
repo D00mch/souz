@@ -4,6 +4,7 @@ import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 import ru.souz.backend.chat.model.Chat
+import ru.souz.backend.chat.repository.ChatRepository
 import ru.souz.backend.events.model.PublicToolCallStartedPayload
 import ru.souz.backend.events.service.AgentEventService
 import ru.souz.backend.metrics.BackendMetrics
@@ -19,33 +20,28 @@ internal class LiveClientToolDispatcher(
     private val clientRest: ClientRestTransport? = null,
     private val clientImages: ClientImages? = null,
 ) {
-    fun hasRoute(chat: Chat): Boolean = if (chat.clientIntegrationId != null) {
-        clientRest?.hasToolEndpoint(chat) == true
-    } else {
-        events.hasLiveSubscriber(chat.userId, chat.id)
+    suspend fun restChat(chats: ChatRepository, userId: String, id: UUID?): Chat? {
+        if (clientRest?.enabled != true || id == null) return null
+        return chats.get(userId, id)?.takeIf { !it.archived && clientRest.hasToolEndpoint(it) }
     }
 
-    suspend fun available(channel: ClientToolChannel, name: String): Boolean = if (channel.chat.clientIntegrationId != null) {
-        clientRest?.hasTool(channel, name) == true
-    } else {
-        events.hasLiveSubscriber(channel.chat.userId, channel.chat.id)
-    }
-
-    suspend fun withAtlasTools(channels: List<ClientToolChannel>): List<ClientToolChannel> =
-        channels.map { clientRest?.withAtlasTools(it) ?: it }
+    suspend fun enrich(catalogue: ClientToolCatalogue): ClientToolCatalogue =
+        clientRest?.withAtlasTools(catalogue) ?: catalogue
 
     suspend fun call(
-        chat: Chat,
+        userId: String,
+        chatId: UUID,
         name: String,
         arguments: Map<String, Any?>,
         timeout: Duration,
         sourceExecution: UUID? = null,
         threadId: UUID = UUID.randomUUID(),
         deviceId: String? = null,
+        chat: Chat? = null,
     ): ClientToolOutcome {
-        val context = ToolCallContext(chat.userId, chat.id.toString(), threadId.toString(), UUID.randomUUID().toString())
+        val context = ToolCallContext(userId, chatId.toString(), threadId.toString(), UUID.randomUUID().toString())
         val deadline = now().plus(timeout)
-        if (chat.clientIntegrationId != null) {
+        if (chat != null) {
             val transport = clientRest ?: return ClientToolOutcome("failed", null,
                 ClientError("client_tool_unavailable", "No REST client tool endpoint is available."))
             val outcome = sourceExecution?.let { metrics?.executions?.beginClientWait(it) }.use {
@@ -55,7 +51,7 @@ internal class LiveClientToolDispatcher(
             return normalizeClientToolImages(clientImages, chat.userId, context.toolCallId, outcome)
         }
         return registry.withChannelTool(context, deadline) { pending ->
-            val published = events.publishClientToolCall(chat.userId, chat.id, threadId, PublicToolCallStartedPayload(
+            val published = events.publishClientToolCall(userId, chatId, threadId, PublicToolCallStartedPayload(
                 toolCallId = context.toolCallId,
                 name = name,
                 deviceId = deviceId,

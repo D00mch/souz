@@ -21,23 +21,29 @@ class BackendVisionE2eTest {
     fun `client and user images plus ViewImage use independent vision while chat remains text only`() = withNamedLlmConfig(
         json = """{
           "openaiConnections":{"vision":{"baseUrl":"https://vision.test/v1","apiKeyEnv":"VISION_KEY"}},
-          "models":{"vision-model":{"connection":"vision","modelId":"upstream-vision","parameters":{"reasoning":{"effort":"low"}}}}
+          "cascades":{"screens":["primary","vision-model"]},
+          "models":{"primary":{"connection":"vision","modelId":"upstream-primary"},
+                    "vision-model":{"connection":"vision","modelId":"upstream-vision","parameters":{"reasoning":{"effort":"low"}}}}
         }""",
-        environment = mapOf("SOUZ_ATTACHMENTS_VISION_MODEL" to "vision-model", "VISION_KEY" to "independent-vision-key"),
+        environment = mapOf("SOUZ_ATTACHMENTS_VISION_MODEL" to "screens", "VISION_KEY" to "independent-vision-key"),
     ) { source ->
         val png = attachmentPng
         val encoded = Base64.getEncoder().encodeToString(png)
+        val attempts = mutableListOf<String>()
         var visionCalls = 0
         val http = HttpClient(MockEngine { request ->
             assertEquals("https://vision.test/v1/chat/completions", request.url.toString())
             assertEquals("Bearer independent-vision-key", request.headers[HttpHeaders.Authorization])
             val body = restJsonMapper.readTree(request.body.toByteArray())
-            assertEquals("upstream-vision", body["model"].asText())
-            assertEquals("low", body["reasoning"]["effort"].asText())
+            val model = body["model"].asText()
+            attempts += model
             val content = body["messages"].single()["content"]
             val images = content.filter { it["type"].asText() == "image_url" }
-            assertEquals(if (++visionCalls == 2) 2 else 1, images.size)
+            assertEquals(if (visionCalls == 1) 2 else 1, images.size)
             images.forEach { assertEquals("data:image/png;base64,$encoded", it["image_url"]["url"].asText()) }
+            if (model == "upstream-primary") return@MockEngine respond("unavailable", HttpStatusCode.BadGateway)
+            assertEquals("low", body["reasoning"]["effort"].asText())
+            visionCalls++
             val question = content.first()["text"].asText()
             if (visionCalls == 2) assertEquals("compare local images", question)
             else {
@@ -106,7 +112,7 @@ class BackendVisionE2eTest {
                 "inspect screen upload", attachments = listOf(image)).execution
             backend.awaitExecution(turn.id)
             assertEquals(AgentExecutionStatus.COMPLETED, backend.executionRepository.get(user, turn.id)!!.status)
-            assertEquals(3, visionCalls)
+            assertEquals(List(3) { listOf("upstream-primary", "upstream-vision") }.flatten(), attempts)
             assertEquals(4, phase)
         }
     }

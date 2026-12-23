@@ -35,6 +35,7 @@ import ru.souz.backend.chat.model.Chat
 import ru.souz.backend.chat.model.ChatRole
 import ru.souz.backend.chat.model.CLIENT_HISTORY_MESSAGE_METADATA_KEY
 import ru.souz.backend.client.CLIENT_REPLY_ATTACHMENTS_METADATA_KEY
+import ru.souz.backend.client.ClientToolDefinition
 import ru.souz.backend.client.clientReplyAttachments
 import ru.souz.backend.client.model.ClientRequest
 import ru.souz.backend.client.repository.ClientFollowUpInput
@@ -60,6 +61,7 @@ import ru.souz.backend.execution.model.AgentExecutionStatus
 import ru.souz.backend.execution.model.AgentExecutionUsage
 import ru.souz.backend.execution.repository.ActiveAgentExecutionConflictException
 import ru.souz.backend.keys.model.UserProviderKey
+import ru.souz.backend.personality.PERSONALITY_SYNC_COMMAND
 import ru.souz.backend.settings.model.ToolPermission
 import ru.souz.backend.settings.model.ToolPermissionMode
 import ru.souz.backend.settings.model.UserMcpServer
@@ -325,16 +327,53 @@ class PostgresRepositoriesTest {
         postgresRepositories(newPostgresSchema("channel_metadata")).use { repositories ->
             val owner = UUID.randomUUID().toString()
             repositories.userRepository.ensureUser(owner)
-            val channel = repositories.chatRepository.create(chat(owner, Instant.now()))
-            // A legacy/malformed catalogue must not break metadata-only reads.
+            val repository = repositories.chatRepository
+            val channel = repository.create(chat(owner, Instant.now()))
+            // Legacy data with an incomplete declaration and discovery for another channel.
             repositories.dataSource.connection.use { connection ->
-                connection.prepareStatement("update chats set client_tools = '{}'::jsonb, discovered_client_tools = '[]'::jsonb where id = ?").use {
+                connection.prepareStatement(
+                    """
+                    update chats set client_tools = '[{"name":"$PERSONALITY_SYNC_COMMAND"}]',
+                        discovered_client_tools = '{"channelId":"${UUID.randomUUID()}","tools":[{"name":"stale"}]}'
+                    where id = ?
+                    """.trimIndent()
+                ).use {
                     it.setObject(1, channel.id)
                     it.executeUpdate()
                 }
             }
-            assertEquals(listOf(channel), repositories.chatRepository.listClientChannels(owner))
-            assertTrue(repositories.chatRepository.listClientChannels("foreign").isEmpty())
+            assertEquals(listOf(channel), repository.listClientChannels(owner))
+            assertTrue(repository.listClientChannels("foreign").isEmpty())
+            assertEquals(listOf(channel), repository.clientToolReceivers(owner, listOf(channel.id), PERSONALITY_SYNC_COMMAND))
+            assertTrue(repository.clientToolReceivers(owner, listOf(channel.id), "stale").isEmpty())
+        }
+    }
+
+    @Test
+    fun `live catalogues and personality receivers respect owner and public channel scope`() = runTest {
+        postgresRepositories(newPostgresSchema("receiver_scope")).use { repositories ->
+            val owner = "owner"
+            val repository = repositories.chatRepository
+            repositories.userRepository.ensureUser(owner)
+            repositories.userRepository.ensureUser("foreign")
+            val tools = listOf(ClientToolDefinition(PERSONALITY_SYNC_COMMAND, "sync", LLMRequest.Parameters("object")))
+            fun channel() = chat(owner, Instant.now())
+            val declared = repository.create(channel(), tools)
+            repository.replaceDiscoveredClientTools(owner, declared.id, emptyList())
+            val discovered = repository.create(channel().copy(clientType = "mobile_app"))
+            repository.replaceDiscoveredClientTools(owner, discovered.id, tools)
+            val unsupported = repository.create(channel())
+            val archived = repository.create(channel().copy(archived = true), tools)
+            val internal = repository.create(channel().copy(clientType = "hook"), tools)
+            val foreign = repository.create(channel().copy(userId = "foreign"), tools)
+            repository.create(channel(), tools) // Disconnected, but otherwise eligible.
+
+            assertTrue(repository.clientToolReceivers(owner, emptyList(), PERSONALITY_SYNC_COMMAND).isEmpty())
+            assertTrue(repository.clientToolCatalogues(owner, emptyList()).isEmpty())
+            val ids = listOf(declared, discovered, unsupported, archived, internal, foreign).map { it.id }
+            assertEquals(setOf(declared, discovered), repository.clientToolReceivers(owner, ids, PERSONALITY_SYNC_COMMAND).toSet())
+            val catalogues = repository.clientToolCatalogues(owner, ids)
+            assertEquals(setOf(declared.id, discovered.id, unsupported.id), catalogues.map { it.channel.id }.toSet())
         }
     }
 

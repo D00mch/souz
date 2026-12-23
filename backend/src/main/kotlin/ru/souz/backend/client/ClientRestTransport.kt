@@ -146,14 +146,14 @@ internal class ClientRestTransport(
         it.toolCallUrl != null || it.mcpUrl != null
     } == true
 
-    suspend fun withAtlasTools(channel: ClientToolChannel): ClientToolChannel {
-        val client = config.integrations[channel.chat.clientIntegrationId] ?: return channel
-        val project = client.atlasProject ?: return channel
+    suspend fun withAtlasTools(catalogue: ClientToolCatalogue): ClientToolCatalogue {
+        val chat = catalogue.channel.restChat ?: return catalogue
+        val client = config.integrations[chat.clientIntegrationId] ?: return catalogue
+        val project = client.atlasProject ?: return catalogue
         val tools = checkNotNull(atlas).tools(project, client.atlasExcludedTools)
-        return channel.copy(
-            tools = (tools.orEmpty() + channel.tools).distinctBy { it.name },
-            discoveryComplete = tools != null,
-            discoverable = false,
+        return catalogue.copy(
+            tools = (tools.orEmpty() + catalogue.tools).distinctBy { it.name },
+            channel = catalogue.channel.copy(discoveryComplete = tools != null, discoverable = false),
         )
     }
 
@@ -265,20 +265,6 @@ internal class ClientRestTransport(
             400 -> failure("failed", "invalid_client_tool_request")
             404 -> failure("failed", "tool_unavailable")
             else -> failure("failed", "client_tool_outcome_unknown")
-        }
-    }
-
-    suspend fun hasTool(channel: ClientToolChannel, name: String): Boolean {
-        val chat = channel.chat
-        val client = config.integrations[chat.clientIntegrationId] ?: return false
-        if (client.atlasProject != null) return channel.tools.any { it.name == name }
-        if (client.mcpUrl == null) return false
-        return try {
-            withTimeoutOrNull(1.seconds) { client.listTools(chat, 1_000).any { it.name == name } } == true
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            false
         }
     }
 

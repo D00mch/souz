@@ -9,6 +9,7 @@ import org.slf4j.LoggerFactory
 import ru.souz.backend.chat.model.Chat
 import ru.souz.backend.chat.repository.ChatRepository
 import ru.souz.backend.client.LiveClientToolDispatcher
+import ru.souz.backend.events.service.AgentEventService
 import ru.souz.backend.settings.model.PersonalitySnapshot
 import ru.souz.backend.settings.repository.UserSettingsRepository
 import ru.souz.llms.restJsonMapper
@@ -18,11 +19,14 @@ internal const val PERSONALITY_SYNC_COMMAND = "prompt.personality.set"
 internal class PersonalitySync(
     private val settings: UserSettingsRepository,
     private val chats: ChatRepository,
+    private val events: AgentEventService,
     private val dispatcher: LiveClientToolDispatcher,
 ) {
     suspend fun connected(chat: Chat) {
         try {
-            if (eligibleChannels(chat.userId, chat.id).none { it.id == chat.id }) return
+            if (!events.hasLiveSubscriber(chat.userId, chat.id)) return
+            val receivers = chats.clientToolReceivers(chat.userId, listOf(chat.id), PERSONALITY_SYNC_COMMAND)
+            if (receivers.isEmpty() || !events.hasLiveSubscriber(chat.userId, chat.id)) return
             deliver(chat.userId, settings.personality(chat.userId), chat.id)
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -36,12 +40,16 @@ internal class PersonalitySync(
         repeat(3) { attempt ->
             if (attempt > 0) delay(attempt * 1_000L)
             try {
-                val eligible = eligibleChannels(userId, preferred)
+                val liveIds = events.liveChatIds(userId)
+                if (liveIds.isEmpty()) return "skipped"
                 // Retry another receiver after rejected publication; a lone busy receiver may recover.
-                val chat = eligible.firstOrNull { it.id !in busyChannels } ?: eligible.firstOrNull() ?: return "skipped"
+                val chat = chats.clientToolReceivers(userId, liveIds, PERSONALITY_SYNC_COMMAND)
+                    .filter { events.hasLiveSubscriber(userId, it.id) }
+                    .minWithOrNull(compareBy({ it.id in busyChannels }, { it.id != preferred }, { it.id.toString() }))
+                    ?: return "skipped"
                 val parameters = restJsonMapper.valueToTree<ObjectNode>(snapshot.parameters)
                 chat.yourName?.let { parameters.put("your_name", it) }
-                val reply = dispatcher.call(chat, PERSONALITY_SYNC_COMMAND,
+                val reply = dispatcher.call(userId, chat.id, PERSONALITY_SYNC_COMMAND,
                     mapOf("parameters" to parameters, "revision" to snapshot.revision),
                     Duration.ofSeconds(10), execution, threadId = execution ?: UUID.randomUUID())
                 if (reply.error?.code == "client_tool_busy") busyChannels += chat.id
@@ -64,13 +72,6 @@ internal class PersonalitySync(
         }
         return "pending"
     }
-
-    private suspend fun eligibleChannels(userId: String, preferred: UUID?): List<Chat> =
-        dispatcher.withAtlasTools(chats.clientToolChannels(userId))
-            .filter { channel -> channel.tools.any { it.name == PERSONALITY_SYNC_COMMAND } &&
-                dispatcher.available(channel, PERSONALITY_SYNC_COMMAND) }
-            .map { it.chat }
-            .sortedWith(compareBy({ it.id != preferred }, { it.id.toString() }))
 
     private val permanentErrors = setOf("personality_context_missing", "personality_invalid_arguments",
         "personality_revision_conflict", "personality_not_configured")

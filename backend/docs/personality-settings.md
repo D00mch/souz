@@ -16,6 +16,8 @@ Commit independently of receiver availability. Application-owned delivery surviv
 
 Send to one available, unarchived channel owned by the user. It must offer `prompt.personality.set` through chat creation, discovery or the configured [Atlas Hub catalogue](public-client-rest.md#atlas-hub-and-direct-tool-calls). Prefer the current channel when eligible. A supporting WebSocket subscription sends the latest snapshot, including the empty initial style, after durable replay. Discovery alone leaves delivery for a later update or subscription. [Receiver selection and delivery retries](../src/main/kotlin/ru/souz/backend/personality/PersonalitySync.kt) · [Subscription ordering](../src/main/kotlin/ru/souz/backend/http/routes/PublicClientConnection.kt)
 
+Check support only for the subscribing chat. Each delivery attempt takes fresh live channel IDs and skips the lookup when none exist. [PostgreSQL](../src/main/kotlin/ru/souz/backend/storage/postgres/PostgresChatRepository.kt) filters by those IDs and tool name and returns only chat metadata. Keep historical catalogues out of this path.
+
 The live `tool.call.started` event carries `seq:null` and `{parameters, revision}`. `parameters` contains `voice`, `appeal`, `style`, `personality`, and the selected receiver's `your_name` when present. Keep delivery out of durable receipts and replay. The receiver replies with `tool.result` and echoes the sent revision for `applied` or `unchanged`. A `stale` reply indicates supersession only if its revision matches a newer local revision. [Public WebSocket contract](../../docs/public-souz-contract/README.md)
 
 ```json

@@ -1,7 +1,10 @@
 package ru.souz.backend.client
 
-import ru.souz.backend.chat.model.Chat
+import java.util.UUID
 import ru.souz.agent.skills.isHostSkillId
+import ru.souz.backend.chat.model.Chat
+import ru.souz.backend.chat.repository.ChatRepository
+import ru.souz.backend.events.service.AgentEventService
 import ru.souz.llms.LLMRequest
 
 private val discoveryTool = ClientToolDefinition(
@@ -16,28 +19,46 @@ private val restDiscoveryTool = discoveryTool.copy(
 
 /** A channel supplies capabilities; it does not limit the capabilities of its conversation. */
 data class ClientToolChannel(
-    val chat: Chat,
-    val tools: List<ClientToolDefinition>,
+    val id: UUID,
+    val label: String,
     /** A successful catalogue for this channel is known, including an empty one. */
     val discoveryComplete: Boolean,
     val discoverable: Boolean = true,
+    val restChat: Chat? = null,
 )
 
-internal data class UserClientTool(
-    val definition: ClientToolDefinition,
-    val channels: List<ClientToolChannel>,
-)
+data class ClientToolCatalogue(val channel: ClientToolChannel, val tools: List<ClientToolDefinition>)
 
-internal fun List<ClientToolChannel>.userClientTools(excludedNames: Set<String>): List<UserClientTool> =
-    flatMap { channel ->
-        val discovery = if (!channel.discoverable) emptyList() else
-            listOf(if (channel.chat.clientIntegrationId == null) discoveryTool else restDiscoveryTool)
-        (channel.tools.filter { it.name !in clientToolDiscoveryNames } + discovery)
-            .filter { it.name !in excludedNames && !isHostSkillId(it.name) }
-            .map { it to channel }
-    }.groupBy { it.first.name }.toSortedMap().values.mapNotNull { providers ->
-        // TODO: support different definitions of one tool on different channels. Until then,
-        // no provider (including an explicitly selected one) may bypass a conflicting name.
-        if (providers.map { it.first }.distinct().size != 1) null
-        else UserClientTool(providers.first().first, providers.map { it.second }.sortedBy { it.chat.id.toString() })
-    }
+internal class UserClientTool(val definition: ClientToolDefinition, val channels: Map<UUID, ClientToolChannel>)
+
+internal suspend fun ChatRepository.userClientTools(
+    userId: String,
+    events: AgentEventService,
+    liveTools: LiveClientToolDispatcher,
+    source: UUID?,
+    excludedNames: Set<String> = emptySet(),
+): Map<String, UserClientTool> {
+    val rest = liveTools.restChat(this, userId, source)
+    val ids = events.liveChatIds(userId) + listOfNotNull(rest?.id)
+    return clientToolCatalogues(userId, ids.distinct()).sortedBy { it.channel.id.toString() }
+        .map {
+            if (rest == null || rest.id != it.channel.id) it
+            else liveTools.enrich(it.copy(channel = it.channel.copy(restChat = rest)))
+        }
+        .flatMap { (channel, tools) ->
+            val discovery = when {
+                !channel.discoverable -> emptyList()
+                channel.restChat != null -> listOf(restDiscoveryTool)
+                else -> listOf(discoveryTool)
+            }
+            (tools.filterNot { it.name in clientToolDiscoveryNames } + discovery)
+                .filter { it.name !in excludedNames && !isHostSkillId(it.name) }
+                .map { it to channel }
+        }.groupBy { it.first.name }
+        .mapNotNull { (name, providers) ->
+            val definition = providers.first().first
+            // A conflict hides the name even for explicit routing.
+            if (providers.any { it.first != definition }) null
+            else name to UserClientTool(definition, providers.associate { (_, channel) -> channel.id to channel })
+        }.toMap(sortedMapOf())
+}

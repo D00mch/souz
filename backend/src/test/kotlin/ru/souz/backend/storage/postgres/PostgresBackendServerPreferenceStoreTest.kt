@@ -2,46 +2,43 @@ package ru.souz.backend.storage.postgres
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNotEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import ru.souz.backend.crypto.sha256Hex
+import ru.souz.backend.settings.service.BackendSettingsProvider
+import ru.souz.backend.settings.service.MapBackendConfigSource
+import ru.souz.db.CodexCredentials
 
 class PostgresBackendServerPreferenceStoreTest {
     @Test
-    fun `server preference store encrypts values at rest and decrypts on read`() {
-        val schema = newPostgresSchema("postgres_backend_server_preferences")
-        val dataSource = PostgresDataSourceFactory.create(postgresAppConfig(schema).postgres)
-        val store = PostgresBackendServerPreferenceStore(
-            dataSource = dataSource,
-            masterKey = "test-master-key",
-        )
-
-        dataSource.use {
-            store.put("CODEX_ACCESS_TOKEN", "secret-access-token")
-
-            val raw = dataSource.connection.use { connection ->
-                connection.prepareStatement(
-                    """
-                    select encrypted_value
-                    from backend_server_preferences
-                    where preference_key = ?
-                    """.trimIndent()
-                ).use { statement ->
-                    statement.setString(1, "CODEX_ACCESS_TOKEN")
-                    statement.executeQuery().use { resultSet ->
-                        resultSet.next()
-                        resultSet.getBytes("encrypted_value").toString(Charsets.UTF_8)
+    fun `Codex rotation and rejection replace one JSONB snapshot across restarts`() {
+        val config = postgresAppConfig(newPostgresSchema("codex_credentials")).postgres
+        val source = MapBackendConfigSource(mapOf("CODEX_ACCESS_TOKEN" to "deploy", "CODEX_REFRESH_TOKEN" to "old",
+            "CODEX_ACCOUNT_ID" to "account", "CODEX_EXPIRES_AT" to "1000"))
+        PostgresDataSourceFactory.create(config).use { db ->
+            val settings = BackendSettingsProvider(PostgresBackendServerPreferenceStore(db), source)
+            assertEquals("old", settings.codexCredentials?.refreshToken)
+            settings.codexCredentials = CodexCredentials("access", "rotated", "account", 2000)
+            db.connection.use { connection ->
+                connection.createStatement().use { statement ->
+                    statement.executeQuery("select state ->> 'CODEX_REFRESH_TOKEN' from codex_oauth_state").use { rows ->
+                        assertTrue(rows.next())
+                        assertEquals("rotated", rows.getString(1))
+                        assertFalse(rows.next())
                     }
                 }
             }
-
-            assertNotEquals("secret-access-token", raw)
-            assertTrue(raw.startsWith("enc:v1:"))
-            assertEquals("secret-access-token", store.get("CODEX_ACCESS_TOKEN"))
-
-            store.remove("CODEX_ACCESS_TOKEN")
-
-            assertNull(store.get("CODEX_ACCESS_TOKEN"))
+        }
+        PostgresDataSourceFactory.create(config).use { db ->
+            val settings = BackendSettingsProvider(PostgresBackendServerPreferenceStore(db), source)
+            assertEquals("rotated", settings.codexCredentials?.refreshToken)
+            settings.codexCredentials = null
+        }
+        PostgresDataSourceFactory.create(config).use { db ->
+            val store = PostgresBackendServerPreferenceStore(db)
+            assertEquals(mapOf("rejectedDeploymentSha256" to "old".sha256Hex()), store.codexState)
+            assertNull(BackendSettingsProvider(store, source).codexCredentials)
         }
     }
 }

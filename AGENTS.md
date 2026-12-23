@@ -11,7 +11,7 @@ Souz is a backend-only Kotlin/JVM AI assistant with a Ktor HTTP host, graph-base
 
 - [Client tools and live commands](backend/docs/public-client-websocket.md)
 - [Model routing](agent/docs/execution-lifecycle.md#model-routing) and [public waiting messages](backend/docs/execution-openapi-and-events.md#safe-change-guidance)
-- [Server context configuration](backend/docs/named-llm-connections.md) and [context budget and compaction](agent/docs/skills-oriented-graph.md#invariant)
+- [Named models, provider cascades and server context](backend/docs/named-llm-connections.md) and [context budget and compaction](agent/docs/skills-oriented-graph.md#invariant)
 - [Subagent lifecycle](agent/docs/subagents.md) and [read-only Skill inventory](sharedLogic/docs/runtime-sandbox-and-skills.md#invariants)
 - [Personality settings](backend/docs/personality-settings.md), [attachment contracts](backend/docs/attachments.md), [remote MCP servers](backend/docs/mcp.md), and [images](backend/docs/images.md)
 
@@ -35,6 +35,8 @@ Souz is a backend-only Kotlin/JVM AI assistant with a Ktor HTTP host, graph-base
 - [`:plugin-api`](plugin-api/AGENTS.md) — independent stateless JVM plugin contracts and invocation-bound host services.
 - [`:backend`](backend/AGENTS.md) — trusted-proxy HTTP host and PostgreSQL-backed conversation runtime.
 - [`build-logic`](build-logic/AGENTS.md) — included build for repository quality checks, outside the production module graph.
+
+The [admin panel](admin-panel/AGENTS.md) is a Node.js client outside the Gradle module graph.
 
 ## Production dependency boundaries
 

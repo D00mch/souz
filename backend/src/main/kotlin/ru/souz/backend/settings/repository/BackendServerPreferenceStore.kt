@@ -1,7 +1,6 @@
 package ru.souz.backend.settings.repository
 
 interface BackendServerPreferenceStore {
-    fun get(key: String): String?
-    fun put(key: String, value: String)
-    fun remove(key: String)
+    /** One complete server login or its rejection fingerprint. Empty until the first write. */
+    var codexState: Map<String, String>
 }
