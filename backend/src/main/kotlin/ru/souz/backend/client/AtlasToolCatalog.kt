@@ -189,12 +189,12 @@ internal class AtlasToolCatalog(
         private suspend fun callSkill(arguments: Map<String, Any?>, device: ClientDevice): String {
             val messageId = UUID.randomUUID().leastSignificantBits and Long.MAX_VALUE
             val mapping = route.options.path("argument_mapping")
-            val call = mutableMapOf<String, Any>("name" to fn.name, "arguments" to arguments)
+            val call = mutableMapOf("name" to fn.name, "arguments" to arguments)
             if (mapping.isObject) {
                 call["arguments"] = mapping.path("arguments").associate { it.asText() to arguments.getValue(it.asText()) }
                 call["processed_arguments"] = checkNotNull(arguments[mapping.path("processed_arguments_field").asText()])
             }
-            val payload = mutableMapOf<String, Any>(
+            val payload = mutableMapOf(
                 "function_call" to call, "app_info" to route.appInfo,
                 "device" to mapOf("deviceId" to device.deviceId, "deviceModel" to device.deviceType),
             )
