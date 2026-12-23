@@ -6,6 +6,7 @@ import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.plus
 import org.kodein.di.DI
 import org.kodein.di.bindSingleton
 import org.kodein.di.instance
@@ -277,7 +278,7 @@ val mainDiModule = DI.Module(DiTags.MODULE_MAIN) {
     bindSingleton { DeferredToolModifyPermissionBroker(instance(), instance()) }
     bindSingleton { TelegramContactSelectionBroker() }
     bindSingleton { TelegramChatSelectionBroker() }
-    bindSingleton { TelegramService() }
+    bindSingleton { TelegramService(scope = instance<CoroutineScope>() + Dispatchers.IO) }
     bindSingleton<TelegramUiService> { instance<TelegramService>() }
 
     // Tools

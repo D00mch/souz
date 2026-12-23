@@ -12,6 +12,7 @@ import ru.souz.llms.http.GigaHttpClientResource
 import ru.souz.llms.http.ProviderHttpClients
 import ru.souz.llms.local.LocalLlamaRuntime
 import ru.souz.service.mcp.McpClientManager
+import ru.souz.service.telegram.TelegramService
 
 private val logAgent = LoggerFactory.getLogger("Agent")
 
@@ -20,6 +21,7 @@ suspend fun main() {
     val agent: AgentFacade by di.instance()
     val applicationScope: CoroutineScope by di.instance()
     val localLlamaRuntime: LocalLlamaRuntime by di.instance()
+    val telegramService: TelegramService by di.instance()
     val mcpClientManager: McpClientManager by di.instance()
     val providerHttpClients: ProviderHttpClients by di.instance()
     val gigaHttpClientResource: GigaHttpClientResource by di.instance()
@@ -27,6 +29,7 @@ suspend fun main() {
         applicationScope = applicationScope,
         localLlamaRuntime = localLlamaRuntime,
         mcpClientManager = mcpClientManager,
+        telegramService = telegramService,
         providerHttpClients = providerHttpClients,
         gigaHttpClientResource = gigaHttpClientResource,
     )

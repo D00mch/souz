@@ -10,9 +10,9 @@ import it.tdlight.client.TelegramError
 import it.tdlight.jni.TdApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -22,6 +22,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import org.slf4j.LoggerFactory
 import ru.souz.db.ConfigStore
 import ru.souz.ui.host.TelegramUiService
@@ -50,7 +51,7 @@ private const val TELEGRAM_CHAT_AMBIGUITY_GAP = 80
 
 class TelegramService(
     telegramPlatformSupport: TelegramPlatformSupport = TelegramPlatformSupport,
-    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val scope: CoroutineScope,
     private val controlBotConfigProvider: TelegramBotConfigProvider = PreferencesTelegramBotConfigProvider,
 ) : TelegramUiService {
 
@@ -80,7 +81,7 @@ class TelegramService(
         extractMessageText = { message -> extractMessageText(message) },
     )
 
-    private val clientFactoryRef = AtomicReference<SimpleTelegramClientFactory?>(null)
+    private var clientFactory: SimpleTelegramClientFactory? = null
     private val clientMutex = Mutex()
 
     private val clientRef = AtomicReference<SimpleTelegramClient?>(null)
@@ -378,16 +379,7 @@ class TelegramService(
         sendChatAction(privateChat.id, typing = true)
         val sentMessage = try {
             val content = buildTextOrDocumentContent(normalizedText, normalizedAttachment)
-            tdClient.send(
-                TdApi.SendMessage(
-                    privateChat.id,
-                    0L,
-                    null,
-                    null,
-                    null,
-                    content
-                )
-            ).awaitResult()
+            tdClient.send(telegramSendMessage(privateChat.id, content)).awaitResult()
         } finally {
             runCatching {
                 sendChatAction(privateChat.id, typing = false)
@@ -443,17 +435,12 @@ class TelegramService(
         }
 
         val tdClient = requireClient()
-        val result = tdClient.send(
-            TdApi.ForwardMessages(
-                targetChat.chatId,
-                0L,
-                sourceChat.chatId,
-                longArrayOf(sourceMessageId),
-                null,
-                false,
-                false,
-            )
-        ).awaitResult()
+        val request = TdApi.ForwardMessages().apply {
+            chatId = targetChat.chatId
+            this.fromChatId = sourceChat.chatId
+            messageIds = longArrayOf(sourceMessageId)
+        }
+        val result = tdClient.send(request).awaitResult()
 
         val forwarded = result.messages.orEmpty().firstOrNull()
             ?: throw IllegalStateException("Forward was not completed")
@@ -536,16 +523,7 @@ class TelegramService(
         sendChatAction(savedMessagesChat.id, typing = true)
         val sent = try {
             val content = buildTextOrDocumentContent(normalizedText, normalizedAttachment)
-            tdClient.send(
-                TdApi.SendMessage(
-                    savedMessagesChat.id,
-                    0L,
-                    null,
-                    null,
-                    null,
-                    content
-                )
-            ).awaitResult()
+            tdClient.send(telegramSendMessage(savedMessagesChat.id, content)).awaitResult()
         } finally {
             runCatching {
                 sendChatAction(savedMessagesChat.id, typing = false)
@@ -559,7 +537,11 @@ class TelegramService(
     suspend fun sendChatAction(chatId: Long, typing: Boolean) {
         if (chatId <= 0L) return
         val action: TdApi.ChatAction = if (typing) TdApi.ChatActionTyping() else TdApi.ChatActionCancel()
-        requireClient().send(TdApi.SendChatAction(chatId, 0L, null, action)).awaitResult()
+        val request = TdApi.SendChatAction().apply {
+            this.chatId = chatId
+            this.action = action
+        }
+        requireClient().send(request).awaitResult()
     }
 
     private fun ensureSupported() {
@@ -595,9 +577,11 @@ class TelegramService(
                 return
             }
 
+            scope.ensureActive()
             val settings = buildTdLibSettings()
             val builder = runCatching {
-                resolveClientFactory().builder(settings)
+                val factory = clientFactory ?: SimpleTelegramClientFactory().also { clientFactory = it }
+                factory.builder(settings)
             }.onFailure(::onUnhandledError).getOrElse { throw it }
 
             val updateClientRef = AtomicReference<SimpleTelegramClient?>(null)
@@ -671,13 +655,11 @@ class TelegramService(
         startClientIfNeeded()
     }
 
-    private fun resolveClientFactory(): SimpleTelegramClientFactory {
-        clientFactoryRef.get()?.let { return it }
-        val created = SimpleTelegramClientFactory()
-        return if (clientFactoryRef.compareAndSet(null, created)) {
-            created
-        } else {
-            clientFactoryRef.get() ?: created
+    suspend fun shutdown(): Unit = withContext(Dispatchers.IO) {
+        clientMutex.withLock {
+            val factory = clientFactory ?: return@withLock
+            clientFactory = null
+            factory.use { clientRef.getAndSet(null)?.sendClose() }
         }
     }
 
@@ -869,7 +851,11 @@ class TelegramService(
         // Product decision: after a local cache miss we may send the raw user query to TDLib
         // server-side chat search to discover chats that are not present in the local warm cache.
         val chatIds = runCatching {
-            tdClient.send(TdApi.SearchChatsOnServer(query, TELEGRAM_SERVER_CHAT_SEARCH_LIMIT)).awaitResult()
+            val request = TdApi.SearchChatsOnServer().apply {
+                this.query = query
+                limit = TELEGRAM_SERVER_CHAT_SEARCH_LIMIT
+            }
+            tdClient.send(request).awaitResult()
         }.getOrElse { err ->
             l.debug("Telegram server search failed for chat lookup", err)
             return
@@ -1229,10 +1215,8 @@ class TelegramService(
             if (!attachmentFile.exists() || !attachmentFile.isFile) {
                 throw IllegalArgumentException("Attachment file not found: $attachmentPath")
             }
-            return TdApi.InputMessageDocument(
-                TdApi.InputFileLocal(attachmentFile.absolutePath),
-                null,
-                false,
+            return telegramLocalDocument(
+                attachmentFile.absolutePath,
                 text.takeIf { it.isNotBlank() }?.let { TdApi.FormattedText(it, null) },
             )
         }

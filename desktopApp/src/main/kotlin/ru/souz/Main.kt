@@ -70,6 +70,7 @@ fun main() {
             val di = localDI()
             val settingsProvider: SettingsProvider by di.instance()
             val mcpClientManager: McpClientManager by di.instance()
+            val telegramService: ru.souz.service.telegram.TelegramService by di.instance()
             val telegramBotController: ru.souz.service.telegram.TelegramBotController by di.instance()
             val localLlamaRuntime: LocalLlamaRuntime by di.instance()
             val providerHttpClients: ProviderHttpClients by di.instance()
@@ -81,6 +82,7 @@ fun main() {
             val processResources = remember(
                 localLlamaRuntime,
                 mcpClientManager,
+                telegramService,
                 telegramBotController,
                 log,
                 appScope,
@@ -91,6 +93,7 @@ fun main() {
                     applicationScope = appScope,
                     localLlamaRuntime = localLlamaRuntime,
                     mcpClientManager = mcpClientManager,
+                    telegramService = telegramService,
                     telegramBotController = telegramBotController,
                     providerHttpClients = providerHttpClients,
                     gigaHttpClientResource = gigaHttpClientResource,
