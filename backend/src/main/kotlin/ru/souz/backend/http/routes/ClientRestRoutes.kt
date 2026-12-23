@@ -226,7 +226,7 @@ internal fun Route.clientRestRoutes(deps: BackendHttpDependencies) {
         "Creates the chat if missing. Append 1 to 64 ordered entries. Use a fresh Idempotency-Key per batch.",
     ) {
         parameters { clientWriteParameters() }
-        requestBody { jsonBody<List<ClientRestHistory>> { it.copy(minItems = 1, maxItems = 64) } }
+        requestBody { jsonBody<List<ClientRestHistory>> { it.copy(minItems = 1, maxItems = 64, example = historyExample) } }
         responses { emptyResponse(HttpStatusCode.NoContent, "History stored."); clientRestErrors() }
     }
 
@@ -344,12 +344,14 @@ private fun Responses.Builder.clientRestErrors() {
     jsonResponse<ClientRestError>(HttpStatusCode.ServiceUnavailable, "The active thread owner is unavailable.")
 }
 
+private val historyExample = GenericElement(listOf(
+    GenericElement(mapOf("role" to GenericElement("user"), "text" to GenericElement("Which day comes after Monday?"))),
+    GenericElement(mapOf("role" to GenericElement("assistant"), "text" to GenericElement("Tuesday."))),
+))
+
 private val turnExample = GenericElement(mapOf(
     "deviceType" to GenericElement("SBERBOOM_AURA"),
     "deviceId" to GenericElement("living-room"),
     "text" to GenericElement("And after that?"),
-    "history" to GenericElement(listOf(
-        GenericElement(mapOf("role" to GenericElement("user"), "text" to GenericElement("Which day comes after Monday?"))),
-        GenericElement(mapOf("role" to GenericElement("assistant"), "text" to GenericElement("Tuesday."))),
-    )),
+    "history" to historyExample,
 ))
