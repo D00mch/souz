@@ -22,7 +22,7 @@ The REST and [WebSocket](public-client-websocket.md) clients use the same conver
 }
 ```
 
-Set `SOUZ_REST_ADVERTISE_URL` to the internal HTTP(S) origin of each instance, for example `http://backend-a:8080`. Use the same integration configuration on every instance. Set the trusted headers through **Authorize** in Swagger. The service sends no outbound credential to the webhook. Restrict its ingress to trusted callers.
+Set `SOUZ_REST_ADVERTISE_URL` to the internal HTTP(S) origin of each instance, for example `http://backend-a:8080`. Use the same integration configuration on every instance. Reserve `X-Souz-Forwarded` for internal requests between instances. Clients must omit it, and the public ingress should strip it to keep the one-hop limit effective. Set the trusted headers through **Authorize** in Swagger. The service sends no outbound credential to the webhook. Restrict its ingress to trusted callers.
 
 ## Submit and deliver a turn
 
