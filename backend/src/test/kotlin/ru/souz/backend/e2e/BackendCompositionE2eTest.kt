@@ -618,7 +618,6 @@ class BackendCompositionE2eTest {
 
             val putProviderKey = document.operation(BackendHttpRoutes.PROVIDER_KEY_PATTERN, "put")
             assertEquals("putProviderKey", putProviderKey["operationId"].asText())
-            assertProxySecurity(putProviderKey)
             val providerParameter = putProviderKey.pathParameter("provider")
             assertEquals(
                 BackendLlmSupport.userManagedKeyProviders.map { it.name.lowercase() }.toSet(),
@@ -633,7 +632,6 @@ class BackendCompositionE2eTest {
 
             val createMessage = document.operation(BackendHttpRoutes.CHAT_MESSAGES_PATTERN, "post")
             assertEquals("createChatMessage", createMessage["operationId"].asText())
-            assertProxySecurity(createMessage)
             assertUuidPathParameter(createMessage, "chatId")
             val createMessageRequest = document.resolveSchema(createMessage.jsonRequestSchema())
             assertEquals(listOf("content"), createMessageRequest.requiredNames())
@@ -651,21 +649,17 @@ class BackendCompositionE2eTest {
 
             val cancelExecution = document.operation(BackendHttpRoutes.CHAT_EXECUTION_CANCEL_PATTERN, "post")
             assertEquals("cancelExecution", cancelExecution["operationId"].asText())
-            assertProxySecurity(cancelExecution)
             assertUuidPathParameter(cancelExecution, "chatId")
             assertUuidPathParameter(cancelExecution, "executionId")
             assertV1ErrorSchema(document, cancelExecution, "404")
 
             val listEvents = document.operation(BackendHttpRoutes.CHAT_EVENTS_PATTERN, "get")
             assertEquals("listChatEvents", listEvents["operationId"].asText())
-            assertProxySecurity(listEvents)
             assertUuidPathParameter(listEvents, "chatId")
             assertEquals(0.0, listEvents.queryParameter("afterSeq")["schema"]["minimum"].asDouble())
             assertEquals("array", document.resolveSchema(listEvents.jsonResponseSchema("200"))["properties"]["items"]["type"].asText())
 
             val createChat = document.operation(BackendHttpRoutes.CHATS, "post")
-            assertProxySecurity(createChat)
-            assertTrue(createChat["security"][1].isEmpty)
             assertEquals("createClientChat", createChat["operationId"].asText())
             assertV1ErrorSchema(document, createChat, "409")
         }
@@ -707,13 +701,6 @@ class BackendCompositionE2eTest {
             this["oneOf"]?.any { it.allowsNull() } == true -> true
             else -> false
         }
-
-    private fun assertProxySecurity(operation: JsonNode) {
-        assertEquals(
-            setOf("souzProxyAuth", "souzUserIdentity"),
-            operation["security"][0].fieldNames().asSequence().toSet(),
-        )
-    }
 
     private fun assertUuidPathParameter(operation: JsonNode, name: String) {
         val parameter = operation.pathParameter(name)

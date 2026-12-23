@@ -267,8 +267,10 @@ internal class BackendE2eScope(
             }
         }
 
-    suspend fun HttpResponse.jsonBody(): JsonNode =
-        json.readTree(bodyAsText())
+    suspend fun HttpResponse.jsonBody(expectedStatus: HttpStatusCode? = null): JsonNode {
+        if (expectedStatus != null) assertEquals(expectedStatus, status)
+        return json.readTree(bodyAsText())
+    }
 
     fun HttpRequestBuilder.trusted(userId: String, token: String = E2E_PROXY_TOKEN) {
         header(BackendOpenApiSecurity.PROXY_AUTH_HEADER, token)
