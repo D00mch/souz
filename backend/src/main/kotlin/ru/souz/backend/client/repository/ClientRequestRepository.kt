@@ -16,6 +16,19 @@ data class ClientRequestKey(
     val payloadHash: String,
 )
 
+class ClientTurnRequest(
+    val key: ClientRequestKey,
+    val requestedThreadId: UUID?,
+    val accepted: (threadId: UUID, created: Boolean) -> ClientRequest,
+    val rejected: (AgentExecution?) -> ClientRequest,
+    val rest: RestTurn? = null,
+)
+
+class RestTurn(
+    val history: List<ClientHistoryInput>,
+    val scheduleWebhook: Boolean,
+)
+
 data class ClientFollowUpInput(
     val content: String,
     val metadata: Map<String, String>,
@@ -52,27 +65,23 @@ sealed interface ClientRequestResult {
 interface ClientRequestRepository {
     suspend fun resolveMessage(
         userId: String,
-        key: ClientRequestKey,
-        requestedThreadId: UUID?,
+        turn: ClientTurnRequest,
         newExecution: AgentExecution? = null,
-        acceptedRequest: ClientRequest? = null,
-        rejectedRequest: (AgentExecution?) -> ClientRequest,
+        initialInput: ClientFollowUpInput? = null,
     ): ClientRequestResult
 
     suspend fun commitFollowUp(
         userId: String,
-        key: ClientRequestKey,
+        turn: ClientTurnRequest,
         threadId: UUID,
         afterSeq: Long,
         input: ClientFollowUpInput?,
-        acceptedRequest: ClientRequest,
-        rejectedRequest: (AgentExecution?) -> ClientRequest,
     ): ClientRequestResult
 
     suspend fun commitHistory(
         userId: String,
         key: ClientRequestKey,
-        input: ClientHistoryInput,
+        inputs: List<ClientHistoryInput>,
         acceptedRequest: ClientRequest,
     ): ClientRequestResult
 

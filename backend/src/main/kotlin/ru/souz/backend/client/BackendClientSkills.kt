@@ -28,10 +28,27 @@ internal class BackendClientSkills(
     private val chatRepository: ChatRepository,
     private val controlCommandNames: Set<String> = emptySet(),
     private val now: () -> Instant = Instant::now,
+    private val rest: ClientRestTransport? = null,
     private val metrics: BackendMetrics? = null,
     private val liveTools: LiveClientToolDispatcher = LiveClientToolDispatcher(registry, eventService, metrics, now),
 ) {
     private val bundledGuidance = loadBundledClientSkillGuidance()
+
+    suspend fun forConversation(
+        userId: String,
+        chatId: UUID,
+        serverNames: Set<String>,
+        onCatalogueChanged: (AgentToolCatalog) -> Unit,
+    ): AgentToolCatalog {
+        val atlas = rest?.takeIf { it.hasAtlas }?.let { transport ->
+            chatRepository.get(userId, chatId)?.let { transport.skills(it) }
+        }.orEmpty().filterNot { it.fn.name in serverNames || it.fn.name in controlCommandNames }
+        if (atlas.isEmpty()) return catalog(userId, serverNames, onCatalogueChanged)
+        val direct = AgentToolCatalog(mapOf(ToolCategory.APPLICATIONS to atlas))
+        fun combined(live: AgentToolCatalog) = AgentToolCatalog.compose(live, direct)
+        val live = catalog(userId, serverNames + atlas.map { it.fn.name }) { onCatalogueChanged(combined(it)) }
+        return combined(live)
+    }
 
     suspend fun catalog(
         userId: String,

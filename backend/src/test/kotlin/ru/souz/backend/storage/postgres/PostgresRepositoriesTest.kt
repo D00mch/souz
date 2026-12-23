@@ -1,5 +1,6 @@
 package ru.souz.backend.storage.postgres
 
+import com.zaxxer.hikari.HikariDataSource
 import java.lang.reflect.Proxy
 import java.sql.SQLException
 import java.sql.PreparedStatement
@@ -41,6 +42,7 @@ import ru.souz.backend.client.repository.ClientFollowUpInput
 import ru.souz.backend.client.repository.ClientHistoryInput
 import ru.souz.backend.client.repository.ClientRequestKey
 import ru.souz.backend.client.repository.ClientRequestResult
+import ru.souz.backend.client.repository.ClientTurnRequest
 import ru.souz.backend.options.model.Option
 import ru.souz.backend.options.model.OptionAnswer
 import ru.souz.backend.options.model.OptionKind
@@ -50,6 +52,7 @@ import ru.souz.backend.options.repository.OptionAnswerUpdateResult
 import ru.souz.backend.events.model.AgentEventType
 import ru.souz.backend.events.model.ExecutionCancelledPayload
 import ru.souz.backend.events.model.ExecutionFinishedPayload
+import ru.souz.backend.events.model.ThreadCancelledPayload
 import ru.souz.backend.events.model.ThreadCompletedPayload
 import ru.souz.backend.events.model.ToolCallStartedPayload
 import ru.souz.backend.events.bus.AgentEventBus
@@ -416,7 +419,7 @@ class PostgresRepositoriesTest {
                 repositories.clientRequestRepository.commitHistory(
                     userId = userId,
                     key = historyRequest.key(),
-                    input = ClientHistoryInput(ChatRole.ASSISTANT, "client context"),
+                    inputs = listOf(ClientHistoryInput(ChatRole.ASSISTANT, "client context")),
                     acceptedRequest = historyRequest,
                 )
             )
@@ -440,7 +443,7 @@ class PostgresRepositoriesTest {
                 chatId = chat.id,
                 executionId = execution.id,
                 type = AgentEventType.THREAD_CANCELLED,
-                payload = ru.souz.backend.events.model.ThreadCancelledPayload("user_requested"),
+                payload = ThreadCancelledPayload("user_requested"),
             )
             assertEquals(firstTerminal.id, repeatedTerminal.id)
 
@@ -487,14 +490,11 @@ class PostgresRepositoriesTest {
                 receivedAt = Instant.parse("2026-05-01T10:01:00Z"),
             )
 
-            assertFailsWith<Exception> {
+            assertFailsWith<SQLException> {
                 repositories.clientRequestRepository.resolveMessage(
                     userId = chat.userId,
-                    key = rolledBackRequest.key(),
-                    requestedThreadId = null,
+                    turn = rolledBackRequest.turn(requestedThreadId = null),
                     newExecution = rolledBackExecution,
-                    acceptedRequest = rolledBackRequest,
-                    rejectedRequest = { error("Expected a new execution") },
                 )
             }
 
@@ -542,19 +542,19 @@ class PostgresRepositoriesTest {
                 repositories.clientRequestRepository.commitHistory(
                     userId = userId,
                     key = historyRequest.key(),
-                    input = ClientHistoryInput(
+                    inputs = listOf(ClientHistoryInput(
                         role = ChatRole.ASSISTANT,
                         content = "client history",
                         messageId = historyMessageId,
                         createdAt = historyRequest.receivedAt,
-                    ),
+                    )),
                     acceptedRequest = historyRequest,
                 )
             )
             val first = assertIs<ClientRequestResult.Accepted>(
                 repositories.clientRequestRepository.commitFollowUp(
                     userId = userId,
-                    key = request.key(),
+                    turn = request.turn(),
                     threadId = execution.id,
                     afterSeq = 0L,
                     input = ClientFollowUpInput(
@@ -564,8 +564,6 @@ class PostgresRepositoriesTest {
                         messageId = messageId,
                         createdAt = Instant.parse("2026-05-01T10:01:02Z"),
                     ),
-                    acceptedRequest = request,
-                    rejectedRequest = { error("Expected accepted input") },
                 )
             )
             assertEquals(listOf(historyMessageId, messageId), first.messageDelta.map { it.id })
@@ -574,23 +572,19 @@ class PostgresRepositoriesTest {
 
             val duplicate = repositories.clientRequestRepository.commitFollowUp(
                 userId = userId,
-                key = request.key(),
+                turn = request.turn(),
                 threadId = execution.id,
                 afterSeq = 0L,
                 input = ClientFollowUpInput("duplicate", emptyMap(), "{}"),
-                acceptedRequest = request,
-                rejectedRequest = { error("Duplicate must replay") },
             )
             assertEquals(request, assertIs<ClientRequestResult.Duplicate>(duplicate).request)
 
             val conflict = repositories.clientRequestRepository.commitFollowUp(
                 userId = userId,
-                key = request.copy(payloadHash = "other-payload").key(),
+                turn = request.copy(payloadHash = "other-payload").turn(),
                 threadId = execution.id,
                 afterSeq = 0L,
                 input = ClientFollowUpInput("conflict", emptyMap(), "{}"),
-                acceptedRequest = request,
-                rejectedRequest = { error("Conflict must not append") },
             )
             assertIs<ClientRequestResult.Conflict>(conflict)
 
@@ -599,10 +593,10 @@ class PostgresRepositoriesTest {
                 payloadHash = "payload-3",
                 receivedAt = Instant.parse("2026-05-01T10:01:03Z"),
             )
-            assertFailsWith<Exception> {
+            assertFailsWith<SQLException> {
                 repositories.clientRequestRepository.commitFollowUp(
                     userId = userId,
-                    key = failedRequest.key(),
+                    turn = failedRequest.turn(),
                     threadId = execution.id,
                     afterSeq = 0L,
                     input = ClientFollowUpInput(
@@ -612,8 +606,6 @@ class PostgresRepositoriesTest {
                         messageId = messageId,
                         createdAt = Instant.parse("2026-05-01T10:01:03Z"),
                     ),
-                    acceptedRequest = failedRequest,
-                    rejectedRequest = { error("Expected accepted input") },
                 )
             }
             assertNull(repositories.clientRequestRepository.get(chat.id, failedRequest.requestId))
@@ -1165,7 +1157,7 @@ class PostgresRepositoriesTest {
             dataSource = dataSource,
             userRepository = PostgresUserRepository(dataSource),
             chatRepository = PostgresChatRepository(dataSource),
-            clientRequestRepository = PostgresClientRequestRepository(dataSource),
+            clientRequestRepository = PostgresClientRequestRepository(dataSource, localRuntimeOwner = "owner"),
             messageRepository = PostgresMessageRepository(dataSource),
             stateRepository = PostgresAgentStateRepository(dataSource),
             executionRepository = PostgresAgentExecutionRepository(dataSource),
@@ -1296,7 +1288,7 @@ class PostgresRepositoriesTest {
 }
 
 private data class PostgresRepositoryBundle(
-    val dataSource: com.zaxxer.hikari.HikariDataSource,
+    val dataSource: HikariDataSource,
     val userRepository: PostgresUserRepository,
     val chatRepository: PostgresChatRepository,
     val clientRequestRepository: PostgresClientRequestRepository,
@@ -1315,3 +1307,9 @@ private data class PostgresRepositoryBundle(
 }
 
 private fun ClientRequest.key() = ClientRequestKey(chatId, requestId, kind, payloadHash)
+
+private fun ClientRequest.turn(requestedThreadId: UUID? = threadId) = ClientTurnRequest(
+    key(), requestedThreadId,
+    accepted = { _, _ -> this },
+    rejected = { error("Unexpected rejection") },
+)

@@ -65,6 +65,7 @@ class ChatService(
         title: String?,
         tools: List<ClientToolDefinition> = emptyList(),
         parameters: Map<String, String> = emptyMap(),
+        clientIntegrationId: String? = null,
     ): CreateClientChatResult {
         val normalizedTitle = title?.trim()?.takeIf { it.isNotEmpty() }
         val normalizedTools = tools.normalizeClientTools(serverToolNames)
@@ -83,6 +84,7 @@ class ChatService(
             put("clientType", clientType)
             put("title", normalizedTitle)
             if (parameters.isNotEmpty()) put("parameters", parameters)
+            if (clientIntegrationId != null) put("clientIntegrationId", clientIntegrationId)
             if (normalizedTools.isNotEmpty()) put("tools", normalizedTools)
         })
         var existing = chatRepository.findByRequestId(userId, requestId)
@@ -99,6 +101,7 @@ class ChatService(
                 requestId = requestId,
                 payloadHash = payloadHash,
                 yourName = parameters["your_name"],
+                clientIntegrationId = clientIntegrationId,
             )
             try {
                 return CreateClientChatResult(chatRepository.create(chat, normalizedTools, initial), duplicate = false)

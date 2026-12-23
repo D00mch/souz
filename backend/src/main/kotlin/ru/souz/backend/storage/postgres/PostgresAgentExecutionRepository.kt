@@ -18,7 +18,9 @@ import ru.souz.backend.execution.model.AgentExecutionUsage
 import ru.souz.backend.execution.model.isActive
 import ru.souz.backend.execution.repository.ActiveAgentExecutionConflictException
 import ru.souz.backend.execution.repository.AgentExecutionRepository
+import ru.souz.backend.execution.repository.ClientThreadCursor
 import ru.souz.backend.execution.repository.CommittedAgentTurn
+import ru.souz.backend.execution.service.METADATA_SCHEDULED_TASK
 import ru.souz.backend.hooks.HookStore
 import ru.souz.backend.metrics.BackendMetrics
 
@@ -399,6 +401,44 @@ class PostgresAgentExecutionRepository(
                         add(resultSet.toExecution())
                     }
                 }
+            }
+        }
+    }
+
+    override suspend fun listClientThreads(
+        userId: String,
+        integrationId: String,
+        activeAt: Instant?,
+        before: ClientThreadCursor?,
+        limit: Int,
+    ): List<AgentExecution> = dataSource.read { connection ->
+        val activeStatuses = AgentExecutionStatus.entries.filter { it.isActive() }.joinToString { "'${it.value}'" }
+        val activeFilter = if (activeAt == null) "" else
+            "and e.status in ($activeStatuses) and (e.runtime_lease_until is null or e.runtime_lease_until > ?)"
+        val pageFilter = if (before == null) "" else "and (e.started_at, e.id) < (?, ?)"
+        connection.prepareStatement(
+            """
+            select e.* from agent_executions e
+            join chats c on c.id = e.chat_id and c.user_id = e.user_id
+            where e.user_id = ? and c.client_integration_id = ?
+              and not jsonb_exists(e.metadata, '$METADATA_SCHEDULED_TASK')
+              $activeFilter
+              $pageFilter
+            order by e.started_at desc, e.id desc
+            limit ?
+            """.trimIndent(),
+        ).use { statement ->
+            statement.setString(1, userId)
+            statement.setString(2, integrationId)
+            var index = 3
+            if (activeAt != null) statement.setInstant(index++, activeAt)
+            if (before != null) {
+                statement.setInstant(index++, before.startedAt)
+                statement.setObject(index++, before.threadId)
+            }
+            statement.setInt(index, limit)
+            statement.executeQuery().use { rows ->
+                buildList { while (rows.next()) add(rows.toExecution()) }
             }
         }
     }

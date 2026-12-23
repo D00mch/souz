@@ -211,7 +211,7 @@ internal class BackendConversationRuntimeFactory(
         fun refreshClientCatalogue(clientCatalog: AgentToolCatalog) {
             executionToolCatalog = AgentToolCatalog.compose(baseCatalog, clientCatalog)
         }
-        refreshClientCatalogue(clientSkills.catalog(key.userId, serverNames, ::refreshClientCatalogue))
+        refreshClientCatalogue(clientSkills.forConversation(key.userId, key.chatId(), serverNames, ::refreshClientCatalogue))
         val composed = ComposedToolCatalog()
         fun currentToolCatalog() = composed.get(executionToolCatalog, mcp.catalog)
         val channelInstructions = "Current conversation channelId: ${key.conversationId}."

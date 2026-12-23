@@ -13,6 +13,7 @@ import ru.souz.backend.agent.model.BackendConversationTurnRequest
 import ru.souz.backend.agent.runtime.BackendAgentRuntimeEventSink
 import ru.souz.backend.agent.runtime.WaitingPhrases
 import ru.souz.backend.chat.model.Chat
+import ru.souz.backend.chat.model.ChatMessage
 import ru.souz.backend.chat.model.ChatRole
 import ru.souz.backend.chat.repository.ChatRepository
 import ru.souz.backend.chat.repository.MessageRepository
@@ -189,11 +190,11 @@ class AgentExecutionService internal constructor(
         )
     }
 
-    internal suspend fun startPreparedChatTurn(prepared: PreparedChatTurn): SendMessageResult {
+    internal suspend fun startPreparedChatTurn(prepared: PreparedChatTurn, admittedMessage: ChatMessage? = null): SendMessageResult {
         val queuedExecution = prepared.execution
         val userId = queuedExecution.userId
         val chatId = queuedExecution.chatId
-        val userMessage = messageRepository.append(
+        val userMessage = admittedMessage ?: messageRepository.append(
             userId = userId,
             chatId = chatId,
             role = ChatRole.USER,

@@ -21,6 +21,17 @@ import ru.souz.llms.FilePresentation
 import ru.souz.llms.restJsonMapper
 import ru.souz.llms.runtime.ImageSource
 
+internal suspend fun normalizeClientToolImages(
+    images: ClientImages?, userId: String, key: String, outcome: ClientToolOutcome,
+): ClientToolOutcome {
+    if (images != null) return images.store(userId, key, outcome)
+    val content = outcome.result?.get("content")
+    if (content.exceedsToolResultContentLimits()) return oversizedToolResult()
+    if (content?.any(::isImageContent) == true)
+        return ClientToolOutcome("failed", null, ClientError("tool_image_unavailable", "Image storage is not configured."))
+    return outcome.withoutClientAttachments()
+}
+
 /** Host-owned download client; resolve and pin public addresses before connecting, without redirects or proxies. */
 internal class ClientImages(private val storage: AttachmentStorage) : AutoCloseable {
     private val client = OkHttpClient.Builder().proxy(Proxy.NO_PROXY).followRedirects(false)
