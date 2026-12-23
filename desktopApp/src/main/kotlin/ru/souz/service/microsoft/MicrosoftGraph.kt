@@ -32,7 +32,9 @@ internal class MicrosoftGraph(
         suspend fun postMime(path: String, base64: String) =
             request("POST", url(path), base64, "text/plain")
 
-        suspend fun delete(path: String) = request("DELETE", url(path))
+        suspend fun delete(path: String, changeKey: String? = null) = request(
+            "DELETE", url(path), ifMatch = changeKey?.let { "\"$it\"" },
+        )
 
         suspend fun collect(path: String, query: Map<String, String> = emptyMap(), limit: Int = Int.MAX_VALUE): List<JsonNode> {
             var next: URI? = url(path, query)
@@ -49,7 +51,13 @@ internal class MicrosoftGraph(
             return results
         }
 
-        private suspend fun request(method: String, uri: URI, content: String? = null, type: String? = null): JsonNode {
+        private suspend fun request(
+            method: String,
+            uri: URI,
+            content: String? = null,
+            type: String? = null,
+            ifMatch: String? = null,
+        ): JsonNode {
             if (uri.scheme != base.scheme || uri.host != base.host || uri.port != base.port ||
                 uri.userInfo != null || uri.fragment != null || uri.normalize() != uri ||
                 (uri.path != "/v1.0/me" && !uri.path.startsWith("/v1.0/me/"))
@@ -60,6 +68,7 @@ internal class MicrosoftGraph(
                 .header("Accept", "application/json")
                 .header("Prefer", "outlook.body-content-type=\"text\", IdType=\"ImmutableId\"")
             if (content != null && type != null) request.header("Content-Type", type)
+            if (ifMatch != null) request.header("If-Match", ifMatch)
             val result = http.sendAsync(
                 request.method(method, content?.let(HttpRequest.BodyPublishers::ofString) ?: HttpRequest.BodyPublishers.noBody()).build(),
                 HttpResponse.BodyHandlers.ofString(),
@@ -92,6 +101,7 @@ internal class MicrosoftGraphException(val status: Int) : Exception(
         401 -> "Microsoft sign-in is no longer valid. Reconnect in Settings."
         403 -> "Microsoft denied access. Check the account, permissions and organization policy."
         404 -> "The requested Outlook item is unavailable."
+        412 -> "The item changed after review. Read it again before requesting approval."
         429 -> "Microsoft is throttling requests. Try again later."
         else -> "Microsoft Graph returned HTTP $status."
     },

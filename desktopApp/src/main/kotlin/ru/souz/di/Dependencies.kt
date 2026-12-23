@@ -158,6 +158,8 @@ import ru.souz.service.microsoft.MicrosoftAccount
 import ru.souz.service.microsoft.MicrosoftGraph
 import ru.souz.service.microsoft.OutlookCalendar
 import ru.souz.service.microsoft.OutlookMail
+import ru.souz.service.microsoft.StickyNotes
+import java.net.URI
 import ru.souz.ui.host.MicrosoftAccountHost
 
 private object DiTags {
@@ -322,6 +324,14 @@ val mainDiModule = DI.Module(DiTags.MODULE_MAIN) {
             OutlookCalendar(instance(), instance(), { settings.defaultCalendar })
         }
         bindSingleton<CalendarListProvider>(overrides = true) { instance<OutlookCalendar>()::names }
+        bindSingleton {
+            val apps = instance<WindowsApplications>()
+            StickyNotes(instance(), instance()) {
+                if (!apps.launchInstalled("Microsoft.MicrosoftStickyNotes_8wekyb3d8bbwe!App")) {
+                    apps.openUrl(URI.create("https://www.onenote.com/stickynotes"))
+                }
+            }
+        }
     }
     bindSingleton { ToolOpen(instance(), instance(), if (windowsDesktop) instance<WindowsApplications>() else null) }
     if (windowsDesktop) {
@@ -588,6 +598,7 @@ val mainDiModule = DI.Module(DiTags.MODULE_MAIN) {
             mapOf(
                 ToolCategory.MAIL to instance<OutlookMail>().tools(),
                 ToolCategory.CALENDAR to instance<OutlookCalendar>().tools(),
+                ToolCategory.NOTES to instance<StickyNotes>().tools(),
                 ToolCategory.BROWSER to listOf(
                     instance<ToolCreateNewBrowserTab>().toGiga(),
                     instance<ToolBrowserHotkeys>().toGiga(),

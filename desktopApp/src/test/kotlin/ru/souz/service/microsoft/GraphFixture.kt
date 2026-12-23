@@ -10,7 +10,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 internal class GraphFixture(
     private val respond: (Request) -> Pair<Int, String>,
 ) : AutoCloseable {
-    data class Request(val method: String, val path: String, val query: String?, val body: String)
+    data class Request(val method: String, val path: String, val query: String?, val body: String, val ifMatch: String?)
 
     val requests = CopyOnWriteArrayList<Request>()
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
@@ -29,6 +29,7 @@ internal class GraphFixture(
                     exchange.requestURI.path,
                     exchange.requestURI.query,
                     exchange.requestBody.readAllBytes().toString(UTF_8),
+                    exchange.requestHeaders.getFirst("If-Match"),
                 )
                 requests += request
                 val (status, payload) = respond(request)
