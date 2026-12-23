@@ -160,6 +160,7 @@ dependencies {
     implementation(libs.jnativehook)
     implementation(libs.jna)
     implementation(libs.jna.platform)
+    implementation(libs.angus.mail)
 
     implementation(libs.tika.core)
     implementation(libs.tika.parsersStandardPackage)
@@ -239,6 +240,7 @@ compose.desktop {
 
             // Include Tika dependencies plus management modules used by local-model host detection.
             modules("java.management", "java.naming", "java.net.http", "java.sql", "jdk.management")
+            if (isWindowsHost) modules("jdk.httpserver")
 
             windows {
                 iconFile.set(project.file("src/main/resources/icon-light.ico"))

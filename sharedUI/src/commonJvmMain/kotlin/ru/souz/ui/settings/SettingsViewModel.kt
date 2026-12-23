@@ -13,6 +13,7 @@ import kotlinx.coroutines.withContext
 import org.kodein.di.DI
 import org.kodein.di.DIAware
 import org.kodein.di.instance
+import org.kodein.di.instanceOrNull
 import org.slf4j.LoggerFactory
 import ru.souz.agent.AgentFacade
 import ru.souz.agent.session.GraphSessionRepository
@@ -61,6 +62,8 @@ class SettingsViewModel(
     private val sessionRepository: GraphSessionRepository by di.instance()
     private val telegramSettingsHost: TelegramSettingsHost by di.instance()
     private val calendarListProvider: CalendarListProvider by di.instance()
+    private val microsoftAccountHost: ru.souz.ui.host.MicrosoftAccountHost? by di.instanceOrNull()
+    private var microsoftAccountJob: Job? = null
     private val supportLogService: SupportLogService by di.instance()
     private val localCacheCleaner: LocalCacheCleaner by di.instance()
     private val privacyPolicyOpener: PrivacyPolicyOpener by di.instance()
@@ -78,6 +81,12 @@ class SettingsViewModel(
     private var pendingLocalModelSelectionTarget = LocalModelSelectionTarget.AGENT
 
     init {
+        microsoftAccountHost?.let { host ->
+            viewModelScope.launch(settingsDispatcher) {
+                val status = host.status()
+                setState { copy(microsoftAccount = status) }
+            }
+        }
         viewModelScope.launch {
             settingsHostPreferences.themeMode.collectLatest { themeMode ->
                 setState { copy(themeMode = themeMode) }
@@ -384,6 +393,8 @@ class SettingsViewModel(
                 keysProvider.defaultCalendar = event.name
                 setState { copy(defaultCalendar = event.name) }
             }
+            ConnectMicrosoft -> updateMicrosoftAccount(connect = true)
+            DisconnectMicrosoft -> updateMicrosoftAccount(connect = false)
             FetchCalendars -> fetchCalendars()
             
             // Graph Logs
@@ -992,6 +1003,28 @@ class SettingsViewModel(
         available.isEmpty() -> configured
         configured in available -> configured
         else -> default() ?: available.first()
+    }
+
+    private fun updateMicrosoftAccount(connect: Boolean) {
+        val host = microsoftAccountHost ?: return
+        if (microsoftAccountJob?.isActive == true) {
+            if (!connect) microsoftAccountJob?.cancel()
+            return
+        }
+        microsoftAccountJob = viewModelScope.launch(settingsDispatcher) {
+            setState { copy(microsoftAccountBusy = true, microsoftAccountError = null) }
+            try {
+                if (connect) host.connect() else host.disconnect()
+                val status = host.status()
+                setState { copy(microsoftAccount = status, availableCalendars = emptyList()) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                setState { copy(microsoftAccountError = error.message ?: "Microsoft sign-in failed.") }
+            } finally {
+                setState { copy(microsoftAccountBusy = false) }
+            }
+        }
     }
 
     private fun fetchCalendars() = viewModelScope.launch(Dispatchers.IO) {

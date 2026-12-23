@@ -152,6 +152,13 @@ import ru.souz.ui.host.TelegramUiService
 import ru.souz.ui.host.UiAudioRecorder
 import ru.souz.ui.host.UiSpeechPlayer
 
+import java.net.http.HttpClient
+import java.time.Duration
+import ru.souz.service.microsoft.MicrosoftAccount
+import ru.souz.service.microsoft.MicrosoftGraph
+import ru.souz.service.microsoft.OutlookMail
+import ru.souz.ui.host.MicrosoftAccountHost
+
 private object DiTags {
     const val MODULE_MAIN = "main"
 
@@ -293,7 +300,23 @@ val mainDiModule = DI.Module(DiTags.MODULE_MAIN) {
     bindSingleton { ToolExtractText(instance()) }
     bindSingleton { ToolFindFilesByName(instance()) }
     bindSingleton { ToolReadPdfPages(instance()) }
-    if (windowsDesktop) bindSingleton { WindowsApplications() }
+    if (windowsDesktop) {
+        bindSingleton { WindowsApplications() }
+        bindSingleton(tag = "microsoftHttp") {
+            HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build()
+        }
+        bindSingleton {
+            MicrosoftAccount(
+                System.getenv("SOUZ_MICROSOFT_CLIENT_ID").orEmpty(),
+                instance<SouzPaths>().stateRoot,
+                instance(tag = "microsoftHttp"),
+                instance<WindowsApplications>()::openUrl,
+            )
+        }
+        bindSingleton<MicrosoftAccountHost> { instance<MicrosoftAccount>() }
+        bindSingleton { MicrosoftGraph(instance(tag = "microsoftHttp"), instance<MicrosoftAccount>()::accessToken) }
+        bindSingleton { OutlookMail(instance(), instance()) }
+    }
     bindSingleton { ToolOpen(instance(), instance(), if (windowsDesktop) instance<WindowsApplications>() else null) }
     if (windowsDesktop) {
         bindSingleton { WindowsChromiumProfiles(System.getenv("LOCALAPPDATA")?.let { Path.of(it) }) }
@@ -557,6 +580,7 @@ val mainDiModule = DI.Module(DiTags.MODULE_MAIN) {
         }
         val windowsTools = if (windowsDesktop) {
             mapOf(
+                ToolCategory.MAIL to instance<OutlookMail>().tools(),
                 ToolCategory.BROWSER to listOf(
                     instance<ToolCreateNewBrowserTab>().toGiga(),
                     instance<ToolBrowserHotkeys>().toGiga(),

@@ -306,6 +306,26 @@ fun ModelsSettingsContent(
 }
 
 @Composable
+private fun MicrosoftAccountSettings(state: SettingsState, onEvent: (SettingsEvent) -> Unit) {
+    val status = state.microsoftAccount ?: return
+    Column(verticalArrangement = Arrangement.spacedBy(SettingsSpacing.labelToFieldSpacing)) {
+        Text("Microsoft account", style = MaterialTheme.typography.labelMedium)
+        when {
+            state.microsoftAccountBusy -> {
+                Text("Complete sign-in in your browser.")
+                OutlinedButton(onClick = { onEvent(SettingsEvent.DisconnectMicrosoft) }) { Text("Cancel") }
+            }
+            status == ru.souz.ui.host.MicrosoftAccountStatus.Unconfigured ->
+                Text("This build needs a Souz Microsoft application ID to connect to Outlook.")
+            status == ru.souz.ui.host.MicrosoftAccountStatus.Connected ->
+                OutlinedButton(onClick = { onEvent(SettingsEvent.DisconnectMicrosoft) }) { Text("Disconnect Microsoft account") }
+            else -> OutlinedButton(onClick = { onEvent(SettingsEvent.ConnectMicrosoft) }) { Text("Connect Microsoft account") }
+        }
+        state.microsoftAccountError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    }
+}
+
+@Composable
 fun GeneralSettingsContent(
     state: SettingsState,
     onEvent: (SettingsEvent) -> Unit,
@@ -375,6 +395,8 @@ fun GeneralSettingsContent(
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
+
+            MicrosoftAccountSettings(state, onEvent)
 
             CalendarDropdown(
                 selectedCalendar = state.defaultCalendar,

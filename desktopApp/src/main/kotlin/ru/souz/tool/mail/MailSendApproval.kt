@@ -5,7 +5,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import ru.souz.llms.restJsonMapper
 import ru.souz.tool.BadInputException
-import ru.souz.tool.ShellException
 import ru.souz.tool.ToolRunBashCommand
 import java.util.UUID
 
@@ -19,19 +18,27 @@ class MailSendApproval(
 
     private data class Pending(
         val token: String,
-        val reply: Boolean,
-        val args: List<String>,
-        val snapshot: String,
+        val send: suspend () -> String,
         val preview: String,
         val createdAt: Long,
         val previewOffset: Int = 0,
         val presented: Boolean = false,
     )
 
-    internal suspend fun request(reply: Boolean, args: List<String>): String = mutex.withLock {
+    internal suspend fun request(reply: Boolean, args: List<String>): String {
+        val arguments = args.toList()
+        return request(
+            prepare = { bash.sh(MailAppleScriptCommands.approvalCommand(reply), *arguments.toTypedArray()) },
+            send = { snapshot ->
+                bash.sh(MailAppleScriptCommands.approvalCommand(reply, send = true), *arguments.toTypedArray(), snapshot)
+            },
+        )
+    }
+
+    internal suspend fun request(prepare: suspend () -> String, send: suspend (String) -> String): String = mutex.withLock {
         // A retry or changed message replaces the previous request, never its approval.
         pending = null
-        val snapshot = bash.sh(MailAppleScriptCommands.approvalCommand(reply), *args.toTypedArray())
+        val snapshot = prepare()
         val fields = restJsonMapper.readTree(snapshot)
         val keys = listOf("sender", "subject", "content", "to", "cc", "bcc")
         if (!fields.isObject || fields.fieldNames().asSequence().toSet() != keys.toSet() ||
@@ -49,7 +56,7 @@ class MailSendApproval(
             append(fields["content"].asText())
         }
         val token = UUID.randomUUID().toString()
-        pending = Pending(token, reply, args.toList(), snapshot, preview, elapsedMillis())
+        pending = Pending(token, { send(snapshot) }, preview, elapsedMillis())
         "Nothing was sent. Review the exact email in Telegram with /mail_preview $token. " +
             "Only the owner can approve it after reviewing. This request expires in 10 minutes; a new request replaces it."
     }
@@ -108,10 +115,11 @@ class MailSendApproval(
         }
         if (toSend != null) {
             val result = try {
-                bash.sh(MailAppleScriptCommands.approvalCommand(toSend.reply, send = true),
-                    *toSend.args.toTypedArray(), toSend.snapshot)
-            } catch (error: ShellException) {
-                "Mail send failed: ${error.message}. Request a new preview before trying again."
+                toSend.send()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                "Mail send failed: ${error.message}. Check Sent Items before requesting a new preview."
             }
             show(result)
         }
