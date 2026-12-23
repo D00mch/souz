@@ -239,6 +239,32 @@ class BackendClientRestE2eTest {
     }
 
     @Test
+    fun `a REST follow-up can retry on its owner and replay after the thread closes`() =
+        backendE2eTest("rest_follow_up", configureApp = { it.copy(clientRest = clients) }) {
+            val chat = UUID.randomUUID()
+            llm.pausePromptUntilReleased("first")
+            val thread = submit(chat, "first")
+            val path = "/v1/chats/$chat/turns"
+            val body = """{"threadId":"$thread","deviceId":"device","deviceType":"speaker","text":"second"}"""
+            val key = UUID.randomUUID()
+            try {
+                llm.awaitPrompt("first")
+                // With no advertised origin the peer cannot forward or consume the key.
+                withPeerBackend { peer ->
+                    assertEquals(HttpStatusCode.ServiceUnavailable, peer.write(path, body, key).status)
+                }
+                assertEquals(thread.toString(), write(path, body, key).jsonBody()["threadId"].asText())
+            } finally {
+                llm.releasePrompt("first")
+            }
+            backend.awaitExecution(thread)
+            assertEquals(thread.toString(), write(path, body, key).jsonBody()["threadId"].asText())
+            val closed = write(path, body)
+            assertEquals(HttpStatusCode.Conflict, closed.status)
+            assertEquals("thread_closed", closed.jsonBody()["error"].asText())
+        }
+
+    @Test
     fun `REST cancellation finishes a thread waiting for an option`() {
         backendE2eTest(
             "rest_cancel_option",
