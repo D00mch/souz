@@ -29,6 +29,8 @@ import ru.souz.backend.client.repository.ClientHistoryInput
 import ru.souz.backend.client.repository.ClientRequestKey
 import ru.souz.backend.client.repository.ClientRequestRepository
 import ru.souz.backend.client.repository.ClientRequestResult
+import ru.souz.backend.client.repository.ClientTurnRequest
+import ru.souz.backend.client.repository.RestTurn
 import ru.souz.backend.execution.model.AgentExecution
 import ru.souz.backend.execution.model.acceptsInput
 import ru.souz.backend.execution.model.isActive
@@ -105,13 +107,43 @@ internal class PublicClientService(
             frame.payload.content, frame.payload.meta, frame.payload.attachments,
         )
         val key = turnKey(chat, turn, frame.kind)
-        return handledReceipt(acceptTurn(chat, turn, key, now), key, now)
+        val request = ClientTurnRequest(
+            key, turn.threadId,
+            accepted = { threadId, created ->
+                val ack = MessageSubmitAck(
+                    chatId = chat.id.toString(),
+                    requestId = turn.id,
+                    status = "accepted",
+                    duplicate = false,
+                    thread = ThreadAck(threadId.toString(), created = created),
+                    receivedAt = now.toString(),
+                )
+                key.request(threadId, ack, now)
+            },
+            rejected = rejectedMessageRequest(key, now),
+        )
+        return handledReceipt(acceptTurn(chat, turn, request), key, now)
     }
 
     suspend fun submitRestTurn(chat: Chat, turn: ConversationTurn, scheduleWebhook: Boolean): UUID {
-        val key = turnKey(chat, turn, REST_TURN).copy(scheduleWebhook = scheduleWebhook)
-        val request = acceptTurn(chat, turn, key, Instant.now()).requireRestSuccess()
-        return checkNotNull(request.threadId)
+        val key = turnKey(chat, turn, "rest.turn")
+        val now = Instant.now()
+        val request = ClientTurnRequest(
+            key, turn.threadId,
+            rest = RestTurn(turn.history.map { it.historyInput() }, scheduleWebhook),
+            accepted = { threadId, _ -> key.request(threadId, ConversationReceipt(threadId), now) },
+            rejected = { execution ->
+                val code = when {
+                    execution == null -> "not_found"
+                    !execution.status.isActive() -> "thread_closed"
+                    // A temporary refusal must not consume the idempotency key.
+                    else -> throw ClientContractException("thread_unavailable", "Thread no longer accepts input.")
+                }
+                key.request(execution?.id, ConversationReceipt(error = code), now)
+            },
+        )
+        ensureRestChat(chat, allowCreate = turn.threadId == null)
+        return checkNotNull(acceptTurn(chat, turn, request).requireRestSuccess().threadId)
     }
 
     private suspend fun ensureRestChat(chat: Chat, allowCreate: Boolean) {
@@ -151,14 +183,9 @@ internal class PublicClientService(
     }
 
     private suspend fun acceptTurn(
-        chat: Chat, turn: ConversationTurn, key: ClientRequestKey, now: Instant,
+        chat: Chat, turn: ConversationTurn, request: ClientTurnRequest,
     ): ClientRequestResult {
-        val history = turn.history.map { it.historyInput() }
-        if (key.kind == REST_TURN) ensureRestChat(chat, allowCreate = turn.threadId == null)
-        val result = clientRequestRepository.resolveMessage(
-            userId = chat.userId, key = key, requestedThreadId = turn.threadId,
-            rejectedRequest = rejectedMessageRequest(key, now),
-        )
+        val result = clientRequestRepository.resolveMessage(chat.userId, request)
         if (result !is ClientRequestResult.Continue && result != ClientRequestResult.CreateThread) return result
         return try {
             val deviceJson = mapper.writeValueAsString(turn.device)
@@ -167,14 +194,13 @@ internal class PublicClientService(
                 metadata = inputMetadata(turn, deviceJson),
                 latestDeviceContextJson = deviceJson,
                 attachments = turn.attachments.importFiles(chat.userId, attachmentStorage),
-                history = history,
             )
             // The thread may open or close while the input is being prepared. Recheck under the chat lock.
             var resolved = result
             while (resolved == ClientRequestResult.CreateThread || resolved is ClientRequestResult.Continue) {
                 resolved = if (resolved is ClientRequestResult.Continue) {
-                    continueThread(chat, turn, key, resolved.execution.id, now, input)
-                } else startThread(chat, turn, key, now, input)
+                    continueThread(chat, turn, request, resolved.execution.id, input)
+                } else startThread(chat, turn, request, input)
             }
             resolved
         } catch (error: AttachmentException) {
@@ -356,15 +382,14 @@ internal class PublicClientService(
     private suspend fun startThread(
         chat: Chat,
         turn: ConversationTurn,
-        key: ClientRequestKey,
-        now: Instant,
+        request: ClientTurnRequest,
         input: ClientFollowUpInput,
     ): ClientRequestResult {
         val prepared = executionService.prepareChatTurn(
             userId = chat.userId,
             chatId = chat.id,
             content = input.content,
-            clientMessageId = key.requestId,
+            clientMessageId = turn.id,
             requestOverrides = requestOverrides(turn.metadata),
             latestDeviceContextJson = input.latestDeviceContextJson,
             userMessageMetadata = input.metadata,
@@ -372,8 +397,6 @@ internal class PublicClientService(
             attachments = input.attachments,
         )
         val threadId = prepared.execution.id
-        val receipt = turnReceipt(key, threadId, created = true, now)
-        val initialInput = input.takeIf { key.kind == REST_TURN }
         // The application owns the complete handoff; disconnect only cancels the socket's await.
         return applicationScope.async(MDCContext()) {
             withContext(NonCancellable) {
@@ -382,12 +405,9 @@ internal class PublicClientService(
                 try {
                     resolution = clientRequestRepository.resolveMessage(
                         userId = chat.userId,
-                        key = key,
-                        requestedThreadId = null,
+                        turn = request,
                         newExecution = prepared.execution,
-                        initialInput = initialInput,
-                        acceptedRequest = receipt,
-                        rejectedRequest = rejectedMessageRequest(key, now),
+                        initialInput = input,
                     )
                     if (resolution is ClientRequestResult.Accepted) {
                         runCatching { executionService.startPreparedChatTurn(prepared, resolution.messageDelta.firstOrNull()) }.exceptionOrNull()?.let { failure ->
@@ -412,21 +432,13 @@ internal class PublicClientService(
     private suspend fun continueThread(
         chat: Chat,
         turn: ConversationTurn,
-        key: ClientRequestKey,
+        request: ClientTurnRequest,
         threadId: UUID,
-        now: Instant,
         input: ClientFollowUpInput,
     ): ClientRequestResult {
-        suspend fun commit(afterSeq: Long, input: ClientFollowUpInput?) = clientRequestRepository.commitFollowUp(
-            userId = chat.userId,
-            key = key,
-            threadId = threadId,
-            afterSeq = afterSeq,
-            input = input,
-            allowNewThread = key.kind == REST_TURN && turn.threadId == null,
-            acceptedRequest = turnReceipt(key, threadId, created = false, now),
-            rejectedRequest = rejectedMessageRequest(key, now),
-        )
+        suspend fun commit(afterSeq: Long, input: ClientFollowUpInput?) =
+            clientRequestRepository.commitFollowUp(chat.userId, request, threadId, afterSeq, input)
+
         val runtimeAvailable = withTimeoutOrNull(5_000.milliseconds) {
             registry.awaitRuntimeAvailable(threadId)
         } == true
@@ -434,18 +446,6 @@ internal class PublicClientService(
             registry.acceptInput(threadId, turn.device) { afterSeq -> commit(afterSeq, input) }?.let { return it }
         }
         return commit(afterSeq = 0L, input = null)
-    }
-
-    private fun turnReceipt(key: ClientRequestKey, threadId: UUID, created: Boolean, now: Instant): ClientRequest {
-        val response = if (key.kind == REST_TURN) ConversationReceipt(threadId) else MessageSubmitAck(
-            chatId = key.chatId.toString(),
-            requestId = key.requestId,
-            status = "accepted",
-            duplicate = false,
-            thread = ThreadAck(threadId.toString(), created = created),
-            receivedAt = now.toString(),
-        )
-        return key.request(threadId, response, now)
     }
 
     private fun inputMetadata(turn: ConversationTurn, deviceJson: String): Map<String, String> = buildMap {
@@ -554,14 +554,7 @@ internal class PublicClientService(
         }
         key.request(
             execution?.id,
-            if (key.kind != REST_TURN) {
-                MessageSubmitAck.rejected(key.chatId.toString(), key.requestId, ClientError(code, message), now)
-            } else when (code) {
-                "thread_not_found" -> ConversationReceipt(error = "not_found")
-                "thread_already_terminal" -> ConversationReceipt(error = "thread_closed")
-                // A temporary refusal must not consume the turn ID.
-                else -> throw ClientContractException("thread_unavailable", message)
-            },
+            MessageSubmitAck.rejected(key.chatId.toString(), key.requestId, ClientError(code, message), now),
             now,
         )
     }

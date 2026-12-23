@@ -14,7 +14,19 @@ data class ClientRequestKey(
     val requestId: String,
     val kind: String,
     val payloadHash: String,
-    val scheduleWebhook: Boolean = false,
+)
+
+class ClientTurnRequest(
+    val key: ClientRequestKey,
+    val requestedThreadId: UUID?,
+    val accepted: (threadId: UUID, created: Boolean) -> ClientRequest,
+    val rejected: (AgentExecution?) -> ClientRequest,
+    val rest: RestTurn? = null,
+)
+
+class RestTurn(
+    val history: List<ClientHistoryInput>,
+    val scheduleWebhook: Boolean,
 )
 
 data class ClientFollowUpInput(
@@ -24,7 +36,6 @@ data class ClientFollowUpInput(
     val attachments: List<FileContent> = emptyList(),
     val messageId: UUID = UUID.randomUUID(),
     val createdAt: Instant = Instant.now().truncatedTo(ChronoUnit.MICROS),
-    val history: List<ClientHistoryInput> = emptyList(),
 )
 
 data class ClientHistoryInput(
@@ -54,23 +65,17 @@ sealed interface ClientRequestResult {
 interface ClientRequestRepository {
     suspend fun resolveMessage(
         userId: String,
-        key: ClientRequestKey,
-        requestedThreadId: UUID?,
+        turn: ClientTurnRequest,
         newExecution: AgentExecution? = null,
         initialInput: ClientFollowUpInput? = null,
-        acceptedRequest: ClientRequest? = null,
-        rejectedRequest: (AgentExecution?) -> ClientRequest,
     ): ClientRequestResult
 
     suspend fun commitFollowUp(
         userId: String,
-        key: ClientRequestKey,
+        turn: ClientTurnRequest,
         threadId: UUID,
         afterSeq: Long,
         input: ClientFollowUpInput?,
-        acceptedRequest: ClientRequest,
-        allowNewThread: Boolean = false,
-        rejectedRequest: (AgentExecution?) -> ClientRequest,
     ): ClientRequestResult
 
     suspend fun commitHistory(

@@ -14,5 +14,4 @@ internal data class ConversationTurn(
 
 internal data class ConversationReceipt(val threadId: UUID? = null, val error: String? = null)
 
-internal const val REST_TURN = "rest.turn"
 internal const val REST_CANCEL = "rest.cancel"

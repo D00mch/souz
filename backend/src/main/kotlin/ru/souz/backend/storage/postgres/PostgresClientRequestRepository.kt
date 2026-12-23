@@ -13,13 +13,13 @@ import ru.souz.backend.chat.model.ChatRole
 import ru.souz.backend.client.ClientContractException
 import ru.souz.backend.client.ClientThreadOwner
 import ru.souz.backend.client.REST_CANCEL
-import ru.souz.backend.client.REST_TURN
 import ru.souz.backend.client.model.ClientRequest
 import ru.souz.backend.client.repository.ClientFollowUpInput
 import ru.souz.backend.client.repository.ClientHistoryInput
 import ru.souz.backend.client.repository.ClientRequestKey
 import ru.souz.backend.client.repository.ClientRequestRepository
 import ru.souz.backend.client.repository.ClientRequestResult
+import ru.souz.backend.client.repository.ClientTurnRequest
 import ru.souz.backend.execution.model.AgentExecution
 import ru.souz.backend.execution.model.AgentExecutionStatus
 import ru.souz.backend.execution.model.acceptsInput
@@ -44,72 +44,65 @@ class PostgresClientRequestRepository(
 
     override suspend fun resolveMessage(
         userId: String,
-        key: ClientRequestKey,
-        requestedThreadId: UUID?,
+        turn: ClientTurnRequest,
         newExecution: AgentExecution?,
         initialInput: ClientFollowUpInput?,
-        acceptedRequest: ClientRequest?,
-        rejectedRequest: (AgentExecution?) -> ClientRequest,
-    ): ClientRequestResult = serialize(userId, key) {
-        val execution = if (requestedThreadId != null) {
-            findExecution(userId, key.chatId, requestedThreadId)
+    ): ClientRequestResult = serialize(userId, turn.key) {
+        val key = turn.key
+        val execution = if (turn.requestedThreadId != null) {
+            findExecution(userId, key.chatId, turn.requestedThreadId)
         } else {
             findActiveExecution(userId, key.chatId)
         }
         when {
             execution != null && execution.status.acceptsInput() -> {
-                if (key.kind == REST_TURN) execution.requireRestOwner()
+                if (turn.rest != null) execution.requireRestOwner()
                 ClientRequestResult.Continue(execution)
             }
-            execution != null -> reject(key, execution, rejectedRequest)
-            requestedThreadId != null -> reject(key, null, rejectedRequest)
+            execution != null || turn.requestedThreadId != null -> reject(key, execution, turn.rejected)
             newExecution == null -> ClientRequestResult.CreateThread
             else -> {
-                val request = requireNotNull(acceptedRequest) { "Accepted request is required for a new execution." }
                 require(newExecution.userId == userId && newExecution.chatId == key.chatId)
-                require(request.threadId == newExecution.id)
-                request.requireKey(key)
-                val message = initialInput?.let { appendTurnInput(userId, key.chatId, it) }
+                // REST commits the first message here. A socket writes it at agent startup.
+                val message = turn.rest?.let { appendTurnInput(userId, turn, requireNotNull(initialInput)) }
                 executionWriter.insert(this, newExecution)
-                bindDelivery(key, request)
-                insertClientRequest(this, request)
-                ClientRequestResult.Accepted(request, newExecution, listOfNotNull(message))
+                acceptTurn(turn, newExecution, created = true, listOfNotNull(message))
             }
         }
     }
 
     override suspend fun commitFollowUp(
         userId: String,
-        key: ClientRequestKey,
+        turn: ClientTurnRequest,
         threadId: UUID,
         afterSeq: Long,
         input: ClientFollowUpInput?,
-        acceptedRequest: ClientRequest,
-        allowNewThread: Boolean,
-        rejectedRequest: (AgentExecution?) -> ClientRequest,
-    ): ClientRequestResult = serialize(userId, key) {
+    ): ClientRequestResult = serialize(userId, turn.key) {
+        val key = turn.key
         val execution = findExecution(userId, key.chatId, threadId)
-        if (allowNewThread && execution?.status?.isActive() == false) return@serialize ClientRequestResult.CreateThread
-        if (key.kind == REST_TURN && execution?.status?.acceptsInput() == true) {
-            execution.requireRestRuntime(input != null)
+        if (turn.rest != null && execution != null) {
+            // An implicit follow-up can race with completion while its attachments are imported.
+            if (turn.requestedThreadId == null && !execution.status.isActive()) return@serialize ClientRequestResult.CreateThread
+            if (execution.status.acceptsInput()) execution.requireRestRuntime(input != null)
         }
         if (execution == null || !execution.status.acceptsInput() || input == null) {
-            reject(key, execution, rejectedRequest)
-        } else {
-            acceptedRequest.requireKey(key)
-            require(acceptedRequest.threadId == threadId)
-            val updatedExecution = executionWriter.updateDeviceContext(this, execution, input.latestDeviceContextJson)
-            val message = appendTurnInput(userId, key.chatId, input)
-            bindDelivery(key, acceptedRequest)
-            val messageDelta = listMessages(
-                userId = userId,
-                chatId = key.chatId,
-                afterSeq = afterSeq,
-                throughSeq = message.seq,
-            )
-            insertClientRequest(this, acceptedRequest)
-            ClientRequestResult.Accepted(acceptedRequest, updatedExecution, messageDelta)
+            return@serialize reject(key, execution, turn.rejected)
         }
+        val updated = executionWriter.updateDeviceContext(this, execution, input.latestDeviceContextJson)
+        val message = appendTurnInput(userId, turn, input)
+        val delta = listMessages(userId, key.chatId, afterSeq, throughSeq = message.seq)
+        acceptTurn(turn, updated, created = false, delta)
+    }
+
+    private fun Connection.acceptTurn(
+        turn: ClientTurnRequest, execution: AgentExecution, created: Boolean, messages: List<ChatMessage>,
+    ): ClientRequestResult.Accepted {
+        val request = turn.accepted(execution.id, created)
+        request.requireKey(turn.key)
+        require(request.threadId == execution.id)
+        turn.rest?.let { bindDelivery(request, it.scheduleWebhook) }
+        insertClientRequest(this, request)
+        return ClientRequestResult.Accepted(request, execution, messages)
     }
 
     override suspend fun commitHistory(
@@ -125,9 +118,12 @@ class PostgresClientRequestRepository(
         ClientRequestResult.HistoryAccepted(acceptedRequest)
     }
 
-    private fun Connection.appendTurnInput(userId: String, chatId: UUID, input: ClientFollowUpInput): ChatMessage {
+    private fun Connection.appendTurnInput(
+        userId: String, turn: ClientTurnRequest, input: ClientFollowUpInput,
+    ): ChatMessage {
+        val chatId = turn.key.chatId
         validateAttachments(userId, input.attachments)
-        input.history.forEach { appendHistory(userId, chatId, it) }
+        turn.rest?.history?.forEach { appendHistory(userId, chatId, it) }
         return messageWriter.append(this, userId, chatId, ChatRole.USER, input.content,
             metadata = input.metadata, id = input.messageId, createdAt = input.createdAt, attachments = input.attachments)
     }
@@ -204,14 +200,13 @@ class PostgresClientRequestRepository(
     }
 }
 
-private fun Connection.bindDelivery(key: ClientRequestKey, request: ClientRequest) {
-    if (key.kind != REST_TURN) return
+private fun Connection.bindDelivery(request: ClientRequest, scheduleWebhook: Boolean) {
     // Admission holds the chat lock. A claimed final must survive retries, even after a later turn.
     prepareStatement("""
         update client_rest_deliveries set pending = false
         where chat_id = ? and thread_id <> ? and pending and attempts = 0
     """.trimIndent()).use { statement ->
-        statement.setObject(1, key.chatId)
+        statement.setObject(1, request.chatId)
         statement.setObject(2, request.threadId)
         statement.executeUpdate()
     }
@@ -221,9 +216,9 @@ private fun Connection.bindDelivery(key: ClientRequestKey, request: ClientReques
         on conflict (thread_id) do update set request_key = excluded.request_key, bound_at = excluded.bound_at
     """.trimIndent()).use { statement ->
         statement.setObject(1, request.threadId)
-        statement.setObject(2, key.chatId)
-        statement.setObject(3, UUID.fromString(key.requestId))
-        statement.setBoolean(4, key.scheduleWebhook)
+        statement.setObject(2, request.chatId)
+        statement.setObject(3, UUID.fromString(request.requestId))
+        statement.setBoolean(4, scheduleWebhook)
         statement.executeUpdate()
     }
 }
