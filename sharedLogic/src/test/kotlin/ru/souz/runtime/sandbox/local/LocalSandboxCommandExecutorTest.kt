@@ -124,6 +124,12 @@ class LocalSandboxCommandExecutorTest {
 
         assertEquals(bash.toString(), gitBash(path = gitCmd.toString(), programFiles = null, localAppData = null))
         assertEquals(bash.toString(), gitBash(path = "", programFiles = programFiles.toString(), localAppData = null))
+        val portable = tempRoot.resolve("app resources/git")
+        val bundled = portable.resolve("usr/bin").createDirectories().resolve("bash.exe").apply { writeText("") }
+        assertEquals(
+            bundled.toString(),
+            gitBash(path = gitCmd.toString(), programFiles = null, localAppData = null, portableGit = portable),
+        )
         val missing = assertFailsWith<IllegalStateException> { gitBash(path = "", programFiles = null, localAppData = null) }
         assertContains(missing.message.orEmpty(), "install it from https://git-scm.com/download/win")
     }

@@ -19,4 +19,4 @@ Use a Windows x64 host with JDK 21. Set `WIX_PATH` to the WiX 3.14.1 directory c
 ./gradlew :desktopApp:createReleaseDistributable :desktopApp:packageReleaseMsi
 ```
 
-The development MSI is unsigned. Shell-script Skills require Git for Windows on the target machine.
+The development MSI is unsigned. For shell-script Skills, supply a prepared x64 Portable Git directory with its license and notices using `-Pwindows.portableGitDir=<path>`. Start Portable Git once in its source directory so the initial login scripts finish before packaging. Packages built without this option use an installed Git for Windows.
