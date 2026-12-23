@@ -8,56 +8,87 @@ The REST and [WebSocket](public-client-websocket.md) clients use the same conver
 
 ## Configure a client
 
-`SOUZ_REST_CLIENTS` is a JSON object keyed by stable integration IDs. Use a distinct `proxyToken` for each integration. Keep integration tokens separate from `SOUZ_BACKEND_PROXY_TOKEN`. Keep the ID the same when rotating credentials or changing addresses. Set `outboundToken` as the Bearer credential for configured webhook and tool endpoints. The endpoints are full URLs managed by the server operator. A client with only a `proxyToken` can create chats, run the agent and fetch saved results.
+`SOUZ_REST_CLIENTS` is a JSON object keyed by stable integration IDs. Use a distinct `proxyToken` for each integration. Keep integration tokens separate from `SOUZ_BACKEND_PROXY_TOKEN`. Keep the ID stable when changing credentials or addresses. Clients that only read results need just a `proxyToken`. Each webhook URL is configured here and must be reachable from every instance.
 
 ```json
 {
-  "device-gateway": {
+  "gateway": {
     "proxyToken": "<inbound service secret>",
     "webhookUrl": "https://client.example/v1/events",
-    "atlasProject": "device-functions",
-    "toolCallUrl": "https://client.example/v1/tool/call",
-    "atlasExcludedTools": ["delegate_to_agent"],
-    "outboundToken": "<outbound service secret>"
+    "atlasProject": "orion",
+    "userChannel": "B2C"
   },
   "admin": { "proxyToken": "<separate inbound service secret>" }
 }
 ```
 
-In a multi-instance deployment, use the same client configuration on every instance and set `SOUZ_REST_ADVERTISE_URL` to each instance's own internal HTTP(S) origin, such as `http://souz-a:8080`. Any instance can receive a turn or cancellation. If a running thread belongs to another instance, Souz forwards the command once to the owner recorded in the thread lease. A temporarily unavailable owner or a thread awaiting an option can return `503 thread_unavailable`. Retry the same turn ID and body once the condition clears. Chat creation, history appends, and result reads work on any instance.
+Set `SOUZ_REST_ADVERTISE_URL` to the internal HTTP(S) origin of each instance, for example `http://backend-a:8080`. Use the same integration configuration on every instance. Set the trusted headers through **Authorize** in Swagger. The service sends no outbound credential to the webhook. Restrict its ingress to trusted callers.
 
 ## Submit and deliver a turn
 
-1. Send `POST /v1/chats` with a fresh UUID in `Idempotency-Key`. The optional body configures the initial tool catalogue and assistant parameters. A new chat returns `201` with `{"chatId":"…"}`. An identical retry returns the saved chat as `200`.
-2. Send `POST /v1/chats/{chatId}/turns` with a client-assigned UUID in `turnId` and the current `deviceId`. Use a fresh `turnId` for each new turn across all chats and integrations. The same user can submit turns from different devices in one chat. The server commits ordered history, the message, the receipt and the delivery job in one transaction. An identical retry returns `202` with the same `threadId`. Changed input or a different chat with the same ID returns `409 idempotency_conflict`. A follow-up may provide an active `threadId` and take over the pending final destination. The superseded turn reads as `turn_superseded`.
-3. If a webhook is configured when the turn is admitted, the server sends the saved final there. The delivery job stays pending until the client acknowledges it with a successful HTTP response. Retries use capped exponential backoff.
+The client chooses a stable UUID for `chatId`. Either write below can create a missing chat. A chat belongs to one user and integration and can receive input from different devices. A write targeting a specific thread requires an existing chat.
 
-Admin and diagnostic tools can read the saved text, attachments or error at `GET /v1/chats/{chatId}/turns/{turnId}/result`. A pending result returns `204` and an unknown turn returns `404`. Result reads and final webhooks use the committed execution outcome and saved assistant message. A completed execution becomes readable as soon as its answer commits, independently of event publication.
+| Operation | Request | Successful response |
+| --- | --- | --- |
+| `POST /v1/chats/{chatId}/turns` | JSON object and `Idempotency-Key` | `202 Accepted` with `{"threadId":"…"}` |
+| `POST /v1/chats/{chatId}/history` | JSON array and `Idempotency-Key` | `204 No Content` |
+| `GET /v1/scheduled-tasks` | Optional `scope`, `limit` and `cursor` | `200 OK` with a page of schedules |
+| `POST /v1/events` on the client | Progress or final result | `204 No Content` |
 
-Enabling a webhook schedules new turns. Results for turns admitted without a webhook remain available through the result endpoint.
+Use a fresh UUID in `Idempotency-Key` for each new turn across chats. Each history batch has its own UUID. After a lost HTTP response the client can resend the same key and payload. The saved receipt is returned without appending history or running the agent again. A changed payload for the same key returns `409 idempotency_conflict`.
 
 ### Example turn
 
-Configure the two trusted headers in Swagger **Authorize**. Create a chat with `POST /v1/chats`, a new UUID in `Idempotency-Key` and `{}` as the body. Reuse the returned `chatId` for later turns. Submit this body to `POST /v1/chats/{chatId}/turns` with `Content-Type: application/json`.
+```http
+POST /v1/chats/11111111-1111-4111-8111-111111111111/turns
+Content-Type: application/json
+X-Souz-Proxy-Auth: <integration credential>
+X-User-Id: 55555555-5555-4555-8555-555555555555
+Idempotency-Key: 22222222-2222-4222-8222-222222222222
 
-```json
 {
-  "turnId": "22222222-2222-4222-8222-222222222222",
   "deviceId": "living-room",
+  "deviceType": "SBERBOOM_AURA",
   "text": "And after that?",
   "source": "voice",
   "history": [
-    { "role": "user", "text": "Which day comes after Monday?" },
-    { "role": "assistant", "text": "Tuesday." }
+    {"role": "user", "text": "Which day comes after Monday?"},
+    {"role": "assistant", "text": "Tuesday."}
   ]
 }
 ```
 
-Use the `threadId` from the `202` response with `GET /v1/chats/{chatId}/threads/{threadId}?clientType=backend` to check status. A new request needs a new `turnId`. For an identical retry reuse the original ID and body.
+`deviceId` is a non-blank string up to 128 characters. `deviceType` is a required product identifier. Neither may contain control characters. `source` is `text` (default) or `voice`. Optional metadata includes `capabilities`, `locale` and `timeZone`.
 
-The final webhook body is `{"turnId":"22222222-2222-4222-8222-222222222222","isFinal":true,"text":"Wednesday."}`. Live progress uses `isFinal: false` and an `order` number starting at 1 for each `turnId`, including follow-ups in the same thread. Progress deliveries are best effort and missing deliveries can leave gaps. Clients acknowledge accepted events with `204` and deduplicate the final by `turnId`. The client does not need to poll for results. REST retries use the original HTTP operation. Chat event replay belongs to the WebSocket contract.
+Without `threadId`, the turn continues the input-accepting thread or starts a new one when none is active. Supplying a closed `threadId` returns `409 thread_closed`. An instance that receives input or cancellation for a remote active thread forwards the command once to the owner recorded in the execution lease. An unreachable owner may yield `503 thread_unavailable`. After lease expiry, recovery persists `thread.failed` and the final webhook carries `thread_failed`.
 
-`POST /v1/chats/{chatId}/history` appends an ordered batch with its own `Idempotency-Key`. `POST /v1/chats/{chatId}/threads/{threadId}/cancel` returns `204` with an empty body. Runtime recovery keeps the existing expired-lease failure behavior.
+### History
+
+History is optional. Inline history, the current user message, receipt and delivery binding commit together. The separate history operation appends the same array in order, preserves existing records and starts no execution. Each entry has a string `role` (`user` or `assistant`) and either `text` or, for an assistant tool exchange, `toolCall` containing `name`, `arguments` and `result`.
+
+### Webhook delivery
+
+```json
+{"chatId":"11111111-1111-4111-8111-111111111111","isFinal":false,"order":1,"text":"Checking."}
+```
+
+```http
+POST /v1/events
+Content-Type: application/json
+Idempotency-Key: 88888888-8888-4888-8888-888888888888
+
+{"chatId":"11111111-1111-4111-8111-111111111111","isFinal":true,"text":"Wednesday."}
+```
+
+Progress is best effort. `order` starts at one per turn. A final contains text, attachments or an error such as `thread_cancelled` or `thread_failed`. The server assigns a separate UUID to each final and retains it across retries. The client can suppress repeats using that key. The server retries until HTTP 2xx with capped exponential backoff.
+
+Admission and the delivery worker lock the same chat. A new accepted turn supersedes a final the worker has yet to claim. The first claim commits the decision to send. Once claimed, an earlier result must be acknowledged before another final for that chat can be sent. Only submissions admitted with a webhook configured schedule delivery.
+
+## Additional operations
+
+- `POST /v1/chats` remains available for explicit creation. With `Idempotency-Key`, an optional body configures the chat. The first request returns `201` and an identical retry returns `200` with the same `chatId`. The pre-existing request format without this header remains available.
+- `GET /v1/chats/{chatId}/result` reads the latest accepted turn's saved result for diagnostics. A pending turn or an empty chat gives `204`, a finished turn gives `200`, and an unknown chat gives `404`. Reading the result leaves webhook delivery unchanged.
+- `GET /v1/chats/{chatId}/threads/{threadId}?clientType=backend` reads thread state. `POST /v1/chats/{chatId}/threads/{threadId}/cancel` accepts an empty body and returns `204`.
 
 ## List threads
 
@@ -97,20 +128,10 @@ Both lists accept a positive `limit` (default 25, capped at 100). Follow `nextCu
 
 ### Atlas Hub and direct tool calls
 
-Set `SOUZ_ATLAS_HUB_URL`, `SOUZ_ATLAS_HUB_ENVIRONMENT` (defaults to `ift`) and `SOUZ_ATLAS_HUB_TOKEN` to configure the shared registry. For each participating integration, set `atlasProject` and `toolCallUrl`. The project is selected from server configuration. The client cannot change it in a request.
+For an integration with `atlasProject`, set `SOUZ_ATLAS_HUB_URL`, `SOUZ_ATLAS_HUB_TOKEN` and optionally `SOUZ_ATLAS_HUB_ENVIRONMENT` (default `ift`). Set `userChannel` to the channel expected by the skill service. The default is `B2C`.
 
-Souz reads `GET /v1/environments/{environment}/apps/{atlasProject}` with the Atlas credential. It uses the signatures in `record.content.{atlasProject}.functions` and caches valid snapshots for 30 seconds. Set `atlasExcludedTools` to exclude project functions that should not be exposed to the agent, such as a function that delegates back to the agent. Tools outside the registry can still be declared at chat creation. The client checks tool availability and device permissions when it executes the call.
+The backend reads `GET /v1/environments/{environment}/apps/{project}` with the Atlas Bearer token. Signatures come from `record.content.{project}.functions`. The function's `app_version_id` selects a backend in `record.content.applications[].appVersions[]`. The skill route selects that backend's HTTP adapter.
 
-Souz sends `{"name":"get_device_state","arguments":{}}` as a JSON POST to `toolCallUrl`. Use `X-Turn-Id` for an active turn or `X-Chat-Id` outside a turn, together with `X-Tool-Call-Id` and `X-Tool-Deadline-At`. A tool outcome returns HTTP `200` with `status` and either a JSON object `result` on success or an optional `error` object on failure. For example, `{"status":"succeeded","result":{"online":true}}`. The call ID stays the same on an internal forward to the device session owner.
+The catalogue is cached per project for 30 seconds. A transient refresh failure retains the previous snapshot and allows another refresh after two seconds. Each invocation checks `?access_only=true` and the pinned revocation floor before sending `MESSAGE_TO_SKILL` to the configured endpoint. The adapter verifies the identifiers in `DATA_FOR_GIGACHAT` and reads `payload.function_result.content`. Only Atlas requests carry the Atlas token.
 
-### MCP integrations
-
-An integration that supplies tools over MCP can configure `mcpUrl` instead of `atlasProject` and `toolCallUrl`.
-
-The server calls the configured MCP endpoint using Streamable HTTP. `X-Turn-Id` selects an active turn. `X-Chat-Id` targets a chat outside an active turn. Use exactly one route and send `X-Tool-Call-Id` and `X-Tool-Deadline-At` for `tools/call`. A retry uses the same call ID and deadline. JSON-RPC IDs correlate individual MCP exchanges.
-
-A `tools/call` response carries the outcome in `structuredContent`. Set `status` to `succeeded`, `failed`, `timed_out`, or `cancelled`. A successful call includes a JSON object in `result`. An error can include an `error` object with `code` and `message`. For example, a successful tool can return `"structuredContent": {"status":"succeeded","result":{"online":true}}`.
-
-The agent can discover a REST client's capabilities through the `client.tools.list` skill. The server sends MCP `tools/list` and stores the returned catalogue for the chat. A client can also declare its initial tools when creating the chat.
-
-The installed Swagger UI at `/docs` lists the REST operations alongside the public API.
+The direct adapter supports `orion_http` routes with a configured HTTP endpoint and no additional credential. Local handlers and gateway-specific routes require their own executors. The REST client exposes no tool proxy. WebSocket discovery and separately configured MCP servers keep their existing paths.
