@@ -4,9 +4,10 @@ import java.net.UnknownHostException
 import ru.souz.backend.http.invalidV1Request
 import ru.souz.backend.mcp.McpConnectionProfiles
 import ru.souz.backend.settings.model.UserMcpServer
+import ru.souz.http.NetworkPolicy
 import ru.souz.mcp.McpConnectionRejected
-import ru.souz.mcp.McpNetworkPolicy
 import ru.souz.mcp.McpServerConfig
+import ru.souz.mcp.mcpNetworkPolicy
 
 /** The HTTP settings surface replaces the map; legacy command fields are never executed. */
 internal fun validatedMcpServers(
@@ -17,7 +18,7 @@ internal fun validatedMcpServers(
     if (servers.size > McpServerConfig.MAX_SERVERS) {
         throw invalidV1Request("mcp must contain at most ${McpServerConfig.MAX_SERVERS} servers.")
     }
-    val networkPolicy = McpNetworkPolicy.fromEnvironment()
+    val networkPolicy = mcpNetworkPolicy()
     return servers.mapValues { (id, server) ->
         val normalized = validatedMcpServer(id, server, networkPolicy)
         if (!normalized.enabled) return@mapValues normalized
@@ -33,7 +34,7 @@ internal fun validatedMcpServers(
 internal fun validatedMcpServer(
     id: String,
     server: UserMcpServer,
-    networkPolicy: McpNetworkPolicy = McpNetworkPolicy.fromEnvironment(),
+    networkPolicy: NetworkPolicy = mcpNetworkPolicy(),
 ): UserMcpServer {
     if (!McpServerConfig.ID_PATTERN.matches(id)) {
         throw invalidV1Request("MCP server IDs must contain 1 to 64 letters, digits, underscores or hyphens.")

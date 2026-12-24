@@ -8,9 +8,9 @@ import java.nio.file.Path
 import ru.souz.backend.common.BackendConfigurationException
 import ru.souz.backend.config.BackendConfigSource
 import ru.souz.backend.settings.model.UserMcpServer
+import ru.souz.http.NetworkPolicy
 import ru.souz.mcp.McpConnection
 import ru.souz.mcp.McpConnectionRejected
-import ru.souz.mcp.McpNetworkPolicy
 import ru.souz.mcp.McpServerConfig
 
 class McpConnectionProfiles private constructor(
@@ -20,11 +20,11 @@ class McpConnectionProfiles private constructor(
     private val protectedEndpoints = profiles.values.mapTo(hashSetOf()) { it.url }
 
     internal fun connection(owner: String, serverId: String, server: UserMcpServer): McpConnection {
-        val endpoint = McpNetworkPolicy.normalizedEndpoint(requireNotNull(server.url))
+        val endpoint = NetworkPolicy.normalizedEndpoint(requireNotNull(server.url))
         val profileId = server.authProfile
         if (profileId == null) {
             val httpsVariant = if (endpoint.startsWith("http://")) {
-                McpNetworkPolicy.normalizedEndpoint("https://${endpoint.removePrefix("http://")}")
+                NetworkPolicy.normalizedEndpoint("https://${endpoint.removePrefix("http://")}")
             } else endpoint
             if (httpsVariant in protectedEndpoints) {
                 throw McpConnectionRejected("This MCP endpoint requires HTTPS and an authorization profile.")
@@ -78,7 +78,7 @@ class McpConnectionProfiles private constructor(
                 checkConfig(profile.type == "bearer", "The only supported profile type is bearer.")
                 checkConfig(ENV_NAME.matches(profile.tokenEnv), "tokenEnv must be an environment variable name.")
                 val endpoint = try {
-                    McpNetworkPolicy.normalizedEndpoint(profile.url)
+                    NetworkPolicy.normalizedEndpoint(profile.url)
                 } catch (_: IllegalArgumentException) {
                     throw BackendConfigurationException("MCP profile URLs must be valid HTTPS URLs without user information or fragments.")
                 }

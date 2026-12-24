@@ -364,8 +364,19 @@
               <div class="settings-row"><span>Status</span><span id="polza-search-state" data-connection-status role="status">Inactive</span></div>
               <div class="settings-actions">
                 <button type="button" class="primary" id="polza-search-action" disabled>Connect</button>
+                <button type="button" id="polza-configure" aria-controls="polza-settings" aria-expanded="false">Configure</button>
               </div>
-              <p class="notice" id="polza-search-warning" hidden>Activating this skill requires a Polza connection under Model → External connections.</p>
+              <form id="polza-settings" class="settings-fields" hidden>
+                <label class="settings-row">Model ID<input name="modelId" maxlength="200" autocomplete="off" spellcheck="false" required></label>
+                <label class="settings-row">API key<input name="apiKey" type="password" maxlength="4096" autocomplete="off" required></label>
+                <label class="settings-check"><input type="checkbox" name="disableThinking"><span>Disable thinking</span></label>
+                <div class="settings-actions">
+                  <button type="submit">Check connection</button>
+                  <button type="button" id="polza-remove" hidden>Delete</button>
+                  <p class="settings-status" id="polza-status" role="status"></p>
+                </div>
+                <p class="notice">The test search may use your Polza balance.</p>
+              </form>
             </div>
           </div>
           <div id="settings-mcp" class="settings-panel" data-settings-panel="mcp" hidden>

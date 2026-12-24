@@ -262,6 +262,7 @@ class AgentExecutionService internal constructor(
             throw invalidV1Request("Execution is not waiting for an option.")
         }
         requireOwnedChat(option.userId, option.chatId)
+        val prepared = requestFactory.prepareContinuationTurn(currentExecution, option)
         val runningExecution = executionRepository.transitionIfCurrent(currentExecution, AgentExecutionStatus.RUNNING)
             ?: throw invalidV1Request("Execution is not waiting for an option.")
         eventService.appendDurable(
@@ -278,7 +279,6 @@ class AgentExecutionService internal constructor(
             ),
         )
 
-        val prepared = requestFactory.prepareContinuationTurn(runningExecution, option)
         val eventSink = createEventSink(runningExecution, prepared.streamingMessagesEnabled, prepared.toolEventsEnabled)
         launchExecution(
             execution = runningExecution,

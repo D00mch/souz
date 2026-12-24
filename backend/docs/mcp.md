@@ -12,7 +12,7 @@ Trusted `GET /v1/me/settings` returns `settings.mcp`. In `PATCH /v1/me/settings`
 
 Use HTTP(S) URLs without credentials or fragments. Open endpoints omit `authProfile`. Legacy command-only entries are inert, and enabled legacy HTTP entries without a description use their ID. `enabledTools` governs compiled tools and JVM plugins independently. See [settings validation](../src/main/kotlin/ru/souz/backend/settings/service/McpSettings.kt) for ID, description, and count limits.
 
-Set `MCP_PRIVATE_ENDPOINT_ALLOWLIST` in the backend environment to allow private destinations. It defaults to empty and accepts comma-separated full URLs. An allowlisted host accepts only the listed normalized URLs and trusts its DNS answers. See [Compose configuration](../../compose.yaml) and [destination policy](../../sharedLogic/src/main/kotlin/ru/souz/mcp/McpNetworkPolicy.kt).
+Set `MCP_PRIVATE_ENDPOINT_ALLOWLIST` in the backend environment to allow private destinations. It defaults to empty and accepts comma-separated full URLs. An allowlisted host accepts only the listed normalized URLs and trusts its DNS answers. See [Compose configuration](../../compose.yaml) and [destination policy](../../sharedLogic/src/main/kotlin/ru/souz/http/NetworkPolicy.kt).
 
 ### Static Bearer profiles
 
@@ -69,7 +69,7 @@ The [MCP catalogue](../../sharedLogic/src/main/kotlin/ru/souz/mcp/McpToolCatalog
 
 ## Transport and limits
 
-Use the dedicated transport without proxies, redirects, or connection retries. Outside the operator allowlist, reject non-public literals and any DNS set containing a non-public answer. Accept only UTF-8 and identity encoding. Bound JSON and SSE bytes and nesting before SDK buffering. [Transport guards](../../sharedLogic/src/main/kotlin/ru/souz/mcp/McpHttpClient.kt)
+Use the dedicated transport without proxies, redirects, or connection retries. Outside the operator allowlist, reject non-public literals and any DNS set containing a non-public answer. Accept only UTF-8 and identity encoding. Bound JSON and SSE bytes and nesting before SDK buffering. [Transport guards](../../sharedLogic/src/main/kotlin/ru/souz/http/RestrictedHttpClient.kt)
 
 Reject duplicate tool names and repeated listing cursors. Bound each remote listing by time, page count, tool count, and metadata bytes. Across all servers, the execution budget counts the tools and metadata retained after integration policy filtering. See [MCP limits](../../sharedLogic/src/main/kotlin/ru/souz/mcp/McpLimits.kt).
 

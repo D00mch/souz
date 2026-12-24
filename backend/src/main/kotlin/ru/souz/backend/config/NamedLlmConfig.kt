@@ -15,10 +15,14 @@ import ru.souz.llms.findLLMModel
 import ru.souz.llms.resolveChatModel
 import ru.souz.llms.restJsonMapper
 
+private val externalAlias = Regex("external-[a-z0-9.-]{1,65}-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
+internal fun isExternalModel(alias: String) = externalAlias.matches(alias)
+
 /** Backend deployment selections; credentials are deliberately excluded from generated toString methods. */
 sealed class NamedLlmModel(val modelId: String, val provider: LlmProvider, val timeoutMillis: Long?) {
     class OpenAI(
         modelId: String, val baseUrl: String, val apiKey: String, val parameters: String? = null, timeoutMillis: Long? = null,
+        val encryptedConnection: String? = null,
     ) : NamedLlmModel(modelId, LlmProvider.OPENAI, timeoutMillis)
 
     class Codex(
@@ -28,7 +32,7 @@ sealed class NamedLlmModel(val modelId: String, val provider: LlmProvider, val t
 
 class NamedLlmConfig(
     val models: Map<String, NamedLlmModel> = emptyMap(),
-    cascades: Map<String, List<String>> = emptyMap(),
+    private val cascades: Map<String, List<String>> = emptyMap(),
     val subagentModels: Set<String> = emptySet(),
     val summarization: NamedLlmModel.OpenAI? = null,
     val routing: ModelRouting? = null,
@@ -48,6 +52,9 @@ class NamedLlmConfig(
             require(stages.isNotEmpty() && stages.distinct().size == stages.size) { "Cascade $name needs distinct stages." }
             stages
         }
+
+    internal fun withModel(alias: String, model: NamedLlmModel.OpenAI): NamedLlmConfig =
+        NamedLlmConfig(models + (alias to model), cascades, subagentModels, summarization, routing, reasoningEfforts, codexEndpoints)
 
     fun requiresCodex(name: String) = selections.getValue(name).all { it.provider == LlmProvider.CODEX }
 }
@@ -114,6 +121,7 @@ internal fun BackendConfigSource.loadNamedModels(): NamedLlmConfig {
     }
     val names = models.keys + cascades.keys
     for (name in names) {
+        require(!isExternalModel(name)) { "Model name $name is reserved for personal connections." }
         require(resolveChatModel(name) is ModelResolution.Unknown) { "Model name $name conflicts with a built-in model." }
         require(name != value("OPENAI_MODEL", "OPENAI_MODEL")?.trim()) { "OPENAI_MODEL must not overlap named model selections." }
     }
@@ -153,12 +161,14 @@ internal fun BackendConfigSource.loadNamedModels(): NamedLlmConfig {
     return NamedLlmConfig(models, cascades, subagents, summary, routing, reasoningEfforts, endpoints)
 }
 
-private fun String.serverUrl(): String {
+private fun String.serverUrl(): String = apply { serverUri() }
+
+internal fun String.serverUri(): URI {
     val uri = requireNotNull(runCatching { URI(this) }.getOrNull()) { "Invalid server URL." }
     require((uri.scheme == "http" || uri.scheme == "https") && !uri.host.isNullOrBlank() &&
         uri.userInfo == null && uri.query == null && uri.fragment == null &&
         (uri.port == -1 || uri.port in 1..65535)) { "Expected a server HTTP(S) URL without credentials, query or fragment." }
-    return this
+    return uri
 }
 
 private val RESERVED_MODEL_PARAMETERS = setOf(

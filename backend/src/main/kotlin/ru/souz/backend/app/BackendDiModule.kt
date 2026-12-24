@@ -1,5 +1,6 @@
 package ru.souz.backend.app
 
+import ru.souz.backend.keys.service.ModelConnections
 import ru.souz.backend.client.ClientRestTransport
 import ru.souz.backend.storage.postgres.PostgresClientDelivery
 import com.fasterxml.jackson.annotation.JsonInclude
@@ -66,6 +67,7 @@ import ru.souz.backend.config.NamedLlmConfig
 import ru.souz.backend.config.SystemBackendConfigSource
 import ru.souz.backend.config.loadNamedModels
 import ru.souz.agent.spi.TaskComplexityClassifier
+import ru.souz.backend.storage.postgres.PostgresModelConnections
 import ru.souz.llms.runtime.JevClassifier
 import ru.souz.backend.config.BackendFeatureFlags
 import ru.souz.backend.options.repository.OptionRepository
@@ -249,6 +251,15 @@ fun backendDiModule(
     bindSingleton<AgentEventRepository> { PostgresAgentEventRepository(instance()) }
     bindSingleton<ToolCallRepository> { PostgresToolCallRepository(instance()) }
     bindSingleton<UserSettingsRepository> { PostgresUserSettingsRepository(instance()) }
+    bindSingleton {
+        ModelConnections(
+            PostgresModelConnections(instance<HikariDataSource>()),
+            requireNotNull(appConfig.masterKey),
+            instance<ProviderHttpClients>().externalModels,
+            instance(),
+            instance(),
+        )
+    }
     bindSingleton<UserProviderKeyRepository> { PostgresUserProviderKeyRepository(instance()) }
     bindSingleton {
         // Each AuthorizationCodeOAuthClient and SkillOAuthGatewayImpl owns its own Ktor CIO
@@ -331,6 +342,7 @@ fun backendDiModule(
             baseSettingsProvider = instance(),
             userSettingsRepository = instance(),
             userProviderKeyRepository = instance(),
+            modelConnections = instance(),
             featureFlags = instance(),
             toolCatalog = instance<AgentToolCatalog>(tag = BackendDiTags.MERGED_TOOL_CATALOG),
             pluginToolCatalog = { instanceOrNull<BackendPluginRuntime>()?.snapshot?.catalog ?: AgentToolCatalog() },
@@ -574,6 +586,7 @@ fun backendDiModule(
             userSettingsService = instance(),
             featureFlags = instance(),
             userProviderKeyRepository = instance(),
+            modelConnections = instance(),
         )
     }
     bindSingleton {
@@ -594,6 +607,7 @@ fun backendDiModule(
             onboardingService = instance(),
             userSettingsService = instance(),
             providerKeyService = instance(),
+            modelConnections = instance(),
             chatService = instance(),
             messageService = instance(),
             executionService = instance(),

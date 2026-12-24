@@ -242,12 +242,13 @@ internal class BackendExecutionLlmChatApi(
                     provider = provider,
                     settingsProvider = settingsProvider,
                     client = when (provider) {
-                        LlmProvider.OPENAI -> httpClients.openAi
+                        LlmProvider.OPENAI -> if (openAi?.encryptedConnection != null) httpClients.externalModels else httpClients.openAi
                         else -> httpClients.standard
                     },
                     apiKey = openAi?.apiKey ?: resolveCredentialLocked(provider).apiKey,
                     baseUrl = openAi?.baseUrl,
                     requestParameters = openAi?.parameters,
+                    redactErrors = openAi?.encryptedConnection != null,
                     timeoutMillis = openAi?.timeoutMillis,
                 )
                 LlmProvider.ANTHROPIC -> AnthropicChatAPI(

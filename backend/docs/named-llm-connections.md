@@ -40,6 +40,14 @@ A `codex` profile shares the [server OAuth login](distributed-backend-boundary.m
 
 Both profile types accept `timeoutMs` from 1 to 300000 milliseconds per model request. The execution timeout applies when omitted. `reasoningEfforts` supplies defaults for named Codex profiles and built-in OpenAI or Codex selectors. Explicit request effort takes precedence.
 
+## Personal connections
+
+Trusted requests under `/v1/me/model-connections` manage one owner's OpenAI-compatible connections. See [routes](../src/main/kotlin/ru/souz/backend/http/routes/ModelConnectionRoutes.kt) and Swagger at `/docs`. Each connection has a base URL, upstream model ID, optional `disableThinking` and a write-only API key. A draft check (`POST /v1/me/model-connections/check`) runs a short chat probe without saving. Include the returned `receipt` with the same draft on create or replace to avoid another probe. Receipts are valid for five minutes across replicas and bound to the owner and normalized fields. Invalid receipts return `connection_check_required`. Omitting the receipt runs a probe before the database write. Editing a connection preserves its alias, including on key rotation and upstream model changes. Credentials are encrypted with the backend master key, which must be shared across replicas.
+
+Bootstrap combines read-only deployment selections with the owner's current models. Personal aliases use `external-<model slug>-<UUID>`. The format is reserved to prevent shadowing. Different connections may use the same upstream ID. A turn keeps its selected credentials in memory. An execution waiting for an option retains an encrypted connection snapshot until resume or cancellation. Deleting a saved default requires choosing another model. The personal connection list remains available for recovery.
+
+Only public HTTPS destinations are allowed by default. At startup, set `SOUZ_MODEL_ENDPOINT_ALLOWLIST` on all replicas to a comma-separated list of exact trusted base URLs, for example `http://model:8000/v1`. A listed host accepts only the configured paths and ports. HTTP transmits credentials and chat content in cleartext. Probes and agent requests use the same [restricted transport](../../sharedLogic/src/main/kotlin/ru/souz/http/RestrictedHttpClient.kt) with a separate allowlist and connection pool. Redirects are disabled and DNS answers are checked at connection time. Changing the allowlist requires restarting replicas. Editing connections within that policy takes effect immediately.
+
 ## Cascades
 
 List distinct named models or built-in Codex selectors in dispatch order. For example, `CodexGpt61Sol` and `gpt-6.1-sol` identify the same stage. Routing and subagents can select a cascade. Execution records retain its public name and primary provider.

@@ -1,25 +1,17 @@
 package ru.souz.llms.http
 
-import com.fasterxml.jackson.databind.DeserializationFeature
 import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
 import io.ktor.client.engine.HttpClientEngineConfig
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.engine.okhttp.OkHttp
-import io.ktor.client.plugins.HttpTimeout
-import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
-import io.ktor.client.plugins.logging.LogLevel
-import io.ktor.client.plugins.logging.Logger
-import io.ktor.client.plugins.logging.Logging
-import io.ktor.client.plugins.sse.SSE
-import io.ktor.http.HttpHeaders
-import io.ktor.serialization.jackson.jackson
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.TimeUnit
 import okhttp3.ConnectionPool
 import okhttp3.Protocol
-import kotlin.time.Duration.Companion.seconds
-import org.slf4j.LoggerFactory
+import ru.souz.http.NetworkPolicy
+import ru.souz.http.httpClientDefaults
+import ru.souz.http.restrictedHttpClient
 import ru.souz.llms.openai.openAiTlsDefaults
 import ru.souz.mcp.createMcpHttpClient
 
@@ -29,10 +21,11 @@ class ProviderHttpClients(
     val openAi: HttpClient,
     val jev: HttpClient = standard,
     val mcp: HttpClient,
+    val externalModels: HttpClient = createExternalModelClient(emptyList()),
 ) : AutoCloseable {
     constructor() : this(createProviderHttpClients())
 
-    private constructor(clients: List<HttpClient>) : this(clients[0], clients[1], clients[2], clients[3])
+    private constructor(clients: List<HttpClient>) : this(clients[0], clients[1], clients[2], clients[3], clients[4])
 
     private val closed = AtomicBoolean(false)
 
@@ -40,7 +33,7 @@ class ProviderHttpClients(
         if (!closed.compareAndSet(false, true)) return
 
         var failure: Throwable? = null
-        for (client in listOf(standard, openAi, jev, mcp).distinct()) {
+        for (client in listOf(standard, openAi, jev, mcp, externalModels).distinct()) {
             try {
                 client.close()
             } catch (closeFailure: Throwable) {
@@ -62,6 +55,7 @@ private fun createProviderHttpClients(): List<HttpClient> {
         clients += createOpenAiProviderHttpClient()
         clients += createOkHttpProviderHttpClient()
         clients += createMcpHttpClient()
+        clients += createExternalModelClient(System.getenv("SOUZ_MODEL_ENDPOINT_ALLOWLIST").orEmpty().split(','))
         return clients
     } catch (failure: Throwable) {
         clients.forEach { client ->
@@ -69,6 +63,12 @@ private fun createProviderHttpClients(): List<HttpClient> {
         }
         throw failure
     }
+}
+
+fun createExternalModelClient(allowedBaseUrls: List<String>): HttpClient {
+    val endpoints = allowedBaseUrls.map { it.trim().trimEnd('/') }.filter(String::isNotEmpty)
+        .mapTo(mutableSetOf()) { "$it/chat/completions" }
+    return restrictedHttpClient(NetworkPolicy(endpoints, allowPublicHttp = false))
 }
 
 fun createStandardProviderHttpClient(): HttpClient =
@@ -96,29 +96,4 @@ fun createOpenAiProviderHttpClient(): HttpClient =
     }
 
 /** Shared plugin contract for production clients and MockEngine-based tests. */
-fun <T : HttpClientEngineConfig> HttpClientConfig<T>.providerHttpClientDefaults() {
-    install(HttpTimeout)
-    install(ContentNegotiation) {
-        jackson {
-            disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
-        }
-    }
-    install(SSE) {
-        maxReconnectionAttempts = 0
-        reconnectionTime = 3.seconds
-    }
-    install(Logging) {
-        logger = object : Logger {
-            private val delegate = LoggerFactory.getLogger("ProviderHttpClient")
-
-            override fun log(message: String) {
-                delegate.debug(message)
-            }
-        }
-        level = LogLevel.INFO
-        sanitizeHeader { header ->
-            header.equals(HttpHeaders.Authorization, ignoreCase = true) ||
-                header.equals("x-api-key", ignoreCase = true)
-        }
-    }
-}
+fun <T : HttpClientEngineConfig> HttpClientConfig<T>.providerHttpClientDefaults() = httpClientDefaults()

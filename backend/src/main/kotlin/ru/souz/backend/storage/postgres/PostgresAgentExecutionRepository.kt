@@ -20,6 +20,7 @@ import ru.souz.backend.execution.repository.ActiveAgentExecutionConflictExceptio
 import ru.souz.backend.execution.repository.AgentExecutionRepository
 import ru.souz.backend.execution.repository.ClientThreadCursor
 import ru.souz.backend.execution.repository.CommittedAgentTurn
+import ru.souz.backend.execution.service.METADATA_EXTERNAL_MODEL
 import ru.souz.backend.execution.service.METADATA_SCHEDULED_TASK
 import ru.souz.backend.hooks.HookStore
 import ru.souz.backend.metrics.BackendMetrics
@@ -118,6 +119,7 @@ class PostgresAgentExecutionRepository(
         output: String?,
         assistantMessageId: UUID?,
         routedModel: RoutedModel?,
+        encryptedConnection: String?,
     ): CommittedAgentTurn? {
         require(state.userId == expected.userId && state.chatId == expected.chatId)
         val context = currentCoroutineContext()
@@ -160,6 +162,7 @@ class PostgresAgentExecutionRepository(
                 connection, current,
                 if (output == null) AgentExecutionStatus.WAITING_OPTION else AgentExecutionStatus.COMPLETED,
                 usage = usage, assistantMessageId = message?.id, routedModel = routedModel,
+                encryptedConnection = encryptedConnection,
             ))
             // JDBC may have waited for a lock while the option handoff was cancelled.
             context.ensureActive()
@@ -176,6 +179,7 @@ class PostgresAgentExecutionRepository(
         usage: AgentExecutionUsage? = null,
         assistantMessageId: UUID? = null,
         routedModel: RoutedModel? = null,
+        encryptedConnection: String? = null,
     ): AgentExecution? = connection.prepareStatement(
         """
         update agent_executions
@@ -183,7 +187,8 @@ class PostgresAgentExecutionRepository(
             usage_json = coalesce(?, usage_json), assistant_message_id = coalesce(?, assistant_message_id),
             model = coalesce(?, model), provider = coalesce(?, provider),
             runtime_lease_until = case when ? = 'waiting_option' then null else runtime_lease_until end,
-            attachment_runtime_id = coalesce(?, attachment_runtime_id)
+            attachment_runtime_id = coalesce(?, attachment_runtime_id),
+            metadata = (metadata - '$METADATA_EXTERNAL_MODEL') || jsonb_strip_nulls(jsonb_build_object('$METADATA_EXTERNAL_MODEL', ?::text))
         where user_id = ? and chat_id = ? and id = ?
           and status = ? and cancel_requested = ? and runtime_owner is not distinct from ?
         returning *
@@ -200,12 +205,13 @@ class PostgresAgentExecutionRepository(
         statement.setString(9, routedModel?.provider?.name)
         statement.setString(10, status.value)
         statement.setObject(11, attachmentRuntimeId.takeIf { status == AgentExecutionStatus.RUNNING })
-        statement.setString(12, expected.userId)
-        statement.setObject(13, expected.chatId)
-        statement.setObject(14, expected.id)
-        statement.setString(15, expected.status.value)
-        statement.setBoolean(16, expected.cancelRequested)
-        statement.setString(17, expected.runtimeOwner)
+        statement.setString(12, encryptedConnection.takeIf { status == AgentExecutionStatus.WAITING_OPTION })
+        statement.setString(13, expected.userId)
+        statement.setObject(14, expected.chatId)
+        statement.setObject(15, expected.id)
+        statement.setString(16, expected.status.value)
+        statement.setBoolean(17, expected.cancelRequested)
+        statement.setString(18, expected.runtimeOwner)
         statement.executeQuery().use { resultSet ->
             if (resultSet.next()) resultSet.toExecution() else null
         }

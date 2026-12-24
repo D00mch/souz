@@ -5,6 +5,7 @@ import ru.souz.backend.common.supportsChatModel
 import ru.souz.backend.config.BackendFeatureFlags
 import ru.souz.backend.http.toDto
 import ru.souz.backend.keys.repository.UserProviderKeyRepository
+import ru.souz.backend.keys.service.ModelConnections
 import ru.souz.backend.security.RequestIdentity
 import ru.souz.backend.settings.service.UserSettingsService
 import ru.souz.backend.settings.service.BackendSettingsProvider
@@ -14,6 +15,7 @@ class BackendBootstrapService(
     private val settingsProvider: BackendSettingsProvider,
     private val userSettingsService: UserSettingsService,
     private val featureFlags: BackendFeatureFlags,
+    private val modelConnections: ModelConnections,
     private val userProviderKeyRepository: UserProviderKeyRepository,
 ) {
     suspend fun response(identity: RequestIdentity): BootstrapResponse {
@@ -43,6 +45,8 @@ class BackendBootstrapService(
                     } + catalog.selections.mapNotNull { (name, stages) ->
                         if (!codexAvailable && catalog.requiresCodex(name)) return@mapNotNull null
                         BootstrapModelCapability(stages.first().provider.name.lowercase(), name, serverManagedKey = true, userManagedKey = false)
+                    } + modelConnections.list(identity.userId).map {
+                        BootstrapModelCapability("openai", it.alias, serverManagedKey = false, userManagedKey = true)
                     },
                 tools = advertisedToolNames.map { toolName ->
                     BootstrapToolCapability(name = toolName, enabled = true)
