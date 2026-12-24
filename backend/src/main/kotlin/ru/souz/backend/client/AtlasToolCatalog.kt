@@ -5,7 +5,6 @@ import com.fasterxml.jackson.databind.JsonNode
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
-import java.net.http.HttpResponse
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
@@ -27,6 +26,9 @@ import ru.souz.llms.restJsonMapper
 
 private val atlasEnvironments = setOf("ift", "mvp", "preprod", "prod")
 private val atlasLoopbackHosts = setOf("localhost", "127.0.0.1", "[::1]")
+private const val CATALOG_LIMIT_BYTES = 4 * 1024 * 1024
+private const val ACCESS_LIMIT_BYTES = 64 * 1024
+private const val SKILL_LIMIT_BYTES = 4 * 1024 * 1024
 
 class AtlasToolCatalogConfig(val url: String, val environment: String, internal val token: String) {
     internal fun validate() {
@@ -44,6 +46,7 @@ class AtlasToolCatalogConfig(val url: String, val environment: String, internal 
 internal class AtlasToolCatalog(
     private val config: AtlasToolCatalogConfig,
     private val http: HttpClient,
+    private val now: () -> Instant = Instant::now,
 ) {
     private class Entry {
         val lock = Mutex()
@@ -70,7 +73,7 @@ internal class AtlasToolCatalog(
     ): List<LLMToolSetup> {
         val entry = entries.computeIfAbsent(project) { Entry() }
         val routes = entry.lock.withLock {
-            if (Instant.now().isBefore(entry.refreshAt)) return@withLock entry.routes
+            if (now().isBefore(entry.refreshAt)) return@withLock entry.routes
             val snapshot = try {
                 withTimeoutOrNull(2.seconds) { load(project) }
             } catch (cancelled: CancellationException) {
@@ -81,7 +84,7 @@ internal class AtlasToolCatalog(
             }
             // Transient refresh failures keep the last snapshot. Every invocation checks its grant.
             if (snapshot != null) entry.routes = snapshot
-            entry.refreshAt = Instant.now().plusSeconds(if (snapshot == null) 2 else 30)
+            entry.refreshAt = now().plusSeconds(if (snapshot == null) 2 else 30)
             entry.routes
         }
         return routes.map { Skill(it, project, chat, channel, registry) }
@@ -96,7 +99,8 @@ internal class AtlasToolCatalog(
             .header("Accept", "application/json")
             .header("Cache-Control", "no-cache")
             .GET().build()
-        val reply = http.sendAsync(request, HttpResponse.BodyHandlers.ofByteArray()).await()
+        val limit = if (accessOnly) ACCESS_LIMIT_BYTES else CATALOG_LIMIT_BYTES
+        val reply = http.sendAsync(request) { AtlasResponseBody(it, limit) }.await()
         when (reply.statusCode()) {
             401, 403, 404 -> return null
             200 -> Unit
@@ -209,8 +213,8 @@ internal class AtlasToolCatalog(
             val request = HttpRequest.newBuilder(route.endpoint).timeout(route.timeout)
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofByteArray(restJsonMapper.writeValueAsBytes(body))).build()
-            val reply = http.sendAsync(request, HttpResponse.BodyHandlers.ofByteArray()).await()
-            check(reply.statusCode() == 200 && reply.body().size <= 4 * 1024 * 1024)
+            val reply = http.sendAsync(request) { AtlasResponseBody(it, SKILL_LIMIT_BYTES) }.await()
+            check(reply.statusCode() == 200)
             val response = restJsonMapper.readTree(reply.body())
             check(response.path("messageName").asText() == "DATA_FOR_GIGACHAT" &&
                 response.path("messageId").longValue() == messageId && response.path("sessionId").asText() == chat.id.toString() &&

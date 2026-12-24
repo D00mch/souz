@@ -19,6 +19,8 @@ import kotlin.test.assertTrue
 import ru.souz.backend.client.AtlasToolCatalogConfig
 import ru.souz.backend.client.ClientRestIntegration
 import ru.souz.backend.client.ClientRestTransportConfig
+import ru.souz.backend.client.atlasSkillResult
+import ru.souz.backend.client.atlasSnapshot
 import ru.souz.backend.config.BackendFeatureFlags
 import ru.souz.jobs.CreateJobRequest
 import ru.souz.jobs.JobSchedule
@@ -155,15 +157,8 @@ class BackendClientRestE2eTest {
     fun `a REST skill uses the pinned Atlas adapter and rechecks access before dispatch`() {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         val origin = "http://127.0.0.1:${server.address.port}"
-        val version = UUID.randomUUID()
         val calls = CopyOnWriteArrayList<String>()
-        val snapshot = """
-            {"generation":1,"record":{"registry":{"id":"speaker","format":"app-catalog.project","revision":"1"},
-             "content":{"applications":[{"appVersions":[{"app_version_id":"$version","backend":{"executor_type":"orion_http",
-              "config":{"app_info":{},"adapters":{"clock":{"http":{"endpoint":"$origin/time","timeout":"2s"}}}}}}]}],
-             "speaker":{"functions":[{"registry":{"format":"gigachat.signature","speaker":{"route":{"skill":"clock"}}},
-              "app_version_id":"$version","content":{"name":"get_time","description":"Clock","parameters":{"type":"object"}}}]}}}}
-        """.trimIndent()
+        val snapshot = atlasSnapshot(origin)
         server.createContext("/v1/environments/ift/apps/speaker") { exchange ->
             val access = exchange.requestURI.query == "access_only=true"
             check(exchange.requestHeaders.getFirst("Authorization") == "Bearer test-atlas")
@@ -179,9 +174,7 @@ class BackendClientRestE2eTest {
             check(request.at("/payload/function_call/name").asText() == "get_time")
             check(request.at("/payload/device/deviceId").asText() == "device")
             calls.add("call")
-            val body = """{"messageName":"DATA_FOR_GIGACHAT","messageId":${request["messageId"]},
-                "sessionId":${request["sessionId"]},"uuid":${request["uuid"]},
-                "payload":{"function_result":{"name":"get_time","content":"15:30"}}}""".encodeToByteArray()
+            val body = atlasSkillResult(request).encodeToByteArray()
             exchange.sendResponseHeaders(200, body.size.toLong())
             exchange.responseBody.use { it.write(body) }
         }
