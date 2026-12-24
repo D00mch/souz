@@ -1,7 +1,17 @@
 package ru.souz.backend.client
 
 import com.fasterxml.jackson.databind.JsonNode
+import com.sun.net.httpserver.HttpExchange
 import java.util.UUID
+
+internal fun HttpExchange.replyAtlas(json: String, size: Int? = null, chunked: Boolean = false) {
+    val data = json.encodeToByteArray()
+    sendResponseHeaders(200, if (chunked) 0 else (size ?: data.size).toLong())
+    responseBody.use { out ->
+        out.write(data)
+        if (size != null) out.write(ByteArray(size - data.size) { ' '.code.toByte() })
+    }
+}
 
 internal fun atlasSnapshot(origin: String): String {
     val version = UUID.randomUUID()

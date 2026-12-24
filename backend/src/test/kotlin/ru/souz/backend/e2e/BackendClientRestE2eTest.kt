@@ -21,6 +21,7 @@ import ru.souz.backend.client.ClientRestIntegration
 import ru.souz.backend.client.ClientRestTransportConfig
 import ru.souz.backend.client.atlasSkillResult
 import ru.souz.backend.client.atlasSnapshot
+import ru.souz.backend.client.replyAtlas
 import ru.souz.backend.config.BackendFeatureFlags
 import ru.souz.jobs.CreateJobRequest
 import ru.souz.jobs.JobSchedule
@@ -163,9 +164,7 @@ class BackendClientRestE2eTest {
             val access = exchange.requestURI.query == "access_only=true"
             check(exchange.requestHeaders.getFirst("Authorization") == "Bearer test-atlas")
             calls.add(if (access) "access" else "snapshot")
-            val data = if (access && "call" in calls) """{"generation":2,"stopped":true}""" else snapshot
-            exchange.sendResponseHeaders(200, data.length.toLong())
-            exchange.responseBody.use { it.write(data.encodeToByteArray()) }
+            exchange.replyAtlas(if (access && "call" in calls) """{"generation":2,"stopped":true}""" else snapshot)
         }
         server.createContext("/time") { exchange ->
             check(exchange.requestHeaders.getFirst("Authorization") == null)
@@ -174,9 +173,7 @@ class BackendClientRestE2eTest {
             check(request.at("/payload/function_call/name").asText() == "get_time")
             check(request.at("/payload/device/deviceId").asText() == "device")
             calls.add("call")
-            val body = atlasSkillResult(request).encodeToByteArray()
-            exchange.sendResponseHeaders(200, body.size.toLong())
-            exchange.responseBody.use { it.write(body) }
+            exchange.replyAtlas(atlasSkillResult(request))
         }
         server.start()
         try {
