@@ -1,5 +1,6 @@
 package ru.souz.backend.settings.service
 
+import io.ktor.http.HttpStatusCode
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
@@ -8,13 +9,16 @@ import ru.souz.backend.common.BackendLlmSupport
 import ru.souz.backend.common.BackendToolCapabilityPolicy
 import ru.souz.backend.common.supportsChatModel
 import ru.souz.backend.config.BackendFeatureFlags
+import ru.souz.backend.config.isExternalModel
 import ru.souz.backend.keys.repository.UserProviderKeyRepository
+import ru.souz.backend.keys.service.ModelConnections
 import ru.souz.backend.settings.model.EffectiveUserSettings
 import ru.souz.backend.settings.model.ToolPermission
 import ru.souz.backend.settings.model.UserMcpServer
 import ru.souz.backend.settings.model.UserSettings
 import ru.souz.backend.settings.repository.UserSettingsRepository
 import ru.souz.llms.findLLMModel
+import ru.souz.backend.http.BackendV1Exception
 import ru.souz.backend.http.invalidV1Request
 import ru.souz.llms.LLMModel
 import ru.souz.llms.LlmProvider
@@ -43,6 +47,7 @@ class EffectiveSettingsResolver(
     private val userProviderKeyRepository: UserProviderKeyRepository,
     private val featureFlags: BackendFeatureFlags,
     private val toolCatalog: AgentToolCatalog,
+    private val modelConnections: ModelConnections? = null,
     private val pluginToolCatalog: () -> AgentToolCatalog = { AgentToolCatalog() },
 ) {
     val namedModels = baseSettingsProvider.namedModels
@@ -52,10 +57,16 @@ class EffectiveSettingsResolver(
     fun advertisedToolNames(pluginCatalog: AgentToolCatalog): Set<String> =
         BackendToolCapabilityPolicy.advertisedToolNames(toolCatalog, pluginCatalog)
 
-    internal suspend fun defaultModel(): String = normalizeModel(baseSettingsProvider.configuredChatModel?.alias) { emptySet() }
+    internal suspend fun defaultModel(): String = normalizeModel(baseSettingsProvider.configuredChatModel?.alias, { emptySet() })
+
+    internal suspend fun externalModel(userId: String, alias: String, snapshot: String? = null) =
+        if (isExternalModel(alias)) modelConnections?.resolve(userId, alias, snapshot)
+            ?: throw invalidV1Request("Unknown configured model: $alias.")
+        else null
 
     suspend fun isSelectableDefaultModel(userId: String, model: String): Boolean =
-        if (model in namedModelNames) namedModelAvailable(model)
+        if (isExternalModel(model)) modelConnections?.contains(userId, model) == true
+        else if (model in namedModelNames) namedModelAvailable(model)
         else findLLMModel(model)?.let { isSelectableModel(it) { loadUserManagedProviders(userId) } } == true
 
     suspend fun resolve(
@@ -87,6 +98,7 @@ class EffectiveSettingsResolver(
         val defaultModel = normalizeModel(
             model = requestOverrides?.defaultModel ?: persisted.defaultModel ?: baseSettingsProvider.configuredChatModel?.alias,
             userManagedProviders = providers,
+            owner = userId,
         )
         val enabledTools = normalizeEnabledTools(requestOverrides?.enabledTools ?: persisted.enabledTools, availableToolNames)
         val showToolEventsPreference = requestOverrides?.showToolEvents ?: persisted.showToolEvents ?: true
@@ -148,7 +160,12 @@ class EffectiveSettingsResolver(
     private suspend fun normalizeModel(
         model: String?,
         userManagedProviders: suspend () -> Set<LlmProvider>,
+        owner: String? = null,
     ): String {
+        if (owner != null && model != null && isExternalModel(model)) {
+            if (isSelectableDefaultModel(owner, model)) return model
+            throw BackendV1Exception(HttpStatusCode.BadRequest, "saved_model_unavailable", "Unknown configured model: $model.")
+        }
         if (model != null && model in namedModelNames) return model
         val builtin = model?.let { findLLMModel(it) ?: throw invalidV1Request("Unknown configured model: $it.") }
         if (builtin?.provider == LlmProvider.GIGA) return builtin.alias
@@ -156,6 +173,7 @@ class EffectiveSettingsResolver(
             ?.takeIf { isSelectableModel(it, userManagedProviders) }?.alias
             ?: BackendLlmSupport.defaultModelOrder.firstOrNull { isSelectableModel(it, userManagedProviders) }?.alias
             ?: namedModelNames.firstOrNull(::namedModelAvailable)
+            ?: owner?.let { modelConnections?.list(it)?.firstOrNull()?.alias }
             ?: BackendLlmSupport.fallbackChatModel.alias
     }
 

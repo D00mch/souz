@@ -66,7 +66,8 @@ internal class AgentExecutionRequestFactory(
                 tools.keys.any { it.startsWith("plugin.${binding.id}.") && it in effectiveSettings.enabledTools }
             } == true
         }
-        val provider = effectiveSettingsResolver.namedModels.selections[effectiveSettings.defaultModel]?.first()?.provider
+        val external = effectiveSettingsResolver.externalModel(userId, effectiveSettings.defaultModel)
+        val provider = external?.provider ?: effectiveSettingsResolver.namedModels.selections[effectiveSettings.defaultModel]?.first()?.provider
             ?: requireNotNull(findLLMModel(effectiveSettings.defaultModel)).provider
         if (provider !in BackendLlmSupport.chatProviders) {
             throw unsupportedBackendModel()
@@ -142,12 +143,13 @@ internal class AgentExecutionRequestFactory(
                 pluginBindings = pluginBindings,
                 clientToolsEnabled = clientToolsEnabled,
                 routing = routing,
+                externalModel = external,
             ),
             userMessageMetadata = userMessageMetadata(normalizedClientMessageId) + userMessageMetadataExtras,
         )
     }
 
-    fun prepareContinuationTurn(
+    suspend fun prepareContinuationTurn(
         execution: AgentExecution,
         option: Option,
     ): PreparedContinuationTurn {
@@ -160,13 +162,14 @@ internal class AgentExecutionRequestFactory(
         )
     }
 
-    fun createContinuationTurnRequest(
+    private suspend fun createContinuationTurnRequest(
         execution: AgentExecution,
         option: Option,
     ): BackendConversationTurnRequest {
         val model = execution.model ?: throw internalError("Execution model is missing.")
         val builtin = findLLMModel(model)
-        if (builtin == null && model !in effectiveSettingsResolver.namedModelNames) {
+        val external = effectiveSettingsResolver.externalModel(execution.userId, model, execution.metadata[METADATA_EXTERNAL_MODEL])
+        if (builtin == null && external == null && model !in effectiveSettingsResolver.namedModelNames) {
             throw invalidV1Request("Unknown configured model: $model.")
         }
         if (builtin != null && builtin !in BackendLlmSupport.chatModels) {
@@ -174,6 +177,7 @@ internal class AgentExecutionRequestFactory(
         }
         return BackendConversationTurnRequest(
             prompt = option.toContinuationInput(),
+            externalModel = external,
             reasoningEffort = execution.metadata[METADATA_REASONING_EFFORT],
             model = model,
             locale = execution.metadata[METADATA_LOCALE]
@@ -253,6 +257,7 @@ internal class AgentExecutionRequestFactory(
     }
 }
 
+internal const val METADATA_EXTERNAL_MODEL = "externalModel"
 private const val METADATA_PLUGIN_BINDINGS = "pluginBindings"
 
 private fun Option.toContinuationInput(): String {

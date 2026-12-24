@@ -89,6 +89,7 @@ class BackendSettingsProviderTest {
             valid.replace("\"summarization\": {", "\"summarization\": {\"contextSize\":32000,"),
             valid.replace("\"connection\":\"experiment\"", "\"connection\":\"missing\""),
             valid.replace("test-chat", "QwenMax"),
+            valid.replace("test-chat", "external-demo-12345678-1234-1234-1234-123456789abc"),
             valid.replace("\"model\":\"tv-agent\"", "\"model\":\"missing\""),
             valid.replace("\"models\":", "\"unknownField\":{},\"models\":"),
             valid + " {}",

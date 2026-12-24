@@ -8,6 +8,7 @@ import java.util.IllformedLocaleException
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import ru.souz.backend.common.BackendLlmSupport
+import ru.souz.backend.config.isExternalModel
 import ru.souz.backend.settings.service.UserSettingsOverrides
 import ru.souz.backend.settings.model.UserMcpServer
 import ru.souz.llms.LlmProvider
@@ -81,7 +82,7 @@ internal fun BackendV1MessageOptionsRequest?.toUserSettingsOverrides(namedModels
     )
 
 internal fun parseModel(rawModel: String, fieldName: String, namedModels: Set<String> = emptySet()): String {
-    if (rawModel.trim() in namedModels) return rawModel.trim()
+    if (rawModel.trim() in namedModels || isExternalModel(rawModel.trim())) return rawModel.trim()
     return when (
         val resolution = resolveChatModel(
             rawModel = rawModel,

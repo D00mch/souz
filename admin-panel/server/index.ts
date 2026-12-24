@@ -1,14 +1,14 @@
 import { z } from "zod";
 import { resolve } from "node:path";
-import { activeStandModelLabels, cancellation, createChat, errorCode, events, execution, failure, messages, settings, settingsPatch,
+import { activeStandModelLabels, connectionReceipt, connectionState, cancellation, createChat, errorCode, events, execution, failure, messages, settings, settingsPatch,
   submitMessage, uuidPattern as uuid, tester as testerSchema, threadStatus as statusSchema, type Tester, type Bootstrap } from "../shared/panel.ts";
 import { souzBootstrap } from "./protocol.ts";
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { RequestError, panelOrigins, readJson } from "./http.ts";
-import { activeStandConnections, checkStandConnection, checkStandConnectionDraft, saveStandConnection, standConnectionState } from "./stand-connections.ts";
+import { deleteSearch, readSearch, searchAvailable } from "./search-settings.ts";
 import { souzChats } from "./souz-chat.ts";
-import { polzaSearchAvailable, webSearchTool } from "./web-search.ts";
+import { checkSearch, configureSearch, webSearchTool } from "./web-search.ts";
 import { demoTrainTool } from "./demo-trains.ts";
 
 const panelDir = resolve(import.meta.dirname, import.meta.filename.endsWith(".ts") ? ".." : "../..");
@@ -57,7 +57,7 @@ async function souz(tester:Pick<Tester,"id">, path:string, method = "GET", body?
   const data = await readJson(response, 8 * 1024 * 1024);
   if (!response.ok) {
     const problem = z.object({error:failure}).safeParse(data).data?.error;
-    if (response.status === 400 && problem?.code === "invalid_request" &&
+    if (response.status === 400 && (problem?.code === "invalid_request" || problem?.code === "saved_model_unavailable") &&
         ["/v1/bootstrap", "/v1/me/settings"].includes(path)) {
       const missing = /^Unknown configured model: ([^\r\n]{1,128})\.$/.exec(problem.message ?? "")?.[1];
       if (missing) throw new RequestError(400, "saved_model_unavailable", missing);
@@ -103,22 +103,41 @@ async function api(request:IncomingMessage, url:URL, signal:AbortSignal) {
   const tester = testers.get(url.searchParams.get("owner") || defaultTester!.id);
   if (!tester) throw new RequestError(404, "unknown_tester");
   const read = (path:string, timeout?:number) => souz(tester, path, "GET", undefined, timeout, signal);
-  if (pathname === "/api/stand-connections/check" && method === "POST")
-    return checkStandConnectionDraft(await requestJson(request), tester.id, signal);
-  const standConnection = pathname.match(/^\/api\/stand-connections(?:\/([a-f0-9-]{36})(\/check)?)?$/);
-  if (standConnection) {
-    const [, id, check] = standConnection;
-    if (check && method === "POST") return checkStandConnection(id, signal);
-    if (method === "GET" && !id) return standConnectionState();
-    if (!check && ((method === "POST" && !id) || (["PUT", "DELETE"].includes(method) && id))) {
-      const body = method === "DELETE" ? {} : await requestJson(request);
-      return saveStandConnection(method, id, body, tester.id);
+  if (pathname === "/api/search/check" && method === "POST")
+    return checkSearch(tester.id, await requestJson(request), signal);
+  if (pathname === "/api/search") {
+    if (method === "GET") {
+      const current = await readSearch(tester.id);
+      return {modelId:current?.modelId, disableThinking:current?.disableThinking};
+    }
+    if (method === "DELETE") {
+      await deleteSearch(tester.id);
+      return {};
+    }
+    if (method === "PUT") return configureSearch(tester.id, await requestJson(request));
+    throw new RequestError(405, "method_not_allowed");
+  }
+  const connections = "/v1/me/model-connections";
+  const listConnections = async () => connectionState.parse(await read(connections));
+  if (pathname === "/api/model-connections/check" && method === "POST") {
+    const checked = await souz(tester, connections + "/check", method, await requestJson(request), 30_000, signal);
+    return connectionReceipt.parse(checked);
+  }
+  const match = pathname.match(/^\/api\/model-connections(?:\/([a-f0-9-]{36})(\/check)?)?$/);
+  if (match) {
+    const [, id, check] = match;
+    if (method === "GET" && !id) return listConnections();
+    if (method === "POST" && (!id || check) || (method === "PUT" || method === "DELETE") && id && !check) {
+      const body = method === "DELETE" || check ? undefined : await requestJson(request);
+      if (body && !connectionReceipt.safeParse(body).success) throw new RequestError(400, "connection_check_required");
+      await souz(tester, connections + (id ? "/" + id : "") + (check ?? ""), method, body, 30_000, signal);
+      return {};
     }
     throw new RequestError(405, "method_not_allowed");
   }
   if (method === "GET" && pathname === "/api/bootstrap") {
-    const [data, {items}] = await Promise.all([
-      read("/v1/bootstrap").then(value => souzBootstrap.parse(value)), activeStandConnections(),
+    const [data, {items}, polzaWebSearch] = await Promise.all([
+      read("/v1/bootstrap").then(value => souzBootstrap.parse(value)), listConnections(), searchAvailable(tester.id),
     ]);
     const models = data.capabilities.models;
     const labels = activeStandModelLabels(items);
@@ -126,7 +145,7 @@ async function api(request:IncomingMessage, url:URL, signal:AbortSignal) {
       user: tester,
       settings: data.settings,
       tools: data.capabilities.tools.map(({name}) => name),
-      features: {showToolEvents:data.features.toolEvents, streamingMessages:data.features.streamingMessages, polzaWebSearch:polzaSearchAvailable(items)},
+      features: {showToolEvents:data.features.toolEvents, streamingMessages:data.features.streamingMessages, polzaWebSearch},
       models: models.filter((model) => model.serverManagedKey || model.userManagedKey)
         .map(({model}) => ({model, label:labels.get(model)})),
       unavailableModels: models.filter((model) => !model.serverManagedKey && !model.userManagedKey)
@@ -175,7 +194,7 @@ async function api(request:IncomingMessage, url:URL, signal:AbortSignal) {
     const input = createChat.safeParse(await requestJson(request));
     if (!input.success) throw new RequestError(400, "invalid_chat_request");
     const {requestId, title, demoTrains, webSearch} = input.data;
-    const tools = demoTrains ? [demoTrainTool] : webSearch ? [webSearchTool] : [];
+    const tools = demoTrains ? [demoTrainTool] : webSearch && await searchAvailable(tester.id) ? [webSearchTool] : [];
     const data = await souz(tester, "/v1/chats", "POST", {
       userId:tester.id, requestId, clientType:"backend", title, tools,
     });

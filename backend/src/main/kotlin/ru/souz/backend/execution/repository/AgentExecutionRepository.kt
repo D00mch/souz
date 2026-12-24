@@ -39,6 +39,8 @@ interface AgentExecutionRepository {
         assistantMessageId: UUID? = null,
         /** Replaces the execution's model and provider, so an option continuation resumes on it. */
         routedModel: RoutedModel? = null,
+        /** Only while waiting for an option. Removed on resume or cancellation. */
+        encryptedConnection: String? = null,
     ): CommittedAgentTurn?
     suspend fun start(execution: AgentExecution, userMessageId: UUID): AgentExecution?
     suspend fun get(userId: String, executionId: UUID): AgentExecution?

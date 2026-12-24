@@ -15,7 +15,6 @@ let renderLaunch:()=>void;
 let setReviewLanguage:(language:string)=>void;
 let hasActiveRuns:()=>boolean;
 const connections = setupConnections(updateLiveBootstrap, showUnavailableSavedModel, () => {
-  renderPolzaSearchSetting();
   if (unavailableSavedModel) {
     showReplacementModels(unavailableSavedModel);
     refreshSettingsControls();
@@ -37,7 +36,13 @@ const languageThemeNote = element("#language-theme-note");
 const polzaSearchCard = element("#polza-search-card");
 const polzaSearchAction = element<HTMLButtonElement>("#polza-search-action");
 const polzaSearchState = element("#polza-search-state");
-const polzaSearchWarning = element("#polza-search-warning");
+const searchConfigure = element<HTMLButtonElement>("#polza-configure");
+const searchForm = element<HTMLFormElement>("#polza-settings");
+const searchModel = element<HTMLInputElement>('[name="modelId"]', searchForm);
+const searchKey = element<HTMLInputElement>('[name="apiKey"]', searchForm);
+const searchThinking = element<HTMLInputElement>('[name="disableThinking"]', searchForm);
+const searchRemove = element<HTMLButtonElement>("#polza-remove");
+const searchStatus = element("#polza-status");
 const polzaSearchKey = settingsPrefix + "polzaWebSearch";
 const settingsForms = [...document.querySelectorAll<HTMLElement>("[data-live-preferences]")];
 const toolForm = element("#settings-tools");
@@ -143,22 +148,116 @@ function showUnavailableSavedModel(error:unknown) {
   return true;
 }
 
+let searchBusy = false;
+let searchCheck:AbortController|undefined;
+let searchReceipt:string|undefined;
+
 function renderPolzaSearchSetting() {
-  const available = liveBootstrap?.features?.polzaWebSearch;
+  const available = liveBootstrap?.features.polzaWebSearch;
   const active = panelWebSearchEnabled();
-  const needsConnection = available === false;
-  polzaSearchCard.dataset.state = needsConnection ? "connection-required" : active ? "active" : "inactive";
-  polzaSearchState.textContent = t(needsConnection ? "Connection required" : active ? "Active" : "Inactive");
-  polzaSearchAction.disabled = available !== true || changingKey || savingPreferences;
-  polzaSearchAction.textContent = t(active ? "Disconnect" : "Connect");
-  polzaSearchAction.classList.toggle("primary", !active);
-  polzaSearchWarning.hidden = !needsConnection;
-  if (!polzaSearchWarning.hidden) {
-    polzaSearchWarning.textContent = t(connections.enabled() === false
-      ? "Ask the stand administrator to configure a Polza connection to activate web search."
-      : "Activating this skill requires a Polza connection under Model → External connections.");
+  const editing = !searchForm.hidden;
+  const busy = searchBusy || !!searchCheck;
+  polzaSearchCard.dataset.state = available === false ? "connection-required" : active ? "active" : "inactive";
+  polzaSearchState.textContent = t(available === false ? "Connection required" : active ? "Active" : "Inactive");
+  polzaSearchAction.disabled = busy || changingKey || savingPreferences || (editing ? !searchReceipt : !available);
+  polzaSearchAction.textContent = t(active && !editing ? "Disconnect" : "Connect");
+  polzaSearchAction.classList.toggle("primary", editing || !active);
+  searchConfigure.setAttribute("aria-expanded", String(editing));
+  searchConfigure.disabled = searchBusy;
+  searchRemove.hidden = !available;
+  for (const field of searchForm.querySelectorAll<HTMLInputElement|HTMLButtonElement>("input,button")) field.disabled = busy;
+}
+
+function setSearchEnabled(enabled:boolean) {
+  savedPolzaSearch = enabled;
+  remember("localStorage", polzaSearchKey, String(enabled));
+}
+
+function resetSearchCheck() {
+  searchReceipt = undefined;
+  searchStatus.textContent = "";
+  renderPolzaSearchSetting();
+}
+
+function closeSearchForm() {
+  searchCheck?.abort();
+  searchCheck = undefined;
+  searchForm.hidden = true;
+  searchForm.reset();
+  resetSearchCheck();
+}
+
+function searchDraft() {
+  return {modelId:searchModel.value, apiKey:searchKey.value, disableThinking:searchThinking.checked};
+}
+
+searchConfigure.onclick = () => {
+  if (!searchForm.hidden) return closeSearchForm();
+  searchForm.hidden = false;
+  void searchSettings("GET");
+};
+searchForm.oninput = resetSearchCheck;
+searchForm.onsubmit = async event => {
+  event.preventDefault();
+  if (searchBusy || searchCheck || searchForm.hidden) return;
+  const check = new AbortController();
+  searchCheck = check;
+  resetSearchCheck();
+  searchStatus.textContent = t("Running a test search…");
+  try {
+    const result = await api.checkSearch(searchDraft(), check.signal);
+    if (check.signal.aborted) return;
+    searchReceipt = result.receipt;
+    searchStatus.textContent = t("Model responded.");
+  } catch (error) {
+    if (check.signal.aborted) return;
+    const code = errorCode(error);
+    searchStatus.textContent = t(code === "search_check_failed" || code === "invalid_search_settings"
+      ? "Test search failed. Check the key and model support for search results with sources."
+      : "Connection request failed.");
+  } finally {
+    if (searchCheck === check) {
+      searchCheck = undefined;
+      renderPolzaSearchSetting();
+    }
+  }
+};
+
+async function searchSettings(method:"GET"|"PUT"|"DELETE") {
+  if (searchBusy || searchCheck || (method === "PUT" && !searchReceipt)) return;
+  searchBusy = true;
+  renderPolzaSearchSetting();
+  searchStatus.textContent = method === "PUT" ? t("Saving connection…") : "";
+  try {
+    const data = await api.search(method, method === "PUT" ? {...searchDraft(), receipt:searchReceipt} : undefined);
+    if (liveBootstrap) liveBootstrap.features.polzaWebSearch = !!data.modelId;
+    if (method === "GET") {
+      searchModel.value = data.modelId ?? "";
+      searchThinking.checked = !!data.disableThinking;
+    } else {
+      setSearchEnabled(method === "PUT");
+      closeSearchForm();
+    }
+  } catch (error) {
+    const expired = errorCode(error) === "connection_check_required";
+    if (expired) searchReceipt = undefined;
+    searchStatus.textContent = t(expired ? "Check the connection again before saving." : "Connection request failed.");
+  } finally {
+    searchBusy = false;
+    renderPolzaSearchSetting();
+    if (method === "GET") searchModel.focus();
   }
 }
+
+polzaSearchAction.onclick = () => {
+  if (polzaSearchAction.disabled) return;
+  if (!searchForm.hidden) return void searchSettings("PUT");
+  setSearchEnabled(!panelWebSearchEnabled());
+  renderPolzaSearchSetting();
+};
+searchRemove.onclick = () => {
+  if (confirm(t("Delete this connection?"))) void searchSettings("DELETE");
+};
 
 export function panelWebSearchEnabled() {
   return savedPolzaSearch && liveBootstrap?.features?.polzaWebSearch === true;
@@ -719,12 +818,6 @@ window.addEventListener("storage", (event) => {
   if (!keepPreview) applyTheme(savedTheme);
   refreshSettingsFooter();
 });
-polzaSearchAction.onclick = () => {
-  if (polzaSearchAction.disabled) return;
-  savedPolzaSearch = !savedPolzaSearch;
-  remember("localStorage", polzaSearchKey, String(savedPolzaSearch));
-  renderPolzaSearchSetting();
-};
 for (const event of ["input", "change"]) {
   settingsView.addEventListener(event, (e) => {
     if (!(e.target instanceof Element ? e.target.closest<HTMLElement>("[data-live-preferences], #workspace-model, #model-alias, [data-theme-picker]") : null)) return;

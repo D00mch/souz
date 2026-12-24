@@ -68,7 +68,11 @@ internal class AgentExecutionFinalizer(
                     eventSink.emitTerminal(persisted)
                     persisted
                 }
-            } else persistTurn(execution, executionOutcome, conversationKey, eventSink)
+            } else {
+                val model = executionOutcome.routedModel?.model ?: turnRequest.model
+                val snapshot = turnRequest.externalModel?.encryptedConnection?.takeIf { model == turnRequest.model }
+                persistTurn(execution, executionOutcome, conversationKey, eventSink, snapshot)
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -141,8 +145,10 @@ internal class AgentExecutionFinalizer(
         outcome: BackendConversationTurnOutcome,
         conversationKey: AgentConversationKey,
         eventSink: BackendAgentRuntimeEventSink,
+        encryptedConnection: String? = null,
     ): AgentExecution {
         val committed = executionRepository.commitTurn(
+            encryptedConnection = encryptedConnection,
             expected = execution,
             state = outcome.session.toState(conversationKey),
             usage = outcome.usage.toExecutionUsage(),

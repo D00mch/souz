@@ -540,6 +540,10 @@ class BackendCompositionE2eTest {
             "/v1/onboarding/complete" to setOf("post"),
             "/v1/me/settings" to setOf("get", "patch"),
             "/v1/me/settings/mcp/check" to setOf("post"),
+            "/v1/me/model-connections" to setOf("get", "post"),
+            "/v1/me/model-connections/check" to setOf("post"),
+            "/v1/me/model-connections/{connectionId}" to setOf("put", "delete"),
+            "/v1/me/model-connections/{connectionId}/check" to setOf("post"),
             "/v1/me/provider-keys" to setOf("get"),
             "/v1/me/provider-keys/{provider}" to setOf("put", "delete"),
             "/v1/chats" to setOf("get", "post"),
@@ -629,6 +633,18 @@ class BackendCompositionE2eTest {
             assertTrue(apiKey["writeOnly"].asBoolean())
             assertEquals(1, apiKey["minLength"].asInt())
             assertEquals("\\S", apiKey["pattern"].asText())
+
+            val addModel = document.operation(BackendHttpRoutes.MODEL_CONNECTIONS, "post")
+            val draft = document.resolveSchema(addModel.jsonRequestSchema())
+            assertEquals(setOf("baseUrl", "modelId", "apiKey"), draft.requiredNames().toSet())
+            assertTrue(draft["properties"]["apiKey"]["writeOnly"].asBoolean())
+            assertTrue(draft["properties"].has("receipt"))
+            val checkModel = document.operation("${BackendHttpRoutes.MODEL_CONNECTIONS}/check", "post")
+            assertTrue(document.resolveSchema(checkModel.jsonResponseSchema("200"))["properties"].has("receipt"))
+            val checkSaved = document.operation("${BackendHttpRoutes.MODEL_CONNECTION}/check", "post")
+            assertTrue(checkSaved["responses"].has("204"))
+            assertFalse(checkSaved["responses"].has("200"))
+            assertFalse(document.resolveSchema(addModel.jsonResponseSchema("200"))["properties"].has("apiKey"))
 
             val createMessage = document.operation(BackendHttpRoutes.CHAT_MESSAGES_PATTERN, "post")
             assertEquals("createChatMessage", createMessage["operationId"].asText())

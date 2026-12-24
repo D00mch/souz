@@ -267,6 +267,10 @@ internal object BackendOpenApiSchemas {
             .withStringEnum("interfaceLanguage", listOf("en", "ru"))
             .withMinimum("requestTimeoutMillis", 1_000.0, "Must be at least 1000 milliseconds.")
 
+    fun modelConnection(schema: JsonSchema): JsonSchema =
+        schema.copy(required = listOf("baseUrl", "modelId", "apiKey"))
+            .withNonBlankString("apiKey", "Provider API key.", writeOnly = true)
+
     fun providerKey(schema: JsonSchema): JsonSchema =
         schema
             .copy(required = listOf("apiKey"))

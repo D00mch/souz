@@ -24,6 +24,8 @@ internal fun ApplicationCall.requireJsonContentV1() {
 
 internal fun ApplicationCall.requireUserIdFromTrustedProxy(): String = requestIdentity().userId
 
+internal fun ApplicationCall.requireConnectionId(): UUID = requireUuidParameter("connectionId", "connectionId must be a UUID.")
+
 internal fun ApplicationCall.requireChatId(): UUID = requireUuidParameter("chatId", "chatId must be a UUID.")
 
 internal fun ApplicationCall.requireProvider(): LlmProvider {

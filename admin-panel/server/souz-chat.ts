@@ -1,9 +1,9 @@
 import type { ChatEvent, Tester } from "../shared/panel.ts";
-import { activeStandConnections } from "./stand-connections.ts";
+import { searchAvailable } from "./search-settings.ts";
 import { RequestError } from "./http.ts";
 import { frameSchema, toolCall, type Ack, type Command, type ToolResult } from "./protocol.ts";
 import { randomUUID } from "node:crypto";
-import { polzaSearchAvailable, searchWithPolza, webSearchTool } from "./web-search.ts";
+import { searchWithPolza, webSearchTool } from "./web-search.ts";
 import { demoTrainTool, runDemoTrainTool } from "./demo-trains.ts";
 
 const clientType = "backend";
@@ -191,11 +191,10 @@ export function souzChats(backend:string, verifyOwner:(owner:Owner, id:string)=>
           payload:{...summary, query:name === webSearchTool.name && typeof args?.query === "string" ? args.query : undefined, deadlineAt}});
         let result:ToolResult;
         const webSearchAllowed = chat.searchThread === frame.threadId;
-        if (name === webSearchTool.name && webSearchAllowed) result = await searchWithPolza(args?.query, call.controller.signal);
+        if (name === webSearchTool.name && webSearchAllowed) result = await searchWithPolza(tester.id, args?.query, call.controller.signal);
         else if (name === demoTrainTool.name) result = runDemoTrainTool(args);
         else if (name === "orion.tools.list") {
-          const available = webSearchAllowed && await activeStandConnections()
-            .then(({items}) => polzaSearchAvailable(items)).catch(() => false);
+          const available = webSearchAllowed && await searchAvailable(tester.id);
           const tools = available ? [webSearchTool] : [];
           result = {status:"succeeded", result:{tools}};
         }
