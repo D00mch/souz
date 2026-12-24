@@ -7,21 +7,23 @@ import io.ktor.client.request.post
 import io.ktor.http.HttpStatusCode
 import java.net.InetSocketAddress
 import java.time.Instant
-import java.util.concurrent.CopyOnWriteArrayList
 import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+import ru.souz.backend.attachments.AttachmentClock
 import ru.souz.backend.client.AtlasToolCatalogConfig
 import ru.souz.backend.client.ClientRestIntegration
 import ru.souz.backend.client.ClientRestTransportConfig
-import ru.souz.backend.client.atlasSkillResult
-import ru.souz.backend.client.atlasSnapshot
-import ru.souz.backend.client.replyAtlas
 import ru.souz.backend.config.BackendFeatureFlags
 import ru.souz.jobs.CreateJobRequest
 import ru.souz.jobs.JobSchedule
@@ -155,16 +157,31 @@ class BackendClientRestE2eTest {
     }
 
     @Test
-    fun `a REST skill uses the pinned Atlas adapter and rechecks access before dispatch`() {
+    fun `a REST skill enforces Atlas response limits and rechecks access before dispatch`() {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         val origin = "http://127.0.0.1:${server.address.port}"
+        val version = UUID.randomUUID()
         val calls = CopyOnWriteArrayList<String>()
-        val snapshot = atlasSnapshot(origin)
+        val clock = AttachmentClock(Instant.now())
+        val releaseBody = CountDownLatch(1)
+        val limit = 4 * 1024 * 1024
+        val snapshot = """
+            {"generation":1,"record":{"registry":{"id":"speaker","format":"app-catalog.project","revision":"1"},
+             "content":{"applications":[{"appVersions":[{"app_version_id":"$version","backend":{"executor_type":"orion_http",
+              "config":{"app_info":{},"adapters":{"clock":{"http":{"endpoint":"$origin/time","timeout":"30s"}}}}}}]}],
+             "speaker":{"functions":[{"registry":{"format":"gigachat.signature","speaker":{"route":{"skill":"clock"}}},
+              "app_version_id":"$version","content":{"name":"get_time","description":"Clock","parameters":{"type":"object"}}}]}}}}
+        """.trimIndent()
+        val stopped = """{"generation":2,"stopped":true}"""
+        val catalogues = listOf(snapshot.padEnd(limit), stopped.padEnd(limit + 1), snapshot).iterator()
+        val grants = listOf(snapshot.padEnd(64 * 1024), stopped, snapshot.padEnd(64 * 1024 + 1), snapshot).iterator()
         server.createContext("/v1/environments/ift/apps/speaker") { exchange ->
             val access = exchange.requestURI.query == "access_only=true"
             check(exchange.requestHeaders.getFirst("Authorization") == "Bearer test-atlas")
             calls.add(if (access) "access" else "snapshot")
-            exchange.replyAtlas(if (access && "call" in calls) """{"generation":2,"stopped":true}""" else snapshot)
+            val data = if (access) grants.next() else catalogues.next()
+            exchange.sendResponseHeaders(200, data.length.toLong())
+            exchange.responseBody.use { it.write(data.encodeToByteArray()) }
         }
         server.createContext("/time") { exchange ->
             check(exchange.requestHeaders.getFirst("Authorization") == null)
@@ -172,22 +189,44 @@ class BackendClientRestE2eTest {
             check(request["messageName"].asText() == "MESSAGE_TO_SKILL")
             check(request.at("/payload/function_call/name").asText() == "get_time")
             check(request.at("/payload/device/deviceId").asText() == "device")
+            val overflow = "call" in calls
             calls.add("call")
-            exchange.replyAtlas(atlasSkillResult(request))
+            val body = """{"messageName":"DATA_FOR_GIGACHAT","messageId":${request["messageId"]},
+                "sessionId":${request["sessionId"]},"uuid":${request["uuid"]},
+                "payload":{"function_result":{"name":"get_time","content":"15:30"}}}""".padEnd(limit).encodeToByteArray()
+            exchange.sendResponseHeaders(200, 0)
+            exchange.responseBody.use { out ->
+                out.write(body)
+                if (overflow) {
+                    out.write(' '.code)
+                    out.flush()
+                    releaseBody.await()
+                }
+            }
         }
         server.start()
         try {
             val config = ClientRestTransportConfig(mapOf("test" to ClientRestIntegration(REST_TEST_PROXY_TOKEN, atlasProject = "speaker")),
                 atlas = AtlasToolCatalogConfig(origin, "ift", "test-atlas"))
-            backendE2eTest("rest_atlas", configureApp = { it.copy(clientRest = config) }) {
+            backendE2eTest("rest_atlas", clock = clock, configureApp = { it.copy(clientRest = config) }) {
                 llm.requestSkill("get_time", emptyMap())
-                repeat(2) { backend.awaitExecution(submit(UUID.randomUUID(), "time")) }
-                assertEquals(listOf("snapshot", "access", "call", "access"), calls)
-                val results = llm.requests.flatMap { it.messages }.filter { it.name == "RunSkillCommand" }
-                assertTrue(results.any { "15:30" in it.content })
-                assertTrue(results.any { "tool_unavailable" in it.content })
+                suspend fun turn(expected: String, vararg requests: String) {
+                    val start = calls.size
+                    backend.awaitExecution(submit(UUID.randomUUID(), "time"))
+                    assertEquals(requests.toList(), calls.drop(start))
+                    assertContains(llm.requests.last().messages.last { it.name == "RunSkillCommand" }.content, expected)
+                }
+
+                turn("15:30", "snapshot", "access", "call")
+                turn("tool_unavailable", "access")
+                clock.now = clock.now.plusSeconds(30)
+                turn("client_tool_failed", "snapshot", "access") // Stale route survives, oversized access blocks dispatch.
+                clock.now = clock.now.plusSeconds(2)
+                // The chunked overflow must fail before EOF and the skill's 30-second timeout.
+                withTimeout(10.seconds) { turn("client_tool_failed", "snapshot", "access", "call") }
             }
         } finally {
+            releaseBody.countDown()
             server.stop(0)
         }
     }

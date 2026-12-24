@@ -7,6 +7,7 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.time.Clock
 import java.time.Duration
 import java.security.MessageDigest
 import java.util.UUID
@@ -99,10 +100,11 @@ internal class ClientRestTransport(
     private val config: ClientRestTransportConfig,
     private val delivery: PostgresClientDelivery,
     private val registry: ClientThreadRuntimeRegistry,
+    clock: Clock,
 ) : AutoCloseable {
     val enabled: Boolean get() = config.integrations.isNotEmpty()
     private val http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(2)).build()
-    private val atlas = config.atlas?.let { AtlasToolCatalog(it, http) }
+    private val atlas = config.atlas?.let { AtlasToolCatalog(it, http, clock::instant) }
     private val webhookClients = config.integrations.filterValues { it.webhookUrl != null }
     private val progress = Channel<AgentLiveEvent>(64)
     private val logger = LoggerFactory.getLogger(ClientRestTransport::class.java)

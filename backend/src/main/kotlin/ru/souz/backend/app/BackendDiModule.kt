@@ -283,7 +283,7 @@ fun backendDiModule(
     }
     bindSingleton { AgentEventBus(instance()) }
     bindSingleton { PostgresClientDelivery(instance<HikariDataSource>()) }
-    bindSingleton { ClientRestTransport(appConfig.clientRest, instance(), instance()) }
+    bindSingleton { ClientRestTransport(appConfig.clientRest, instance(), instance(), instance()) }
     bindSingleton {
         appConfig.clientRest.ownerOrigin?.let { ClientThreadRuntimeRegistry("$it#${UUID.randomUUID()}") }
             ?: ClientThreadRuntimeRegistry()

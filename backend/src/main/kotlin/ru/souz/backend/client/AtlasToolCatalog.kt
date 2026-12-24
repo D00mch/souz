@@ -48,7 +48,7 @@ class AtlasToolCatalogConfig(val url: String, val environment: String, internal 
 internal class AtlasToolCatalog(
     private val config: AtlasToolCatalogConfig,
     private val http: HttpClient,
-    private val now: () -> Instant = Instant::now,
+    private val now: () -> Instant,
 ) {
     private class Entry {
         val lock = Mutex()
