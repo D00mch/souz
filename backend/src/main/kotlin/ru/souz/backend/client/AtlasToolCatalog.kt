@@ -10,6 +10,7 @@ import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.toKotlinDuration
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -93,7 +94,7 @@ internal class AtlasToolCatalog(
 
     private suspend fun requestJson(request: HttpRequest, limit: Int): JsonNode? {
         // The JDK request timeout ends at the headers when streaming a response.
-        val (status, bytes) = withTimeoutOrNull(request.timeout().orElseThrow().toMillis()) {
+        val (status, bytes) = withTimeoutOrNull(request.timeout().orElseThrow().toKotlinDuration()) {
             try {
                 runInterruptible(Dispatchers.IO) {
                     val reply = http.send(request, HttpResponse.BodyHandlers.ofInputStream())
