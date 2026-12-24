@@ -134,4 +134,6 @@ The backend reads `GET /v1/environments/{environment}/apps/{project}` with the A
 
 The catalogue is cached per project for 30 seconds. A transient refresh failure retains the previous snapshot and allows another refresh after two seconds. Each invocation checks `?access_only=true` and the pinned revocation floor before sending `MESSAGE_TO_SKILL` to the configured endpoint. The adapter verifies the identifiers in `DATA_FOR_GIGACHAT` and reads `payload.function_result.content`. Only Atlas requests carry the Atlas token.
 
+The backend accepts up to 4 MiB per catalogue or skill response and 64 KiB per access check. It stops reading oversized responses before parsing JSON and skips HTTP error bodies. An oversized catalogue counts as a transient refresh failure. A failed access check prevents dispatch.
+
 The direct adapter supports `orion_http` routes with a configured HTTP endpoint and no additional credential. Local handlers and gateway-specific routes require their own executors. The REST client exposes no tool proxy. WebSocket discovery and separately configured MCP servers keep their existing paths.
