@@ -127,13 +127,12 @@ async function api(request:IncomingMessage, url:URL, signal:AbortSignal) {
   if (match) {
     const [, id, check] = match;
     if (method === "GET" && !id) return listConnections();
-    if (method === "POST" && (!id || check) || (method === "PUT" || method === "DELETE") && id && !check) {
-      const body = method === "DELETE" || check ? undefined : await requestJson(request);
-      if (body && !connectionReceipt.safeParse(body).success) throw new RequestError(400, "connection_check_required");
-      await souz(tester, connections + (id ? "/" + id : "") + (check ?? ""), method, body, 30_000, signal);
-      return {};
-    }
-    throw new RequestError(405, "method_not_allowed");
+    const allowedMethods = id && !check ? ["PUT", "DELETE"] : ["POST"];
+    if (!allowedMethods.includes(method)) throw new RequestError(405, "method_not_allowed");
+    const body = method === "DELETE" || check ? undefined : await requestJson(request);
+    if (body && !connectionReceipt.safeParse(body).success) throw new RequestError(400, "connection_check_required");
+    await souz(tester, connections + (id ? "/" + id : "") + (check ?? ""), method, body, 30_000, signal);
+    return {};
   }
   if (method === "GET" && pathname === "/api/bootstrap") {
     const [data, {items}, polzaWebSearch] = await Promise.all([
