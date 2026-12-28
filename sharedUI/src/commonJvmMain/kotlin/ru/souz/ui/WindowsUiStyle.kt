@@ -59,6 +59,7 @@ internal fun windowsSouzColors(dark: Boolean, scheme: ColorScheme): SouzColors {
             switchTrack = scheme.surfaceVariant,
             checkedSwitchTrack = scheme.primary,
             switchThumb = scheme.onPrimary,
+            uncheckedSwitchForeground = scheme.onSurface,
             segmentContainer = scheme.surfaceVariant,
             selectedSegmentBackground = scheme.primaryContainer,
             selectedSegmentContent = scheme.onPrimaryContainer,
