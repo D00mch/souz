@@ -1,6 +1,10 @@
 # Calendar and Notes
 
-Data access must not open native app windows or move keyboard focus. Tool construction and DI registration perform no Calendar or Notes IO. Opening the default-calendar dropdown in Settings emits `FetchCalendars`; `SettingsViewModel` invokes the desktop `CalendarListProvider`, which runs `CalendarAppleScriptCommands.listCalendarsCommand`. Calendar create/delete/list tools execute native work only when invoked. Desktop indexing calls `DesktopDataExtractor.notes` on macOS and skips stopped Notes. Windows Sticky Notes are queried separately through Microsoft Graph.
+Tool construction and DI registration perform no Calendar or Notes IO. Opening the default-calendar dropdown in Settings emits `FetchCalendars`. The `SettingsViewModel` calls the desktop `CalendarListProvider` on demand. On Windows, `OutlookCalendar.names` lists calendars through Microsoft Graph. [Microsoft account integration](windows-microsoft-integration.md) covers Outlook and synchronized Sticky Notes.
+
+## macOS
+
+The calendar provider runs `CalendarAppleScriptCommands.listCalendarsCommand`. Calendar create/delete/list tools execute native work only when invoked. Data access must not open native app windows or move keyboard focus. Desktop indexing calls `DesktopDataExtractor.notes` and skips stopped Notes.
 
 Sending data events to a stopped scriptable application can invoke its normal startup behavior. Calendar data scripts and Notes create/list/search/delete scripts send `launch` before data events. Apple's [launch contract](https://developer.apple.com/library/archive/documentation/AppleScript/Conceptual/AppleScriptLangGuide/reference/ASLR_cmds.html) skips the normal `run` handler and is inert for a running app. A background app process may exist; data operations must not activate, reopen, show, or hide native windows. Notes creation is a data operation. `OpenNote` deliberately uses `activate` and `show`; the general `Open` tool sends registered bundle identifiers and `.app` paths to Launch Services for explicit app opening. `Open` checks dotted names against the Launch Services application registry without launching an app; unregistered names such as `Project v2.0` retain folder lookup. Registered application launch failures remain errors.
 

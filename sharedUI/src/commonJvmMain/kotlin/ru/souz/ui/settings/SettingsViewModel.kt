@@ -1055,7 +1055,7 @@ class SettingsViewModel(
         }
     }
 
-    private fun fetchCalendars() = viewModelScope.launch(Dispatchers.IO) {
+    private fun fetchCalendars() = viewModelScope.launch(settingsDispatcher) {
         if (currentState.isLoadingCalendars) return@launch
         setState { copy(isLoadingCalendars = true) }
 
@@ -1068,13 +1068,8 @@ class SettingsViewModel(
         } catch (error: Exception) {
             l.error("Error fetching calendars", error)
             val status = microsoftAccountHost?.status()
-            setState {
-                copy(
-                    availableCalendars = emptyList(),
-                    microsoftAccount = status,
-                    microsoftAccountError = if (status == null) null else error.message,
-                )
-            }
+            setState { copy(availableCalendars = emptyList(), microsoftAccount = status) }
+            if (status != null) error.message?.let { send(SettingsEffect.ShowSnackbar(it)) }
         } finally {
             setState { copy(isLoadingCalendars = false) }
         }

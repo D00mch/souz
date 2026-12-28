@@ -69,6 +69,8 @@ import ru.souz.ui.host.ExternalLinkOpener
 import ru.souz.ui.host.InMemorySettingsHostPreferences
 import ru.souz.ui.host.LocalModelUiHost
 import ru.souz.ui.host.LocalCacheCleaner
+import ru.souz.ui.host.MicrosoftAccountHost
+import ru.souz.ui.host.MicrosoftAccountStatus
 import ru.souz.ui.host.NoopPrivacyPolicyOpener
 import ru.souz.ui.host.NoopSupportLogService
 import ru.souz.ui.host.PrivacyPolicyOpener
@@ -691,6 +693,31 @@ class SettingsViewModelTest {
         coVerify(exactly = 1) { localHost.cancelDownload(any(), true, any(), any()) }
         coVerify(exactly = 0) { fixture.agentFacade.setActiveAgent(any()) }
         verify(exactly = 0) { fixture.agentFacade.setModel(model) }
+    }
+
+    @Test
+    fun `Outlook calendar failure is transient and a retry loads calendars`() = runTest(dispatcher) {
+        val account = mockk<MicrosoftAccountHost>()
+        coEvery { account.status() } returns MicrosoftAccountStatus.Connected
+        var attempts = 0
+        val di = DI {
+            bindSingleton<TelegramSettingsHost> { ru.souz.ui.host.NoopTelegramSettingsHost }
+            bindSingleton<SettingsHostPreferences> { InMemorySettingsHostPreferences() }
+            bindSingleton<MicrosoftAccountHost> { account }
+            bindSingleton<CalendarListProvider> {
+                { if (++attempts == 1) error("Calendar offline") else listOf("Work") }
+            }
+        }
+        val viewModel = trackViewModel(SettingsViewModel(di, settingsDispatcher = dispatcher))
+        val effects = mutableListOf<SettingsEffect>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.effects.toList(effects) }
+        viewModel.handleEvent(SettingsEvent.FetchCalendars)
+        runCurrent()
+        assertEquals(listOf<SettingsEffect>(SettingsEffect.ShowSnackbar("Calendar offline")), effects)
+        viewModel.handleEvent(SettingsEvent.FetchCalendars)
+        runCurrent()
+        assertEquals(listOf("Work"), viewModel.uiState.value.availableCalendars)
+        assertNull(viewModel.uiState.value.microsoftAccountError)
     }
 
     private fun cacheCleanupViewModel(cleaner: LocalCacheCleaner) = trackViewModel(SettingsViewModel(
