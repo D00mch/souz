@@ -17,6 +17,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.util.concurrent.TimeUnit
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 internal class WindowsWhisperSpeechProvider(
     private val models: LocalModelStore,
@@ -35,7 +37,7 @@ internal class WindowsWhisperSpeechProvider(
 
     override fun isInstalled(): Boolean {
         val path = models.modelPath(WindowsWhisperModel)
-        return !invalidModel && Files.isRegularFile(path) && runCatching { Files.size(path) == modelBytes }.getOrDefault(false)
+        return !invalidModel && Files.isRegularFile(path) && runCatching { Files.size(path) == MODEL_BYTES }.getOrDefault(false)
     }
 
     override suspend fun install() = requests.withLock {
@@ -45,13 +47,12 @@ internal class WindowsWhisperSpeechProvider(
             models.download(WindowsWhisperModel)
             invalidModel = false
         }
-        Unit
     }
 
     override suspend fun recognize(audio: ByteArray): String = requests.withLock {
         withContext(Dispatchers.IO) {
             check(isInstalled()) { "Install the offline speech model in Settings → Models." }
-            require(audio.size <= maxAudioBytes) { "Offline speech recognition supports up to 45 seconds per request." }
+            require(audio.size <= MAX_AUDIO_BYTES) { "Offline speech recognition supports up to 45 seconds per request." }
             if (audio.isEmpty()) return@withContext ""
             val model = models.modelPath(WindowsWhisperModel)
             if (!matchesModel(model)) {
@@ -90,12 +91,12 @@ internal class WindowsWhisperSpeechProvider(
                 break
             } catch (locked: FileSystemException) {
                 if (attempt == 4) throw locked
-                delay(25L shl attempt)
+                delay((25L shl attempt).milliseconds)
             }
         }
     }
 
-    private suspend fun runWhisper(command: List<String>, workingDirectory: Path) {
+    private suspend fun runWhisper(command: List<String>, workingDirectory: Path) = withContext(Dispatchers.IO) {
         val process = ProcessBuilder(command)
             .directory(workingDirectory.toFile())
             .redirectOutput(ProcessBuilder.Redirect.DISCARD)
@@ -103,7 +104,7 @@ internal class WindowsWhisperSpeechProvider(
             .start()
         try {
             process.outputStream.close()
-            val completed = withTimeoutOrNull(120_000) { process.onExit().await() }
+            val completed = withTimeoutOrNull(120.seconds) { process.onExit().await() }
                 ?: error("Offline speech recognition timed out.")
             check(completed.exitValue() == 0) { "The offline speech engine failed (exit ${completed.exitValue()})." }
         } finally {
@@ -116,7 +117,7 @@ internal class WindowsWhisperSpeechProvider(
         }
     }
 
-    private fun bundledExecutable() = requireNotNull(javaClass.getResourceAsStream(resource)) {
+    private fun bundledExecutable() = requireNotNull(javaClass.getResourceAsStream(EXECUTABLE_RESOURCE)) {
         "The offline speech engine is missing from this Windows build."
     }
 
@@ -148,15 +149,15 @@ internal class WindowsWhisperSpeechProvider(
         LocalModelStore.sha256(Files.newInputStream(path)) == WindowsWhisperModel.sha256
 
     companion object {
-        private const val resource = "/speech/windows-x64/whisper-cli.exe"
-        private const val modelBytes = 59_707_625L
-        private const val maxAudioBytes = 45 * 16_000 * 2 + 44
+        private const val EXECUTABLE_RESOURCE = "/speech/windows-x64/whisper-cli.exe"
+        private const val MODEL_BYTES = 59_707_625L
+        private const val MAX_AUDIO_BYTES = 45 * 16_000 * 2 + 44
 
         fun isSupported(): Boolean {
             val architecture = System.getProperty("os.arch")
             return System.getProperty("os.name").startsWith("Windows", ignoreCase = true) &&
                 (architecture.equals("amd64", ignoreCase = true) || architecture.equals("x86_64", ignoreCase = true)) &&
-                WindowsWhisperSpeechProvider::class.java.getResource(resource) != null
+                WindowsWhisperSpeechProvider::class.java.getResource(EXECUTABLE_RESOURCE) != null
         }
     }
 }
