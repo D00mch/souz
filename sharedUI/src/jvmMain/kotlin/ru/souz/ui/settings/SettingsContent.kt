@@ -157,13 +157,16 @@ private fun SettingsCheckbox(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
+    val colors = MaterialTheme.souzColors.settings
+    val uncheckedForeground = if (checked) null else colors.uncheckedSwitchForeground
+    val shape = RoundedCornerShape(10.dp)
     val thumbOffset by animateDpAsState(
         targetValue = if (checked) 18.dp else 2.dp,
         animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
         label = "settingsSwitchThumbOffset"
     )
     val backgroundColor by animateColorAsState(
-        targetValue = if (checked) MaterialTheme.souzColors.settings.checkedSwitchTrack else MaterialTheme.souzColors.settings.switchTrack,
+        targetValue = if (checked) colors.checkedSwitchTrack else colors.switchTrack,
         animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
         label = "settingsSwitchBackground"
     )
@@ -172,8 +175,9 @@ private fun SettingsCheckbox(
         modifier = Modifier
             .width(36.dp)
             .height(20.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(shape)
             .background(backgroundColor)
+            .then(if (uncheckedForeground != null) Modifier.border(1.dp, uncheckedForeground, shape) else Modifier)
             .clickable { onCheckedChange(!checked) }
     ) {
         Box(
@@ -181,7 +185,7 @@ private fun SettingsCheckbox(
                 .offset(x = thumbOffset, y = 2.dp)
                 .size(16.dp)
                 .clip(CircleShape)
-                .background(MaterialTheme.souzColors.settings.switchThumb)
+                .background(uncheckedForeground ?: colors.switchThumb)
         )
     }
 }

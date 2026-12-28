@@ -12,6 +12,18 @@ import kotlin.test.assertTrue
 class AppThemeTest {
 
     @Test
+    fun `Windows switches stay visible when selected text matches the window background`() {
+        val scheme = windowsColorScheme(true).copy(
+            background = Color.Black, surfaceVariant = Color.Black, onSurface = Color.White,
+            primary = Color.Yellow, onPrimary = Color.Black,
+        )
+        val colors = windowsSouzColors(true, scheme).settings
+        val unchecked = colors.uncheckedSwitchForeground ?: colors.switchThumb
+        assertTrue(contrast(unchecked, colors.switchTrack, scheme.background) >= 3f)
+        assertTrue(contrast(colors.switchThumb, colors.checkedSwitchTrack, scheme.background) >= 3f)
+    }
+
+    @Test
     fun `Windows main surfaces are opaque and navigation remains readable`() {
         for (dark in listOf(false, true)) {
             val scheme = windowsColorScheme(dark)
