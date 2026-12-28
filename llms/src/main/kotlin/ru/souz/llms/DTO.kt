@@ -149,6 +149,7 @@ enum class VoiceRecognitionProvider {
     AI_TUNNEL,
     OPENAI,
     LOCAL_MACOS,
+    LOCAL_WINDOWS,
 }
 
 enum class LLMModel(
@@ -242,6 +243,7 @@ enum class VoiceRecognitionModel(
     OpenAIGptTranscribe("OpenAI: gpt-transcribe", "gpt-transcribe", VoiceRecognitionProvider.OPENAI),
     OpenAIWhisper1("OpenAI: whisper-1", "whisper-1", VoiceRecognitionProvider.OPENAI),
     LocalMacOsStt("Local MacOS STT", "local-macos-stt", VoiceRecognitionProvider.LOCAL_MACOS),
+    LocalWindowsWhisper("Whisper Base (offline)", "local-windows-whisper", VoiceRecognitionProvider.LOCAL_WINDOWS),
 }
 
 fun findVoiceRecognitionModel(value: String): VoiceRecognitionModel? {

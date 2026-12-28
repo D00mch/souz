@@ -1,15 +1,19 @@
 package ru.souz.ui.main.usecases
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.consumeAsFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -67,15 +71,21 @@ class VoiceInputUseCase(
         }
 
         val hotkeyRegistration = if (nativeHookRegistered) {
+            // A new press must not overwrite the release of an in-progress recording.
+            val holds = MutableStateFlow<CompletableDeferred<Unit>?>(null)
+            launch {
+                holds.filterNotNull().collect { release ->
+                    if (release.isCompleted) return@collect
+                    startRecordingInternal(scope, voiceInputStartBlocker)
+                    release.await()
+                    stopRecording()?.let { input ->
+                        scope.launch { onRecognizedInput(input) }
+                    }
+                }
+            }
             permissionPromptService.registerVoiceInputHotkey(
                 onPressed = { pressed ->
-                    l.info(if (pressed) "onStart" else "onStop")
-                    scope.launch {
-                        when {
-                            pressed -> startRecordingInternal(scope, voiceInputStartBlocker)
-                            else -> stopRecording()?.let { onRecognizedInput(it) }
-                        }
-                    }
+                    if (pressed) holds.value = CompletableDeferred() else holds.value?.complete(Unit)
                 },
                 onDoubleClick = {
                     scope.launch {
@@ -93,6 +103,14 @@ class VoiceInputUseCase(
             if (nativeHookRegistered) {
                 hotkeyRegistration?.invoke()
                 permissionsUseCase.unregisterNativeHook()
+            }
+            withContext(NonCancellable + ioDispatcher) {
+                captureMutex.withLock {
+                    if (pendingCaptureRoute != null) {
+                        pendingCaptureRoute = null
+                        audioRecorder.stop()
+                    }
+                }
             }
         }
     }

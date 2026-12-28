@@ -39,29 +39,24 @@ class ToolFindFolders(
         )
     )
 
-    override fun invoke(input: Input, meta: ToolInvocationMeta): String {
-        val needle = input.name.trim().lowercase()
-        if (needle.isBlank()) {
-            throw BadInputException("name must not be empty")
-        }
-
-        val home = filesToolUtil.resolveSafeExistingDirectory("~", meta)
-        val paths = filesToolUtil.listDescendants(home, includeHidden = false, meta = meta)
-            .asSequence()
-            .filter { it.isDirectory && it.name.lowercase().contains(needle) }
-            .map { it.path }
-            .toList()
-
-        val sorted = paths.sortedWith(
-            compareBy<String> { java.io.File(it).name.equals(input.name, ignoreCase = true).not() }
-                .thenBy { it.length }
-        )
-        return restJsonMapper.writeValueAsString(sorted.take(MAX_RESULTS))
-    }
-
-    private companion object {
-        const val MAX_RESULTS = 50
-    }
+    override fun invoke(input: Input, meta: ToolInvocationMeta): String =
+        restJsonMapper.writeValueAsString(filesToolUtil.findFolderPaths(input.name, meta))
 
     override suspend fun suspendInvoke(input: Input, meta: ToolInvocationMeta): String = invoke(input, meta)
+}
+
+private const val MAX_RESULTS = 50
+
+fun FilesToolUtil.findFolderPaths(name: String, meta: ToolInvocationMeta): List<String> {
+    val needle = name.trim().lowercase()
+    if (needle.isBlank()) throw BadInputException("name must not be empty")
+
+    val home = resolveSafeExistingDirectory("~", meta)
+    return listDescendants(home, includeHidden = false, meta = meta)
+        .asSequence()
+        .filter { it.isDirectory && it.name.lowercase().contains(needle) }
+        .map { it.path }
+        .sortedWith(compareBy<String> { !java.io.File(it).name.equals(name, ignoreCase = true) }.thenBy { it.length })
+        .take(MAX_RESULTS)
+        .toList()
 }

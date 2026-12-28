@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -66,6 +67,7 @@ import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 import ru.souz.ui.souzAssets
+import ru.souz.ui.LocalWindowsSurface
 import souz.sharedui.generated.resources.Res
 import souz.sharedui.generated.resources.*
 
@@ -303,6 +305,9 @@ private fun QuickActionCard(
     val iconSize = if (isLowDpi) QuickActionIconSizeLowDpi else QuickActionIconSize
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
+    val isFocused by interactionSource.collectIsFocusedAsState()
+    val windowsStyle = LocalWindowsSurface.current
+    val shape = RoundedCornerShape(if (windowsStyle) 8.dp else 16.dp)
 
     LaunchedEffect(item.id) {
         delay(300L + index * 50L)
@@ -320,16 +325,20 @@ private fun QuickActionCard(
         label = "quick_action_card_offset_${item.id}",
     )
     val cardBackground by animateColorAsState(
-        targetValue = MaterialTheme.colorScheme.onSurface.copy(
-            alpha = if (isHovered) 0.10f else 0.05f,
-        ),
+        targetValue = if (windowsStyle) {
+            if (isHovered) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface
+        } else {
+            MaterialTheme.colorScheme.onSurface.copy(alpha = if (isHovered) 0.10f else 0.05f)
+        },
         animationSpec = tween(durationMillis = 300, easing = WelcomeCardEasing),
         label = "quick_action_card_bg_${item.id}",
     )
     val cardBorder by animateColorAsState(
-        targetValue = MaterialTheme.colorScheme.onSurface.copy(
-            alpha = if (isHovered) 0.12f else 0.06f,
-        ),
+        targetValue = if (windowsStyle) {
+            if (isFocused) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant
+        } else {
+            MaterialTheme.colorScheme.onSurface.copy(alpha = if (isHovered) 0.12f else 0.06f)
+        },
         animationSpec = tween(durationMillis = 300, easing = WelcomeCardEasing),
         label = "quick_action_card_border_${item.id}",
     )
@@ -347,9 +356,9 @@ private fun QuickActionCard(
                 alpha = revealAlpha
                 translationY = with(density) { offsetY.toPx() }
             }
-            .clip(RoundedCornerShape(16.dp))
+            .clip(shape)
             .background(cardBackground)
-            .border(1.dp, cardBorder, RoundedCornerShape(16.dp))
+            .border(if (windowsStyle && isFocused) 2.dp else 1.dp, cardBorder, shape)
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(
                 interactionSource = interactionSource,

@@ -128,7 +128,8 @@ class PermissionsUseCase(
         val displayText = if (permissionPromptService.isSandboxed) {
             getString(Res.string.onboarding_display_text_sandbox)
         } else {
-            getString(Res.string.onboarding_display_text)
+            val shortcut = permissionPromptService.voiceInputShortcutLabel ?: getString(Res.string.voice_shortcut_option)
+            getString(Res.string.onboarding_display_text, shortcut)
         }
         emitState(refreshChatSearch = true) {
             copy(
@@ -155,7 +156,9 @@ class PermissionsUseCase(
             l.info("Skipping global hotkey registration in headless environment")
             return false
         }
-        permissionPromptService.requestInputMonitoringAccessPromptIfNeeded()
+        if (permissionPromptService.supportsInputMonitoringPermission) {
+            permissionPromptService.requestInputMonitoringAccessPromptIfNeeded()
+        }
         return permissionPromptService.registerNativeHook()
     }
 
@@ -172,6 +175,8 @@ class PermissionsUseCase(
             }
             return
         }
+
+        if (!permissionPromptService.supportsInputMonitoringPermission) return
 
         permissionWatcherJob = scope.launch {
             val startAt = onboardingSpeechStartedAt

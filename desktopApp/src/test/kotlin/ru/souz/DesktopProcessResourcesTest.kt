@@ -1,5 +1,6 @@
 package ru.souz
 
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -16,6 +17,7 @@ import ru.souz.llms.http.ProviderHttpClients
 import ru.souz.llms.local.LocalLlamaRuntime
 import ru.souz.service.mcp.McpClientManager
 import ru.souz.service.telegram.TelegramBotController
+import ru.souz.service.telegram.TelegramService
 
 class DesktopProcessResourcesTest {
     @Test
@@ -26,18 +28,21 @@ class DesktopProcessResourcesTest {
         }
         val localLlamaRuntime = mockk<LocalLlamaRuntime>()
         val mcpClientManager = mockk<McpClientManager>()
+        val telegramService = mockk<TelegramService>()
         val telegramBotController = mockk<TelegramBotController>()
         val providerHttpClients = mockk<ProviderHttpClients>()
         val gigaHttpClientResource = mockk<GigaHttpClientResource>()
         every { localLlamaRuntime.close() } answers { order += "local-runtime" }
         every { mcpClientManager.close() } answers { order += "mcp" }
-        every { telegramBotController.close() } answers { order += "telegram" }
+        every { telegramBotController.close() } answers { order += "bot" }
+        coEvery { telegramService.shutdown() } answers { order += "telegram" }
         every { providerHttpClients.close() } answers { order += "provider-http" }
         every { gigaHttpClientResource.close() } answers { order += "giga-http" }
         val resources = DesktopProcessResources(
             applicationScope = CoroutineScope(applicationJob + Dispatchers.Default),
             localLlamaRuntime = localLlamaRuntime,
             mcpClientManager = mcpClientManager,
+            telegramService = telegramService,
             telegramBotController = telegramBotController,
             providerHttpClients = providerHttpClients,
             gigaHttpClientResource = gigaHttpClientResource,
@@ -49,7 +54,7 @@ class DesktopProcessResourcesTest {
 
         assertFalse(applicationJob.isActive)
         assertEquals(
-            listOf("application-work", "local-runtime", "mcp", "telegram", "provider-http", "giga-http", "observer"),
+            listOf("application-work", "local-runtime", "mcp", "bot", "telegram", "provider-http", "giga-http", "observer"),
             order,
         )
         verify(exactly = 1) { localLlamaRuntime.close() }
@@ -73,6 +78,7 @@ class DesktopProcessResourcesTest {
             applicationScope = CoroutineScope(Job() + Dispatchers.Default),
             localLlamaRuntime = localLlamaRuntime,
             mcpClientManager = mcpClientManager,
+            telegramService = mockk(relaxed = true),
             providerHttpClients = providerHttpClients,
             gigaHttpClientResource = gigaHttpClientResource,
         )

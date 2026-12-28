@@ -6,16 +6,19 @@ import ru.souz.ui.common.PathMetadataProvider
 import ru.souz.ui.main.FinderPathItem
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
+import java.nio.file.InvalidPathException
 
 class FinderPathExtractor(
     private val filesToolUtil: FilesToolUtil,
     private val pathMetadataProvider: PathMetadataProvider = FileSystemPathMetadataProvider(),
 ) {
-    private val quotedPathPattern = Regex("""["']((?:~/|/|${'$'}HOME/)[^"'\r\n]+)["']""")
-    private val markdownLinkPathPattern = Regex("""\[[^\]]+]\(((?:~/|/|${'$'}HOME/)[^)]+)\)""")
-    private val inlineCodePathPattern = Regex("""`((?:~/|/|${'$'}HOME/)[^`\r\n]+)`""")
-    private val rawPathPattern = Regex("""(?<![A-Za-z0-9._~:/-])((?:~/|/|${'$'}HOME/)[^\s`"'<>|]+)""")
-    private val lineTailPathPattern = Regex("""(^|\s)((?:~/|/|${'$'}HOME/).+)$""")
+    // POSIX starts (`/`, `~/`, `$HOME/`) and Windows starts (`C:\`, `C:/`, `~\`).
+    private val pathStart = """(?:~[/\\]|/|[$]HOME/|[A-Za-z]:[/\\])"""
+    private val quotedPathPattern = Regex("""["']($pathStart[^"'\r\n]+)["']""")
+    private val markdownLinkPathPattern = Regex("""\[[^\]]+]\(($pathStart[^)]+)\)""")
+    private val inlineCodePathPattern = Regex("""`($pathStart[^`\r\n]+)`""")
+    private val rawPathPattern = Regex("""(?<![A-Za-z0-9._~:/-])($pathStart[^\s`"'<>|]+)""")
+    private val lineTailPathPattern = Regex("""(^|\s)($pathStart.+)$""")
     private val trailingChars = charArrayOf('.', ',', ';', ':', '!', '?', ')', ']', '}', '"', '\'')
 
     fun extract(content: String): List<FinderPathItem> =
@@ -53,12 +56,13 @@ class FinderPathExtractor(
     }
 
     private fun resolveExistingPath(rawCandidate: String): String? {
-        val normalizedCandidate = decodePathCandidate(rawCandidate)
-            .trim()
-            .removeSurrounding("`")
-            .let(filesToolUtil::applyDefaultEnvs)
-            .let(::trimPathCandidate)
-        if (normalizedCandidate.isBlank()) return null
+        val candidate = trimPathCandidate(decodePathCandidate(rawCandidate).trim().removeSurrounding("`"))
+        if (candidate.isBlank()) return null
+        val normalizedCandidate = try {
+            filesToolUtil.applyDefaultEnvs(candidate)
+        } catch (_: InvalidPathException) {
+            return null
+        }
 
         val attempts = LinkedHashSet<String>()
         attempts += normalizedCandidate
@@ -80,9 +84,9 @@ class FinderPathExtractor(
     }
 
     private fun trimPathCandidate(candidate: String): String {
-        val trimmed = candidate.trim()
-        if (trimmed.isEmpty()) return trimmed
-        return if (trimmed.length > 1) trimmed.trimEnd { it in trailingChars } else trimmed
+        val trimmed = candidate.trim().trimEnd { it != '.' && it in trailingChars }
+        if (trimmed.endsWith("/..") || trimmed.endsWith("\\..")) return trimmed
+        return trimmed.trimEnd { it in trailingChars }
     }
 
     private fun decodePathCandidate(candidate: String): String {

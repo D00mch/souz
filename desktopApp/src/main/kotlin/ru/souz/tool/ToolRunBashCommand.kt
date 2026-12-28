@@ -1,6 +1,7 @@
 package ru.souz.tool
 
 import ru.souz.llms.ToolInvocationMeta
+import ru.souz.runtime.sandbox.local.gitBash
 
 import java.io.BufferedReader
 import java.nio.file.Files
@@ -24,7 +25,9 @@ object ToolRunBashCommand : ToolSetup<ToolRunBashCommand.Input> {
     override fun invoke(input: Input, meta: ToolInvocationMeta): String = sh(input.command, *input.args.toTypedArray())
 
     fun sh(str: String, vararg args: String): String {
-        val process = ProcessBuilder("bash", "-c", str, "", *args)
+        val windows = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
+        val shell = if (windows) gitBash() else "bash"
+        val process = ProcessBuilder(shell, if (windows) "-lc" else "-c", str, "", *args)
             .redirectErrorStream(true)
             .start()
         val output = process.inputStream.bufferedReader().use(BufferedReader::readText)

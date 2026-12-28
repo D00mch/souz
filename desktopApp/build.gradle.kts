@@ -38,6 +38,8 @@ plugins {
 val distributionPackageName = "Souz AI"
 val distributionBundleId = "ru.souz"
 val distributionDockName = "Souz AI"
+val isMacHost = System.getProperty("os.name", "").lowercase().contains("mac")
+val isWindowsHost = System.getProperty("os.name", "").startsWith("Windows", ignoreCase = true)
 val macSigningEnabled = providers.gradleProperty("mac.signing.enabled").orElse("false").map(String::toBoolean)
 val macSigningIdentity = providers.gradleProperty("mac.signing.identity").orNull?.trim().orEmpty().ifBlank { null }
 val macNotarizationEnabled = providers.gradleProperty("mac.notarization.enabled").orElse("false").map(String::toBoolean)
@@ -58,8 +60,44 @@ val macNotarizationTeamId = providers.gradleProperty("mac.notarization.teamId").
 val sourceAppResourcesDir = layout.projectDirectory.dir("src/main/resources")
 val sourceNativeResourcesDir = rootProject.layout.projectDirectory.dir("native/src/main/resources")
 val preparedAppResourcesDir = layout.buildDirectory.dir("generated/souz-app-resources")
+val preparedWindowsResourcesDir = layout.buildDirectory.dir("generated/souz-windows-resource-archive")
+val windowsPortableGit = if (isWindowsHost) {
+    providers.gradleProperty("windows.portableGitDir").orNull?.let { rootProject.file(it) }
+} else {
+    null
+}
 val desktopRuntimeJavaLauncher = extensions.getByType<JavaToolchainService>().launcherFor {
     languageVersion.set(JavaLanguageVersion.of(21))
+}
+
+tasks.processResources {
+    if (!isWindowsHost) exclude("speech/windows-x64/**")
+}
+
+kotlin.sourceSets.named("main") {
+    kotlin.srcDir(if (isWindowsHost) "src/tdlightWindows/kotlin" else "src/tdlightLegacy/kotlin")
+}
+
+val prepareWindowsAppResources = windowsPortableGit?.let { git ->
+    require(git.resolve("usr/bin/bash.exe").isFile && git.resolve("LICENSE.txt").isFile &&
+        (git.resolve("ucrt64/bin/git.exe").isFile || git.resolve("mingw64/bin/git.exe").isFile)
+    ) {
+        "windows.portableGitDir must point to an extracted x64 Portable Git distribution with its license."
+    }
+    require(git.resolve("etc/post-install").listFiles().orEmpty().none { it.extension == "post" }) {
+        "Run Portable Git's initial login in the source directory before packaging it."
+    }
+    tasks.register<Zip>("prepareWindowsAppResources") {
+        group = "distribution"
+        description = "Archive Portable Git as a single application resource."
+        archiveFileName.set("git.zip")
+        destinationDirectory.set(preparedWindowsResourcesDir.map { it.dir("common") })
+        isPreserveFileTimestamps = false
+        isReproducibleFileOrder = true
+        from(git) {
+            exclude("etc/hosts", "etc/protocols", "etc/services", "etc/networks")
+        }
+    }
 }
 
 val prepareMacAppResources by tasks.registering(Sync::class) {
@@ -128,6 +166,8 @@ dependencies {
     implementation(libs.jnativehook)
     implementation(libs.jna)
     implementation(libs.jna.platform)
+    implementation(libs.angus.mail)
+    implementation(libs.jsoup)
 
     implementation(libs.tika.core)
     implementation(libs.tika.parsersStandardPackage)
@@ -141,8 +181,10 @@ dependencies {
     implementation(libs.poi)
     implementation(libs.poi.ooxml)
 
-    implementation(libs.tdlight.java)
-    runtimeOnly("it.tdlight:tdlight-natives:${libs.versions.tdlight.natives.get()}:${tdlightNativeClassifier()}")
+    // The Windows release has self-contained zlib linkage and publishes no Intel macOS classifier.
+    implementation(if (isWindowsHost) libs.tdlight.windows.java else libs.tdlight.java)
+    val tdlightNativeVersion = if (isWindowsHost) libs.versions.tdlight.windows.natives else libs.versions.tdlight.natives
+    runtimeOnly("it.tdlight:tdlight-natives:${tdlightNativeVersion.get()}:${tdlightNativeClassifier()}")
 
     testImplementation(libs.kotlin.test)
     testImplementation(libs.kotlin.testJunit5)
@@ -184,7 +226,7 @@ compose.desktop {
         val sqliteLibraryName = "libsqlitejdbc.dylib"
 
         buildTypes.release.proguard {
-            isEnabled.set(System.getProperty("os.name", "").lowercase().contains("mac"))
+            isEnabled.set(isMacHost)
             optimize.set(false)
             obfuscate.set(false)
             joinOutputJars.set(false)
@@ -192,14 +234,32 @@ compose.desktop {
         }
 
         nativeDistributions {
-            targetFormats(TargetFormat.Dmg, TargetFormat.Pkg)
+            if (isWindowsHost) targetFormats(TargetFormat.Msi) else targetFormats(TargetFormat.Dmg, TargetFormat.Pkg)
             packageName = distributionPackageName
             packageVersion = "1.0.8"
+            if (isWindowsHost) {
+                providers.gradleProperty("windows.packageVersion").orNull?.let { packageVersion = it }
+            }
             // Compose copies app resources from <root>/common + OS/target subfolders.
-            appResourcesRootDir.set(preparedAppResourcesDir)
+            if (!isWindowsHost) {
+                appResourcesRootDir.set(preparedAppResourcesDir)
+            } else if (windowsPortableGit != null) {
+                appResourcesRootDir.set(preparedWindowsResourcesDir)
+                jvmArgs("-Dsouz.windowsPortableGitArchive=\$APPDIR/resources/git.zip")
+            }
 
             // Include Tika dependencies plus management modules used by local-model host detection.
             modules("java.management", "java.naming", "java.net.http", "java.sql", "jdk.management")
+            if (isWindowsHost) modules("jdk.httpserver")
+
+            windows {
+                iconFile.set(project.file("src/main/resources/icon-light.ico"))
+                perUserInstall = true
+                shortcut = true
+                menu = true
+                menuGroup = "Souz"
+                upgradeUuid = "77B9C0A4-147A-4688-AE76-42B0B1E80A0F"
+            }
 
             macOS {
                 bundleID = distributionBundleId
@@ -260,24 +320,27 @@ compose.desktop {
                 }
             }
 
-            // macOS dark mode support, works only on the release build, not in debug
-            // Include both architectures so universal bundles are not pinned to build-host arch.
-            jvmArgs("-Djava.library.path=$nativeLibraryPath")
-            // Force JNA to load the bundled dispatcher and never unpack jna*.tmp at runtime.
-            jvmArgs("-Djna.boot.library.path=$nativeLibraryPath")
-            jvmArgs("-Djna.nosys=true")
-            // Force sqlite-jdbc to use bundled native binary and avoid sqlite-*.tmp extraction.
-            jvmArgs("-Dorg.sqlite.lib.path=$sqliteLibraryPath")
-            jvmArgs("-Dorg.sqlite.lib.name=$sqliteLibraryName")
-            // Safety net: never let JNativeHook extract into Contents/app (which breaks code signature).
-            jvmArgs("-Djnativehook.lib.path=/tmp")
-            jvmArgs("-Dapple.awt.application.appearance=system")
-            // Needed for reflective access to AWT peers to attach NSVisualEffectView on macOS.
-            jvmArgs("--add-opens=java.desktop/java.awt=ALL-UNNAMED")
-            jvmArgs("--add-opens=java.desktop/sun.lwawt=ALL-UNNAMED")
-            jvmArgs("--add-opens=java.desktop/sun.lwawt.macosx=ALL-UNNAMED")
-            jvmArgs("-Xdock:icon=src/main/resources/icon-light.icns")
-            jvmArgs("-Xdock:name=$distributionDockName")
+            // Compose runs and packages for the host OS; these options point at macOS resources and APIs.
+            if (isMacHost) {
+                // macOS dark mode support, works only on the release build, not in debug
+                // Include both architectures so universal bundles are not pinned to build-host arch.
+                jvmArgs("-Djava.library.path=$nativeLibraryPath")
+                // Force JNA to load the bundled dispatcher and never unpack jna*.tmp at runtime.
+                jvmArgs("-Djna.boot.library.path=$nativeLibraryPath")
+                jvmArgs("-Djna.nosys=true")
+                // Force sqlite-jdbc to use bundled native binary and avoid sqlite-*.tmp extraction.
+                jvmArgs("-Dorg.sqlite.lib.path=$sqliteLibraryPath")
+                jvmArgs("-Dorg.sqlite.lib.name=$sqliteLibraryName")
+                // Safety net: never let JNativeHook extract into Contents/app (which breaks code signature).
+                jvmArgs("-Djnativehook.lib.path=/tmp")
+                jvmArgs("-Dapple.awt.application.appearance=system")
+                // Needed for reflective access to AWT peers to attach NSVisualEffectView on macOS.
+                jvmArgs("--add-opens=java.desktop/java.awt=ALL-UNNAMED")
+                jvmArgs("--add-opens=java.desktop/sun.lwawt=ALL-UNNAMED")
+                jvmArgs("--add-opens=java.desktop/sun.lwawt.macosx=ALL-UNNAMED")
+                jvmArgs("-Xdock:icon=src/main/resources/icon-light.icns")
+                jvmArgs("-Xdock:name=$distributionDockName")
+            }
         }
     }
 }
@@ -310,7 +373,7 @@ tasks.register<Test>("verifyMacReleaseShrinking") {
     group = "verification"
     description = "Verify the packaged macOS release classpath and construct its retained icons."
     dependsOn("testClasses", "createReleaseDistributable")
-    onlyIf { System.getProperty("os.name", "").lowercase().contains("mac") }
+    onlyIf { isMacHost }
     testClassesDirs = sourceSets.test.get().output.classesDirs
     classpath = sourceSets.test.get().runtimeClasspath
     useJUnitPlatform()
@@ -342,9 +405,7 @@ val syncReleaseAppRuntimeArtifacts by tasks.registering {
     description = "Sync the native speech bridge into the release app bundle."
     mustRunAfter("createReleaseDistributable")
 
-    onlyIf {
-        System.getProperty("os.name", "").lowercase().contains("mac")
-    }
+    onlyIf { isMacHost }
 
     doLast {
         val appBundle = releaseAppBundleDir.get().asFile
@@ -370,9 +431,7 @@ val patchReleaseRuntimeInfoPlist by tasks.registering {
     dependsOn(syncReleaseAppRuntimeArtifacts)
     mustRunAfter(syncReleaseAppRuntimeArtifacts)
 
-    onlyIf {
-        System.getProperty("os.name", "").lowercase().contains("mac")
-    }
+    onlyIf { isMacHost }
 
     doLast {
         val appBundle = releaseAppBundleDir.get().asFile
@@ -395,11 +454,7 @@ val resignReleaseAppForNotarization by tasks.registering {
     description = "Re-sign bundled native libraries in the release app before DMG packaging/notarization."
     dependsOn(patchReleaseRuntimeInfoPlist)
 
-    onlyIf {
-        macSigningEnabled.get() &&
-            macSigningIdentity != null &&
-            System.getProperty("os.name", "").lowercase().contains("mac")
-    }
+    onlyIf { isMacHost && macSigningEnabled.get() && macSigningIdentity != null }
 
     doLast {
         val identity = requireNotNull(macSigningIdentity) {
@@ -501,10 +556,7 @@ val adHocSignReleaseAppBundle by tasks.registering {
     dependsOn(patchReleaseRuntimeInfoPlist)
     mustRunAfter(patchReleaseRuntimeInfoPlist)
 
-    onlyIf {
-        !macSigningEnabled.get() &&
-            System.getProperty("os.name", "").lowercase().contains("mac")
-    }
+    onlyIf { isMacHost && !macSigningEnabled.get() }
 
     doLast {
         val appBundle = releaseAppBundleDir.get().asFile
@@ -533,5 +585,6 @@ tasks.matching { it.name == "packageReleaseDmg" || it.name == "notarizeReleaseDm
 }
 
 tasks.matching { it.name == "prepareAppResources" || it.name == "createReleaseDistributable" || it.name == "notarizeReleaseDmg" }.configureEach {
-    dependsOn(prepareMacAppResources)
+    if (!isWindowsHost) dependsOn(prepareMacAppResources)
+    prepareWindowsAppResources?.let { dependsOn(it) }
 }

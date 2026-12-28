@@ -25,8 +25,8 @@ import ru.souz.llms.restJsonMapper
 import ru.souz.runtime.sandbox.SandboxScope
 import ru.souz.runtime.sandbox.ToolInvocationRuntimeSandboxResolver
 import ru.souz.runtime.sandbox.local.LocalRuntimeSandbox
+import ru.souz.runtime.sandbox.local.isWindowsHost
 import ru.souz.skills.registry.FileSystemSkillRegistryRepository
-import ru.souz.test.assumeLocalShellScripts
 import ru.souz.tool.skills.SkillCommandExecutor
 import ru.souz.tool.skills.ToolInvokeSkill
 import kotlin.test.Test
@@ -36,7 +36,6 @@ import kotlin.test.assertFalse
 class SubagentSkillExecutionTest {
     @Test
     fun `child uses existing loose scripts and persistent outputs without approving again`() = runTest {
-        assumeLocalShellScripts()
         val home = Files.createTempDirectory("subagent-skill-")
         try {
             val runtime = LocalRuntimeSandbox(
@@ -49,7 +48,8 @@ class SubagentSkillExecutionTest {
             val root = "${runtime.runtimePaths.skillsDirPath}/loose"
             fileSystem.writeText(fileSystem.resolvePath("$root/SKILL.md"), "---\nname: Loose\ndescription: Test\n---\nRun run.sh")
             fileSystem.writeText(fileSystem.resolvePath("$root/run.sh"), "#!/bin/sh\nprintf original")
-            assertFalse(java.io.File("$root/run.sh").canExecute())
+            // Windows has no executable bit: File.canExecute() is true there for every readable file.
+            if (!isWindowsHost) assertFalse(java.io.File("$root/run.sh").canExecute())
             val registry = FileSystemSkillRegistryRepository(runtime)
             val commands = SkillCommandExecutor(ToolInvocationRuntimeSandboxResolver.fixed(runtime))
             val catalog = AgentToolCatalog()
@@ -66,7 +66,9 @@ class SubagentSkillExecutionTest {
             )
             val readReport = LLMResponse.FunctionCall(ToolInvokeSkill.NAME, mapOf(
                 "skillId" to "loose", "arguments" to mapOf(
-                    "runtime" to "PROCESS", "command" to listOf("cat", "report.txt"), "scriptPath" to "missing.sh",
+                    "runtime" to "PROCESS", "scriptPath" to "missing.sh",
+                    // A Windows app's PATH has no `cat`; PROCESS starts the named program directly.
+                    "command" to if (isWindowsHost) listOf("cmd", "/c", "type", "report.txt") else listOf("cat", "report.txt"),
                 ),
             ))
             var requests = 0

@@ -244,6 +244,7 @@ internal class TelegramHistoryCache(
                 messages.remove(update.oldMessageId)
                 update.message?.let { messages[it.id] = cacheMessage(it) }
             }
+            else -> Unit
         }
     }
 }

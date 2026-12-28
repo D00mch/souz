@@ -7,6 +7,7 @@ import kotlinx.coroutines.launch
 import org.kodein.di.DI
 import org.kodein.di.DIAware
 import org.kodein.di.instance
+import org.kodein.di.instanceOrNull
 import org.slf4j.LoggerFactory
 import ru.souz.db.SettingsProvider
 import ru.souz.llms.codex.CodexOAuthService
@@ -16,6 +17,7 @@ import ru.souz.ui.common.usecases.ApiKeyAvailabilityUseCase
 import ru.souz.ui.common.usecases.ApiKeyValues
 import ru.souz.ui.host.ExternalLinkOpener
 import ru.souz.ui.host.UiSpeechPlayer
+import ru.souz.ui.host.WindowsSpeechModelHost
 import ru.souz.ui.settings.CodexOAuthUiState
 
 class SetupViewModel(
@@ -26,6 +28,7 @@ class SetupViewModel(
     private val settingsProvider: SettingsProvider by di.instance()
     private val apiKeyAvailabilityUseCase: ApiKeyAvailabilityUseCase by di.instance()
     private val speechPlayer: UiSpeechPlayer by di.instance()
+    private val windowsSpeechModel: WindowsSpeechModelHost? by di.instanceOrNull()
     private val codexOAuthService: CodexOAuthService by di.instance()
     private val externalLinkOpener: ExternalLinkOpener by di.instance()
     private var codexOAuthJob: Job? = null
@@ -155,6 +158,7 @@ class SetupViewModel(
                 availableApiKeyFields = availability.fields,
                 availableApiKeyProviders = availability.providers,
                 supportsVoiceRecognitionApiKeys = availability.supportsVoiceRecognitionApiKeys,
+                supportsWindowsOfflineSpeech = windowsSpeechModel != null,
                 supportsLocalInference = availability.supportsLocalInference,
                 configuredKeysCount = configuredKeysCount,
                 canProceed = configuredKeysCount > 0 || availability.supportsLocalInference,

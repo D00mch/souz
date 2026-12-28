@@ -3,10 +3,9 @@ package ru.souz.tool.browser
 import ru.souz.llms.ToolInvocationMeta
 
 import ru.souz.service.keys.HotKey
-import ru.souz.service.keys.Keys
 import ru.souz.tool.*
 
-class ToolBrowserHotkeys(private val keys: Keys) : ToolSetup<ToolBrowserHotkeys.Input> {
+class ToolBrowserHotkeys(private val press: (HotKey) -> Unit) : ToolSetup<ToolBrowserHotkeys.Input> {
 
     data class Input(
         @InputParamDescription("Select a browser hotkey to press")
@@ -32,10 +31,7 @@ class ToolBrowserHotkeys(private val keys: Keys) : ToolSetup<ToolBrowserHotkeys.
     )
 
     override fun invoke(input: Input, meta: ToolInvocationMeta): String {
-        require(System.getProperty("os.name").contains("Mac", ignoreCase = true)) {
-            "This implementation supports macOS only."
-        }
-        keys.press(input.hotKey)
+        press(input.hotKey)
         return "Pressed '${input.hotKey}'"
     }
 

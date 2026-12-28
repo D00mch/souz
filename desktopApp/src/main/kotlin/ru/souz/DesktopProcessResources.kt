@@ -12,6 +12,7 @@ import ru.souz.runtime.OrderedShutdown
 import ru.souz.runtime.shutdownStep
 import ru.souz.service.mcp.McpClientManager
 import ru.souz.service.telegram.TelegramBotController
+import ru.souz.service.telegram.TelegramService
 
 /** Owns process-lifetime desktop resources shared by the UI and text entry points. */
 internal class DesktopProcessResources(
@@ -20,6 +21,7 @@ internal class DesktopProcessResources(
     private val mcpClientManager: McpClientManager,
     private val providerHttpClients: ProviderHttpClients,
     private val gigaHttpClientResource: GigaHttpClientResource,
+    private val telegramService: TelegramService,
     private val telegramBotController: TelegramBotController? = null,
     private val afterClose: () -> Unit = {},
 ) : AutoCloseable {
@@ -32,6 +34,7 @@ internal class DesktopProcessResources(
             telegramBotController?.let { controller ->
                 add(shutdownStep("Telegram bot controller") { controller.close() })
             }
+            add(shutdownStep("Telegram client") { telegramService.shutdown() })
             add(shutdownStep("provider HTTP clients") { providerHttpClients.close() })
             add(shutdownStep("Giga HTTP client") { gigaHttpClientResource.close() })
             add(shutdownStep("shutdown observer") { afterClose() })

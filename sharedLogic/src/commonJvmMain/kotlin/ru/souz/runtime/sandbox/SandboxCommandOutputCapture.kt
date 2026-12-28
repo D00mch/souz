@@ -45,12 +45,17 @@ internal class SandboxCommandProcessOutputCapture private constructor(
     private val stdoutCapture: SandboxCommandOutputCapture,
     private val stderrCapture: SandboxCommandOutputCapture,
 ) {
-    fun awaitDrainedOrClose(timeoutMillis: Long = SANDBOX_COMMAND_OUTPUT_DRAIN_GRACE_MILLIS) {
+    /** [terminateDescendants] stops descendants that [Process.descendants] cannot see. */
+    fun awaitDrainedOrClose(
+        timeoutMillis: Long = SANDBOX_COMMAND_OUTPUT_DRAIN_GRACE_MILLIS,
+        terminateDescendants: () -> Unit = {},
+    ) {
         val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis.coerceAtLeast(0L))
         stdoutThread.joinUntil(deadlineNanos)
         stderrThread.joinUntil(deadlineNanos)
         if (stdoutThread.isAlive || stderrThread.isAlive) {
             // Descendants that inherited the pipes keep them open; on Windows close() waits until they exit.
+            terminateDescendants()
             process.descendants().use { children -> children.forEach { it.destroyForcibly() } }
             process.inputStream.closeQuietly()
             process.errorStream.closeQuietly()

@@ -1,0 +1,66 @@
+name: Windows Desktop
+
+on:
+  pull_request:
+    paths:
+      # Desktop and its transitive project dependencies.
+      - 'desktopApp/**'
+      - 'sharedUI/**'
+      - 'sharedLogic/**'
+      - 'ambientAgent/**'
+      - 'agent/**'
+      - 'graph-engine/**'
+      - 'llms/**'
+      - 'native/**'
+      - 'skill-oauth-api/**'
+      # Build and CI inputs.
+      - '*.gradle.kts'
+      - 'gradle.properties'
+      - 'gradlew'
+      - 'gradlew.bat'
+      - 'gradle/**'
+      - 'build-logic/**'
+      - '.gitattributes'
+      - '.github/workflows/**'
+      - 'quality/**'
+      - '!*/docs/**'
+      - '!**/README.md'
+      - '!**/AGENTS.md'
+
+permissions:
+  contents: read
+
+jobs:
+  windows-desktop-tests:
+    name: Windows Desktop Tests
+    runs-on: windows-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up JDK
+        uses: actions/setup-java@v5
+        with:
+          distribution: zulu
+          java-version: 21
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          cache-read-only: false
+
+      - name: Run Windows desktop JVM tests
+        shell: bash
+        run: ./gradlew :desktopApp:test --console=plain --stacktrace --no-parallel
+
+      - name: Upload Windows desktop test reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: souz-windows-desktop-tests-${{ github.run_id }}
+          path: |
+            desktopApp/build/test-results/test/TEST-*.xml
+            desktopApp/build/reports/tests/test/**
+          if-no-files-found: warn

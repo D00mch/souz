@@ -36,6 +36,12 @@ object FinderService {
             return@runCatching
         }
 
+        if (isWindows() && !target.isDirectory) {
+            // Separate arguments keep paths with spaces intact: explorer parses `/select,` plus the quoted path.
+            ProcessBuilder("explorer.exe", "/select,", target.absolutePath).start()
+            return@runCatching
+        }
+
         require(Desktop.isDesktopSupported()) { getString(Res.string.error_desktop_not_supported) }
         val desktop = Desktop.getDesktop()
         require(desktop.isSupported(Desktop.Action.OPEN)) { getString(Res.string.error_opening_paths_not_supported) }
@@ -103,5 +109,10 @@ object FinderService {
     private fun isMacOs(): Boolean =
         System.getProperty("os.name")
             ?.contains("mac", ignoreCase = true)
+            ?: false
+
+    private fun isWindows(): Boolean =
+        System.getProperty("os.name")
+            ?.startsWith("Windows")
             ?: false
 }

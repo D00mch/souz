@@ -15,6 +15,7 @@ data class GlassColors(
 
 @Immutable
 data class ChatColors(
+    val inlineCodeText: Color,
     val userBubbleBackground: Color,
     val userBubbleBorder: Color,
     val pathChipBackground: Color,
@@ -55,6 +56,7 @@ data class SettingsColors(
     val destructiveActionContent: Color,
     val accent: Color,
     val accentHover: Color,
+    val uncheckedSwitchForeground: Color? = null,
 )
 
 @Immutable

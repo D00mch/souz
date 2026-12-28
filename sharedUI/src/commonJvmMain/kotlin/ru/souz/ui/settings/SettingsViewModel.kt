@@ -13,6 +13,7 @@ import kotlinx.coroutines.withContext
 import org.kodein.di.DI
 import org.kodein.di.DIAware
 import org.kodein.di.instance
+import org.kodein.di.instanceOrNull
 import org.slf4j.LoggerFactory
 import ru.souz.agent.AgentFacade
 import ru.souz.agent.session.GraphSessionRepository
@@ -25,6 +26,7 @@ import ru.souz.llms.LLMModel
 import ru.souz.llms.LLMResponse
 import ru.souz.llms.LocalModelAvailability
 import ru.souz.llms.LlmProvider
+import ru.souz.llms.VoiceRecognitionModel
 import ru.souz.llms.VoiceRecognitionProvider
 import ru.souz.llms.codex.CodexOAuthService
 import ru.souz.llms.codex.CodexOAuthState
@@ -61,6 +63,10 @@ class SettingsViewModel(
     private val sessionRepository: GraphSessionRepository by di.instance()
     private val telegramSettingsHost: TelegramSettingsHost by di.instance()
     private val calendarListProvider: CalendarListProvider by di.instance()
+    private val microsoftAccountHost: ru.souz.ui.host.MicrosoftAccountHost? by di.instanceOrNull()
+    private var microsoftAccountJob: Job? = null
+    private val windowsSpeechModel: ru.souz.ui.host.WindowsSpeechModelHost? by di.instanceOrNull()
+    private var windowsSpeechInstall: Job? = null
     private val supportLogService: SupportLogService by di.instance()
     private val localCacheCleaner: LocalCacheCleaner by di.instance()
     private val privacyPolicyOpener: PrivacyPolicyOpener by di.instance()
@@ -78,6 +84,12 @@ class SettingsViewModel(
     private var pendingLocalModelSelectionTarget = LocalModelSelectionTarget.AGENT
 
     init {
+        microsoftAccountHost?.let { host ->
+            viewModelScope.launch(settingsDispatcher) {
+                val status = host.status()
+                setState { copy(microsoftAccount = status) }
+            }
+        }
         viewModelScope.launch {
             settingsHostPreferences.themeMode.collectLatest { themeMode ->
                 setState { copy(themeMode = themeMode) }
@@ -269,6 +281,8 @@ class SettingsViewModel(
                 }
                 setState { copy(embeddingsModel = effectiveModel) }
             }
+            InstallWindowsSpeech -> installWindowsSpeech()
+            CancelWindowsSpeechInstall -> windowsSpeechInstall?.cancel()
             is SelectVoiceRecognitionModel -> {
                 if (event.model !in currentState.availableVoiceRecognitionModels) return
                 keysProvider.voiceRecognitionModel = event.model
@@ -381,6 +395,8 @@ class SettingsViewModel(
                 keysProvider.defaultCalendar = event.name
                 setState { copy(defaultCalendar = event.name) }
             }
+            ConnectMicrosoft -> updateMicrosoftAccount(connect = true)
+            DisconnectMicrosoft -> updateMicrosoftAccount(connect = false)
             FetchCalendars -> fetchCalendars()
             
             // Graph Logs
@@ -660,14 +676,16 @@ class SettingsViewModel(
             localModelUiHost.rebuildIndex(viewModelScope, ioDispatchers)
         }
 
-        val localMacOsSpeechAvailable = settingsHostPreferences.isLocalMacOsSpeechAvailable()
-        val availableVoiceRecognitionModels = keysProvider.availableVoiceRecognitionModels(
-            localMacOsSpeechAvailable = localMacOsSpeechAvailable,
-        )
+        val windowsSpeech = windowsSpeechModel
+        val localWindowsSpeechAvailable = windowsSpeech?.isInstalled() == true
         val configuredVoiceRecognitionModel = keysProvider.voiceRecognitionModel
+        val keepOfflineSelection = windowsSpeech != null && configuredVoiceRecognitionModel == VoiceRecognitionModel.LocalWindowsWhisper
+        val availableVoiceRecognitionModels = keysProvider.availableVoiceRecognitionModels(
+            localMacOsSpeechAvailable = settingsHostPreferences.isLocalMacOsSpeechAvailable(),
+            localWindowsSpeechAvailable = localWindowsSpeechAvailable || keepOfflineSelection,
+        )
         val selectedVoiceRecognitionModel = pickConfiguredOrDefault(
-            configured = configuredVoiceRecognitionModel,
-            available = availableVoiceRecognitionModels,
+            configuredVoiceRecognitionModel, availableVoiceRecognitionModels,
         ) { defaultVoiceRecognitionModel(availableVoiceRecognitionModels) }
         if (selectedVoiceRecognitionModel != configuredVoiceRecognitionModel) {
             keysProvider.voiceRecognitionModel = selectedVoiceRecognitionModel
@@ -710,6 +728,7 @@ class SettingsViewModel(
                 availableAmbientAnalysisModels = availableAmbientAnalysisModels,
                 availableEmbeddingsModels = availableEmbeddingsModels,
                 availableVoiceRecognitionModels = availableVoiceRecognitionModels,
+                canInstallWindowsSpeech = windowsSpeech != null && !localWindowsSpeechAvailable,
                 requestTimeoutMillis = keysProvider.requestTimeoutMillis,
                 requestTimeoutInput = keysProvider.requestTimeoutMillis.toString(),
                 contextSize = keysProvider.contextSize,
@@ -991,30 +1010,68 @@ class SettingsViewModel(
         else -> default() ?: available.first()
     }
 
-    private fun fetchCalendars() = viewModelScope.launch(Dispatchers.IO) {
+    private fun installWindowsSpeech() {
+        val model = windowsSpeechModel ?: return
+        if (windowsSpeechInstall?.isActive == true) return
+        windowsSpeechInstall = viewModelScope.launch(settingsDispatcher) {
+            setState { copy(isInstallingWindowsSpeech = true) }
+            try {
+                val previous = keysProvider.voiceRecognitionModel
+                model.install()
+                if (keysProvider.voiceRecognitionModel == previous) {
+                    keysProvider.voiceRecognitionModel = VoiceRecognitionModel.LocalWindowsWhisper
+                }
+                refreshFromProvider()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                l.warn("Offline speech model download failed", error)
+                send(SettingsEffect.ShowSnackbar(getString(Res.string.windows_speech_download_failed)))
+            } finally {
+                setState { copy(isInstallingWindowsSpeech = false) }
+            }
+        }
+    }
+
+    private fun updateMicrosoftAccount(connect: Boolean) {
+        val host = microsoftAccountHost ?: return
+        if (microsoftAccountJob?.isActive == true) {
+            if (!connect) microsoftAccountJob?.cancel()
+            return
+        }
+        microsoftAccountJob = viewModelScope.launch(settingsDispatcher) {
+            setState { copy(microsoftAccountBusy = true, microsoftAccountError = null) }
+            try {
+                if (connect) host.connect() else host.disconnect()
+                val status = host.status()
+                setState { copy(microsoftAccount = status, availableCalendars = emptyList()) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                setState { copy(microsoftAccountError = error.message ?: "Microsoft sign-in failed.") }
+            } finally {
+                setState { copy(microsoftAccountBusy = false) }
+            }
+        }
+    }
+
+    private fun fetchCalendars() = viewModelScope.launch(settingsDispatcher) {
         if (currentState.isLoadingCalendars) return@launch
         setState { copy(isLoadingCalendars = true) }
 
-        val result = runCatching {
-            calendarListProvider()
-        }.getOrElse {
-            l.error("Error fetching calendars", it)
-            emptyList()
-        }
-
-        val calendars = result
-            .asSequence()
-            .map { it.trim() }
-            .filter { it.isNotBlank() }
-            .distinct()
-            .sorted()
-            .toList()
-
-        setState {
-            copy(
-                availableCalendars = calendars,
-                isLoadingCalendars = false
-            )
+        try {
+            val result = calendarListProvider()
+            val calendars = result.asSequence().map(String::trim).filter(String::isNotBlank).distinct().sorted().toList()
+            setState { copy(availableCalendars = calendars) }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            l.error("Error fetching calendars", error)
+            val status = microsoftAccountHost?.status()
+            setState { copy(availableCalendars = emptyList(), microsoftAccount = status) }
+            if (status != null) error.message?.let { send(SettingsEffect.ShowSnackbar(it)) }
+        } finally {
+            setState { copy(isLoadingCalendars = false) }
         }
     }
 

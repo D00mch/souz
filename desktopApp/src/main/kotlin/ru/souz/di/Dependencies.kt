@@ -6,9 +6,11 @@ import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.plus
 import org.kodein.di.DI
 import org.kodein.di.bindSingleton
 import org.kodein.di.instance
+import org.kodein.di.instanceOrNull
 import ru.souz.ambient.AmbientBlockAnalyzer
 import ru.souz.ambient.AmbientLocalLlm
 import ru.souz.ambient.AmbientTranscriptionService
@@ -51,6 +53,7 @@ import ru.souz.llms.local.LocalModelProfiles
 import ru.souz.llms.local.LocalModelStore
 import ru.souz.llms.local.LocalProviderAvailability
 import ru.souz.service.keys.Keys
+import ru.souz.service.keys.prepareWindowsCtrlShortcut
 import ru.souz.llms.tunnel.AiTunnelVoiceAPI
 import ru.souz.llms.openai.OpenAIVoiceAPI
 import ru.souz.llms.runtime.ApiClassifier
@@ -71,7 +74,8 @@ import ru.souz.ui.host.LocalCacheCleaner
 import ru.souz.ui.settings.SupportLogSender
 import ru.souz.service.observability.DesktopStructuredLogger
 import ru.souz.service.observability.StructuredLoggingAgentTelemetry
-import ru.souz.service.permissions.MacDesktopPermissionService
+import ru.souz.service.permissions.MacAppEnvironment
+import ru.souz.service.permissions.DesktopPermissionService
 import ru.souz.service.telegram.TelegramService
 import ru.souz.service.telegram.TelegramBotController
 import ru.souz.tool.*
@@ -87,6 +91,8 @@ import ru.souz.tool.files.*
 import ru.souz.tool.mail.*
 import ru.souz.tool.notes.*
 import ru.souz.tool.textReplace.*
+import java.awt.event.KeyEvent
+import java.nio.file.Path
 import ru.souz.tool.math.ToolCalculator
 import ru.souz.ui.main.usecases.MemoryConversationCleanup
 import ru.souz.ui.main.usecases.MemoryServiceConversationCleanup
@@ -100,6 +106,7 @@ import ru.souz.service.speech.OpenAISpeechRecognitionProvider
 import ru.souz.service.speech.PolzaSpeechRecognitionProvider
 import ru.souz.service.speech.SpeechRecognitionLanguage
 import ru.souz.service.speech.SpeechRecognitionLanguageProvider
+import ru.souz.service.speech.WindowsWhisperSpeechProvider
 import ru.souz.service.speech.SpeechRecognitionProvider
 import ru.souz.service.telegram.TelegramChatSelectionBroker
 import ru.souz.service.telegram.TelegramContactSelectionBroker
@@ -142,10 +149,21 @@ import ru.souz.ui.host.CalendarListProvider
 import ru.souz.ui.host.BackgroundIndexRefresher
 import ru.souz.ui.host.PermissionPromptService
 import ru.souz.ui.host.SettingsHostPreferences
+import ru.souz.ui.host.WindowsSpeechModelHost
 import ru.souz.ui.host.TelegramControlBot
 import ru.souz.ui.host.TelegramUiService
 import ru.souz.ui.host.UiAudioRecorder
 import ru.souz.ui.host.UiSpeechPlayer
+
+import java.net.http.HttpClient
+import java.time.Duration
+import ru.souz.service.microsoft.MicrosoftAccount
+import ru.souz.service.microsoft.MicrosoftGraph
+import ru.souz.service.microsoft.OutlookCalendar
+import ru.souz.service.microsoft.OutlookMail
+import ru.souz.service.microsoft.StickyNotes
+import java.net.URI
+import ru.souz.ui.host.MicrosoftAccountHost
 
 private object DiTags {
     const val MODULE_MAIN = "main"
@@ -155,6 +173,8 @@ private object DiTags {
     const val TAG_LOCAL = "local"
     const val TAG_DESKTOP_TOOL_CATALOG = "desktopToolCatalog"
 }
+
+private val windowsDesktop = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
 
 val mainDiModule = DI.Module(DiTags.MODULE_MAIN) {
     import(runtimeCoreDiModule())
@@ -173,7 +193,7 @@ val mainDiModule = DI.Module(DiTags.MODULE_MAIN) {
     bindSingleton { InMemoryAudioRecorder(instance()) }
     bindSingleton<UiAudioRecorder>(overrides = true) { instance<InMemoryAudioRecorder>() }
     bindSingleton<PcmAudioFrameSource> { ActiveRecorderPcmAudioFrameSource(instance()) }
-    bindSingleton<PermissionPromptService>(overrides = true) { MacDesktopPermissionService() }
+    bindSingleton<PermissionPromptService>(overrides = true) { DesktopPermissionService() }
 
     // DB
     bindSingleton<CoroutineScope> {
@@ -271,7 +291,7 @@ val mainDiModule = DI.Module(DiTags.MODULE_MAIN) {
     bindSingleton { DeferredToolModifyPermissionBroker(instance(), instance()) }
     bindSingleton { TelegramContactSelectionBroker() }
     bindSingleton { TelegramChatSelectionBroker() }
-    bindSingleton { TelegramService() }
+    bindSingleton { TelegramService(scope = instance<CoroutineScope>() + Dispatchers.IO) }
     bindSingleton<TelegramUiService> { instance<TelegramService>() }
 
     // Tools
@@ -286,13 +306,57 @@ val mainDiModule = DI.Module(DiTags.MODULE_MAIN) {
     bindSingleton { ToolExtractText(instance()) }
     bindSingleton { ToolFindFilesByName(instance()) }
     bindSingleton { ToolReadPdfPages(instance()) }
-    bindSingleton { ToolOpen(instance(), instance()) }
-    bindSingleton { ToolCreateNewBrowserTab(instance()) }
+    if (windowsDesktop) {
+        bindSingleton { WindowsApplications() }
+        bindSingleton(tag = "microsoftHttp") {
+            HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build()
+        }
+        bindSingleton {
+            MicrosoftAccount(
+                System.getenv("SOUZ_MICROSOFT_CLIENT_ID").orEmpty(),
+                instance<SouzPaths>().stateRoot,
+                instance(tag = "microsoftHttp"),
+                instance<WindowsApplications>()::openUrl,
+            )
+        }
+        bindSingleton<MicrosoftAccountHost> { instance<MicrosoftAccount>() }
+        bindSingleton { MicrosoftGraph(instance(tag = "microsoftHttp"), instance<MicrosoftAccount>()::accessToken) }
+        bindSingleton { OutlookMail(instance(), instance()) }
+        bindSingleton {
+            val settings = instance<SettingsProvider>()
+            OutlookCalendar(instance(), instance(), { settings.defaultCalendar })
+        }
+        bindSingleton<CalendarListProvider>(overrides = true) { instance<OutlookCalendar>()::names }
+        bindSingleton {
+            val apps = instance<WindowsApplications>()
+            StickyNotes(instance(), instance()) {
+                if (!apps.launchInstalled("Microsoft.MicrosoftStickyNotes_8wekyb3d8bbwe!App")) {
+                    apps.openUrl(URI.create("https://www.onenote.com/stickynotes"))
+                }
+            }
+        }
+    }
+    bindSingleton { ToolOpen(instance(), instance(), if (windowsDesktop) instance<WindowsApplications>() else null) }
+    if (windowsDesktop) {
+        bindSingleton { WindowsChromiumProfiles(System.getenv("LOCALAPPDATA")?.let { Path.of(it) }) }
+        bindSingleton(tag = BrowserType.CHROME) { ToolWindowsBrowserInfo(BrowserType.CHROME, instance()) }
+        bindSingleton(tag = BrowserType.EDGE) { ToolWindowsBrowserInfo(BrowserType.EDGE, instance()) }
+    }
+    bindSingleton {
+        val apps = if (windowsDesktop) instance<WindowsApplications>() else null
+        ToolCreateNewBrowserTab(instance(), openWindowsUrl = apps?.let { it::openUrl })
+    }
     bindSingleton { ToolSafariInfo(instance()) }
-    bindSingleton { ToolBrowserHotkeys(instance()) }
+    bindSingleton {
+        val press = if (windowsDesktop) ::pressWindowsBrowserHotkey else instance<Keys>()::press
+        ToolBrowserHotkeys(press)
+    }
     bindSingleton { ToolFocusOnTab(instance()) }
     bindSingleton { ToolChromeInfo(instance()) }
-    bindSingleton { ToolOpenDefaultBrowser(instance(), instance()) }
+    bindSingleton {
+        val apps = if (windowsDesktop) instance<WindowsApplications>() else null
+        ToolOpenDefaultBrowser(instance(), instance(), openOnWindows = apps?.let { { openWindowsDefaultBrowser(it) } })
+    }
     bindSingleton { ToolSoundConfig(ConfigStore) }
     bindSingleton { ToolSoundConfigDiff(ConfigStore) }
     bindSingleton { ToolInstructionStore(ConfigStore, instance()) }
@@ -301,23 +365,25 @@ val mainDiModule = DI.Module(DiTags.MODULE_MAIN) {
     bindSingleton { ToolDeleteNote(instance(), instance()) }
     bindSingleton { ToolListNotes(instance()) }
     bindSingleton { ToolSearchNotes(instance()) }
-    bindSingleton { ToolShowApps(instance(), instance()) }
+    bindSingleton { ToolShowApps(instance(), instance(), if (windowsDesktop) instance<WindowsApplications>() else null) }
     bindSingleton { ToolCreatePlotFromCsv(instance()) }
     bindSingleton { ToolCalendarCreateEvent(instance()) }
     bindSingleton { ToolCalendarDeleteEvent(instance()) }
     bindSingleton { ToolCalendarListCalendars(instance()) }
-    bindSingleton<CalendarListProvider>(overrides = true) {
-        {
-            ToolRunBashCommand.sh(CalendarAppleScriptCommands.listCalendarsCommand(""))
-                .lines()
-                .asSequence()
-                .map { it.trim() }
-                .filter { it.startsWith("- ") }
-                .map { it.removePrefix("- ").trim() }
-                .filter { it.isNotBlank() }
-                .distinct()
-                .sorted()
-                .toList()
+    if (MacAppEnvironment.isMac) {
+        bindSingleton<CalendarListProvider>(overrides = true) {
+            {
+                ToolRunBashCommand.sh(CalendarAppleScriptCommands.listCalendarsCommand(""))
+                    .lines()
+                    .asSequence()
+                    .map { it.trim() }
+                    .filter { it.startsWith("- ") }
+                    .map { it.removePrefix("- ").trim() }
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                    .sorted()
+                    .toList()
+            }
         }
     }
     bindSingleton { ToolCalendarListEvents() }
@@ -328,13 +394,30 @@ val mainDiModule = DI.Module(DiTags.MODULE_MAIN) {
     bindSingleton { ToolMailReplyMessage(instance(), instance()) }
     bindSingleton { ToolMailSendNewMessage(instance(), instance()) }
     bindSingleton { ToolMailSearch(instance()) }
-    bindSingleton { ToolTextReplace(instance()) }
-    bindSingleton { ToolTextUnderSelection(instance(), instance()) }
+    if (MacAppEnvironment.isMac || windowsDesktop) {
+        bindSingleton {
+            ToolTextReplace(
+                instance(),
+                prepareWindowsPaste = if (windowsDesktop) ({ prepareWindowsCtrlShortcut(KeyEvent.VK_V) }) else null,
+            )
+        }
+        bindSingleton {
+            ToolTextUnderSelection(
+                instance(),
+                instance(),
+                prepareWindowsCopy = if (windowsDesktop) ({ prepareWindowsCtrlShortcut(KeyEvent.VK_C) }) else null,
+            )
+        }
+    }
     bindSingleton { ToolFindFolders(instance()) }
     bindSingleton { ToolUploadFile(instance()) }
     bindSingleton { ToolDownloadFile(instance()) }
-    bindSingleton { ToolTakeScreenshot(instance()) }
-    bindSingleton { ToolStartScreenRecording(instance()) }
+    if (MacAppEnvironment.isMac || windowsDesktop) {
+        bindSingleton {
+            ToolTakeScreenshot(instance(), captureOnWindows = if (windowsDesktop) ::captureWindowsDesktop else null)
+        }
+    }
+    if (MacAppEnvironment.isMac) bindSingleton { ToolStartScreenRecording(instance()) }
     bindSingleton { ToolCalculator() }
     bindSingleton { ExcelRead(instance()) }
     bindSingleton { ExcelReport(instance()) }
@@ -350,7 +433,14 @@ val mainDiModule = DI.Module(DiTags.MODULE_MAIN) {
     bindSingleton { ToolTelegramSearch(instance()) }
     bindSingleton { ToolTelegramSavedMessages(instance()) }
 
-    bindSingleton { DesktopDataExtractor(instance(), instance()) }
+    bindSingleton {
+        val profiles = if (windowsDesktop) instance<WindowsChromiumProfiles>() else null
+        DesktopDataExtractor(
+            instance(),
+            instance(),
+            windowsHistory = profiles?.let { { count -> it.history(detectWindowsDefaultBrowser(), count) } },
+        )
+    }
     bindSingleton { DesktopStructuredLogger() }
     bindSingleton<AgentTelemetry> { StructuredLoggingAgentTelemetry() }
 
@@ -407,8 +497,15 @@ val mainDiModule = DI.Module(DiTags.MODULE_MAIN) {
             liveSpeechProvider = instance(),
         )
     }
+    if (WindowsWhisperSpeechProvider.isSupported()) {
+        bindSingleton { WindowsWhisperSpeechProvider(instance(), instance<SouzPaths>().stateRoot, instance()) }
+        bindSingleton<WindowsSpeechModelHost> { instance<WindowsWhisperSpeechProvider>() }
+    }
     bindSingleton<SpeechRecognitionProvider> {
-        ModelAwareSpeechRecognitionProvider(instance(), instance(), instance(), instance(), instance())
+        ModelAwareSpeechRecognitionProvider(
+            instance(), instance(), instance(), instance(), instance(),
+            windowsSpeechProvider = instanceOrNull<WindowsWhisperSpeechProvider>(),
+        )
     }
     bindSingleton<UserMessageClassifier>(tag = DiTags.TAG_API) {
         when (System.getenv("SOUZ_CLASSIFIER")?.trim()?.lowercase()) {
@@ -437,7 +534,28 @@ val mainDiModule = DI.Module(DiTags.MODULE_MAIN) {
         )
     }
     bindSingleton<AgentToolCatalog>(tag = DiTags.TAG_DESKTOP_TOOL_CATALOG) {
-        AgentToolCatalog(
+        val portableTools = mapOf(
+            ToolCategory.CONFIG to listOf(
+                instance<ToolSoundConfig>().toGiga(),
+                instance<ToolSoundConfigDiff>().toGiga(),
+                instance<ToolInstructionStore>().toGiga(),
+            ),
+            ToolCategory.DATA_ANALYTICS to listOf(
+                instance<ToolUploadFile>().toGiga(),
+                instance<ToolDownloadFile>().toGiga(),
+            ),
+            ToolCategory.TELEGRAM to listOf(
+                instance<ToolTelegramReadInbox>().toGiga(),
+                instance<ToolTelegramGetHistory>().toGiga(),
+                instance<ToolTelegramSetState>().toGiga(),
+                instance<ToolTelegramSend>().toGiga(),
+                instance<ToolTelegramForward>().toGiga(),
+                instance<ToolTelegramSearch>().toGiga(),
+                instance<ToolTelegramSavedMessages>().toGiga(),
+            ),
+        )
+        // These tools automate macOS apps and frameworks, so other hosts must not construct them.
+        val macOsTools = if (MacAppEnvironment.isMac) {
             mapOf(
                 ToolCategory.BROWSER to listOf(
                     instance<ToolCreateNewBrowserTab>().toGiga(),
@@ -447,25 +565,12 @@ val mainDiModule = DI.Module(DiTags.MODULE_MAIN) {
                     instance<ToolChromeInfo>().toGiga(),
                     instance<ToolOpenDefaultBrowser>().toGiga(),
                 ),
-                ToolCategory.CONFIG to listOf(
-                    instance<ToolSoundConfig>().toGiga(),
-                    instance<ToolSoundConfigDiff>().toGiga(),
-                    instance<ToolInstructionStore>().toGiga(),
-                ),
                 ToolCategory.NOTES to listOf(
                     instance<ToolOpenNote>().toGiga(),
                     instance<ToolCreateNote>().toGiga(),
                     instance<ToolDeleteNote>().toGiga(),
                     instance<ToolListNotes>().toGiga(),
                     instance<ToolSearchNotes>().toGiga(),
-                ),
-                ToolCategory.APPLICATIONS to listOf(
-                    instance<ToolShowApps>().toGiga(),
-                    instance<ToolOpen>().toGiga(),
-                ),
-                ToolCategory.DATA_ANALYTICS to listOf(
-                    instance<ToolUploadFile>().toGiga(),
-                    instance<ToolDownloadFile>().toGiga(),
                 ),
                 ToolCategory.CALENDAR to listOf(
                     instance<ToolCalendarCreateEvent>().toGiga(),
@@ -486,21 +591,42 @@ val mainDiModule = DI.Module(DiTags.MODULE_MAIN) {
                     instance<ToolTextReplace>().toGiga(),
                     instance<ToolTextUnderSelection>().toGiga(),
                 ),
-                ToolCategory.TELEGRAM to listOf(
-                    instance<ToolTelegramReadInbox>().toGiga(),
-                    instance<ToolTelegramGetHistory>().toGiga(),
-                    instance<ToolTelegramSetState>().toGiga(),
-                    instance<ToolTelegramSend>().toGiga(),
-                    instance<ToolTelegramForward>().toGiga(),
-                    instance<ToolTelegramSearch>().toGiga(),
-                    instance<ToolTelegramSavedMessages>().toGiga(),
-                ),
                 ToolCategory.DESKTOP to listOf(
                     instance<ToolTakeScreenshot>().toGiga(),
                     instance<ToolStartScreenRecording>().toGiga(),
                 ),
             )
-        )
+        } else {
+            emptyMap()
+        }
+        val applications = if (MacAppEnvironment.isMac || windowsDesktop) {
+            mapOf(ToolCategory.APPLICATIONS to listOf(instance<ToolShowApps>().toGiga(), instance<ToolOpen>().toGiga()))
+        } else {
+            emptyMap()
+        }
+        val windowsTools = if (windowsDesktop) {
+            mapOf(
+                ToolCategory.MAIL to instance<OutlookMail>().tools(),
+                ToolCategory.CALENDAR to instance<OutlookCalendar>().tools(),
+                ToolCategory.NOTES to instance<StickyNotes>().tools(),
+                ToolCategory.BROWSER to listOf(
+                    instance<ToolCreateNewBrowserTab>().toGiga(),
+                    instance<ToolBrowserHotkeys>().toGiga(),
+                    instance<ToolWindowsBrowserInfo>(tag = BrowserType.CHROME).toGiga(),
+                    instance<ToolWindowsBrowserInfo>(tag = BrowserType.EDGE).toGiga(),
+                    instance<ToolOpenDefaultBrowser>().toGiga(),
+                ),
+                ToolCategory.DESKTOP to listOf(instance<ToolTakeScreenshot>().toGiga()),
+                ToolCategory.TEXT_REPLACE to listOf(
+                    instance<ToolGetClipboard>().toGiga(),
+                    instance<ToolTextReplace>().toGiga(),
+                    instance<ToolTextUnderSelection>().toGiga(),
+                ),
+            )
+        } else {
+            emptyMap()
+        }
+        AgentToolCatalog(portableTools + macOsTools + applications + windowsTools)
     }
     bindSingleton {
         ToolsFactory(

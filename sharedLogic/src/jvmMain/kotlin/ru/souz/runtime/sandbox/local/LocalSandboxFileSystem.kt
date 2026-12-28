@@ -10,11 +10,14 @@ import ru.souz.runtime.sandbox.uniqueTrashTarget
 import ru.souz.tool.BadInputException
 import ru.souz.runtime.files.ForbiddenFolder
 import java.awt.Desktop
+import java.io.IOException
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
+import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
 
 internal class LocalSandboxFileSystem(
@@ -53,11 +56,12 @@ internal class LocalSandboxFileSystem(
         )
     }
 
-    override fun isPathSafe(path: SandboxPathInfo): Boolean {
+    override fun isPathSafe(path: SandboxPathInfo): Boolean = isPathSafe(path, forbiddenPaths().map(Path::of))
+
+    private fun isPathSafe(path: SandboxPathInfo, forbidden: List<Path>): Boolean {
         val candidate = Path.of(path.path).normalize()
         val effectiveCandidate = resolveEffectivePath(candidate) ?: return false
-        return effectiveCandidate.startsWith(homeRoot) &&
-            forbiddenPaths().map(Path::of).none(effectiveCandidate::startsWith)
+        return effectiveCandidate.startsWith(homeRoot) && forbidden.none(effectiveCandidate::startsWith)
     }
 
     override fun forbiddenPaths(): List<String> {
@@ -156,17 +160,75 @@ internal class LocalSandboxFileSystem(
             throw BadInputException("Invalid directory path: ${root.rawPath}")
         }
 
-        return rootPath.toFile().walkTopDown()
-            .onEnter { file ->
-                val info = resolvePath(file.path)
-                file.toPath() == rootPath || (isPathSafe(info) && (includeHidden || !file.name.startsWith('.')))
+        require(maxDepth > 0) { "Directory walk depth must be positive" }
+        val forbidden = forbiddenPaths().map(Path::of)
+        val descendants = ArrayList<SandboxPathInfo>()
+        fun hidden(dir: Path) = !includeHidden && dir.fileName.toString().startsWith('.')
+
+        // Walk resolved targets but keep the caller's path through each directory link.
+        fun walk(realRoot: Path, listedRoot: Path, depth: Int, linkParents: List<Path>) {
+            fun listedPath(real: Path) =
+                if (realRoot == listedRoot) real else listedRoot.resolve(realRoot.relativize(real))
+
+            fun addResolved(real: Path) {
+                val listed = listedPath(real)
+                val info = resolvePath(listed.toString())
+                if (!isPathSafe(info, forbidden)) return
+                val remaining = depth - (real.nameCount - realRoot.nameCount)
+                val descend = info.isDirectory && remaining > 0
+                if (descend && hidden(listed)) return
+                descendants += info
+                if (!descend) return
+
+                // A link may point to any ancestor, including one between two links.
+                val target = Path.of(info.path)
+                val parents = linkParents.plusElement(real.parent)
+                if (parents.none { it.startsWith(target) }) walk(target, listed, remaining, parents)
             }
-            .maxDepth(maxDepth)
-            .filter { it.toPath() != rootPath }
-            .map { resolvePath(it.path) }
-            .filter(::isPathSafe)
-            .toList()
+
+            Files.walkFileTree(realRoot, emptySet(), depth, object : SimpleFileVisitor<Path>() {
+                override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
+                    if (dir == realRoot) return FileVisitResult.CONTINUE
+                    if (attrs.isOther) {
+                        // Windows junction or another reparse point.
+                        addResolved(dir)
+                        return FileVisitResult.SKIP_SUBTREE
+                    }
+                    if (hidden(dir) || forbidden.any(dir::startsWith)) return FileVisitResult.SKIP_SUBTREE
+                    descendants += plainPathInfo(listedPath(dir), dir, attrs)
+                    return FileVisitResult.CONTINUE
+                }
+
+                override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                    when {
+                        attrs.isSymbolicLink || attrs.isOther -> addResolved(file)
+                        forbidden.none(file::startsWith) -> descendants += plainPathInfo(listedPath(file), file, attrs)
+                    }
+                    return FileVisitResult.CONTINUE
+                }
+
+                override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult {
+                    if (file != realRoot) addResolved(file)
+                    return FileVisitResult.CONTINUE
+                }
+            })
+        }
+
+        walk(rootPath, rootPath, maxDepth, emptyList())
+        return descendants
     }
+
+    private fun plainPathInfo(listed: Path, real: Path, attrs: BasicFileAttributes) = SandboxPathInfo(
+        rawPath = listed.toString(),
+        path = real.toString(),
+        name = real.fileName.toString(),
+        parentPath = real.parent?.toString(),
+        exists = true,
+        isDirectory = attrs.isDirectory,
+        isRegularFile = attrs.isRegularFile,
+        isSymbolicLink = false,
+        sizeBytes = attrs.size(),
+    )
 
     override fun move(
         source: SandboxPathInfo,

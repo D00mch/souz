@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.SnackbarHost
 import androidx.compose.material.SnackbarHostState
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -31,12 +32,16 @@ import ru.souz.db.SettingsProvider
 import ru.souz.ui.host.SettingsHostPreferences
 import ru.souz.tool.ToolCategory
 import ru.souz.ui.AppTheme
+import ru.souz.ui.rememberWindowsUiStyle
 import ru.souz.ui.main.MainScreen
 import ru.souz.ui.memory.MemoryScreen
 import ru.souz.ui.setup.SetupScreen
 import ru.souz.ui.settings.SettingsScreen
 import ru.souz.ui.tools.ToolDetailsScreen
 import ru.souz.ui.tools.ToolsScreen
+import java.awt.KeyEventDispatcher
+import java.awt.KeyboardFocusManager
+import java.awt.event.KeyEvent as AwtKeyEvent
 import java.util.*
 import java.net.HttpURLConnection
 import java.net.URI
@@ -54,6 +59,7 @@ fun App(
     val settingsProvider: SettingsProvider by di.instance()
     val settingsHostPreferences: SettingsHostPreferences by di.instance()
     val themeMode by settingsHostPreferences.themeMode.collectAsState()
+    val windowsStyle = rememberWindowsUiStyle()
     var currentScreen: Screen by remember {
         mutableStateOf(if (settingsProvider.onboardingCompleted) Main else Setup)
     }
@@ -61,6 +67,27 @@ fun App(
     val snackbarHostState = remember { SnackbarHostState() }
     val snackbarScope = rememberCoroutineScope()
     val isOnline = remember { mutableStateOf(true) }
+    val window = LocalWindowScope.current?.window
+    DisposableEffect(window, windowsStyle != null) {
+        if (window == null || windowsStyle == null) return@DisposableEffect onDispose { }
+        // Windows AWT reports the comma key as Cyrillic б with the Russian layout active.
+        val russianCommaKey = AwtKeyEvent.getExtendedKeyCodeForChar('б'.code)
+        val dispatcher = KeyEventDispatcher { event ->
+            val isCommaKey = event.keyCode == AwtKeyEvent.VK_COMMA ||
+                (russianCommaKey != AwtKeyEvent.VK_UNDEFINED && event.extendedKeyCode == russianCommaKey)
+            if (event.id == AwtKeyEvent.KEY_PRESSED && isCommaKey && event.isControlDown &&
+                !event.isShiftDown && !event.isAltDown && !event.isMetaDown && window.isFocused
+            ) {
+                currentScreen = Settings
+                true
+            } else {
+                false
+            }
+        }
+        val focusManager = KeyboardFocusManager.getCurrentKeyboardFocusManager()
+        focusManager.addKeyEventDispatcher(dispatcher)
+        onDispose { focusManager.removeKeyEventDispatcher(dispatcher) }
+    }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -75,17 +102,20 @@ fun App(
     AppTheme(
         themeMode = themeMode,
         systemDark = isSystemInDarkMode(),
+        windowsStyle = windowsStyle,
     ) {
         Surface(
             modifier = Modifier.fillMaxSize(),
-            color = Color.Transparent
+            color = if (windowsStyle != null) MaterialTheme.colorScheme.background else Color.Transparent
         ) {
             SharedTransitionLayout {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .onPreviewKeyEvent { event ->
-                            if (event.type == KeyEventType.KeyDown && event.isMetaPressed && event.key == Key.Comma) {
+                            if (windowsStyle == null && event.type == KeyEventType.KeyDown &&
+                                event.isMetaPressed && event.key == Key.Comma
+                            ) {
                                 currentScreen = Settings
                                 true
                             } else {

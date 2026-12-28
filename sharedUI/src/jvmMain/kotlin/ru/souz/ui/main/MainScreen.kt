@@ -213,30 +213,32 @@ fun MainScreenContent(
                         horizontalArrangement = Arrangement.Start,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        MacTrafficLightButton(
-                            color = Color(0xFFFF5F57),
-                            kind = MacTrafficKind.Close,
-                            onClick = onClose
-                        )
-                        Spacer(Modifier.width(MacTrafficRowSpacing))
-                        MacTrafficLightButton(
-                            color = Color(0xFFFFBD2E),
-                            kind = MacTrafficKind.Minimize,
-                            onClick = onMinimize
-                        )
-                        Spacer(Modifier.width(MacTrafficRowSpacing))
-                        MacTrafficLightButton(
-                            color = Color(0xFF28C940),
-                            kind = MacTrafficKind.Maximize,
-                            onClick = onToggleMaximize
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Box(
-                            modifier = Modifier
-                                .size(width = 1.dp, height = 16.dp)
-                                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
-                        )
-                        Spacer(Modifier.width(12.dp))
+                        if ((window as? java.awt.Frame)?.isUndecorated != false) {
+                            MacTrafficLightButton(
+                                color = Color(0xFFFF5F57),
+                                kind = MacTrafficKind.Close,
+                                onClick = onClose
+                            )
+                            Spacer(Modifier.width(MacTrafficRowSpacing))
+                            MacTrafficLightButton(
+                                color = Color(0xFFFFBD2E),
+                                kind = MacTrafficKind.Minimize,
+                                onClick = onMinimize
+                            )
+                            Spacer(Modifier.width(MacTrafficRowSpacing))
+                            MacTrafficLightButton(
+                                color = Color(0xFF28C940),
+                                kind = MacTrafficKind.Maximize,
+                                onClick = onToggleMaximize
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 1.dp, height = 16.dp)
+                                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+                            )
+                            Spacer(Modifier.width(12.dp))
+                        }
                         Box(
                             modifier = Modifier.size(TopActionButtonSize),
                             contentAlignment = Alignment.TopEnd
@@ -365,6 +367,7 @@ fun MainScreenContent(
                     isOnline = isOnline,
                     isSpeaking = state.isSpeaking,
                     isSandboxed = state.isSandboxed,
+                    voiceInputShortcutLabel = state.voiceInputShortcutLabel,
                     voiceInputDisabledReason = state.voiceInputDisabledReason,
                     ambientSuggestions = state.ambientSuggestions,
                     onModelChange = onChatModelChange,
@@ -648,7 +651,7 @@ private fun chatMarkdownColors(textColor: Color) = DefaultMarkdownColors(
     text = textColor,
     codeText = MaterialTheme.colorScheme.onSurface,
     codeBackground = MaterialTheme.colorScheme.surfaceVariant,
-    inlineCodeText = MaterialTheme.colorScheme.primary,
+    inlineCodeText = MaterialTheme.souzColors.chat.inlineCodeText,
     inlineCodeBackground = MaterialTheme.colorScheme.primaryContainer,
     dividerColor = textColor.copy(alpha = 0.2f),
     linkText = MaterialTheme.colorScheme.secondary,
@@ -689,7 +692,7 @@ private fun chatMarkdownTypography(
         paragraph = baseStyle,
         code = codeStyle,
         inlineCode = codeStyle.copy(
-            color = MaterialTheme.colorScheme.primary,
+            color = MaterialTheme.souzColors.chat.inlineCodeText,
             background = MaterialTheme.colorScheme.primaryContainer,
         ),
         quote = baseStyle.copy(color = Color.Gray, fontStyle = FontStyle.Italic),
@@ -973,6 +976,7 @@ fun ChatModeContent(
     isOnline: Boolean,
     isSpeaking: Boolean,
     isSandboxed: Boolean,
+    voiceInputShortcutLabel: String?,
     voiceInputDisabledReason: String?,
     ambientSuggestions: List<AmbientSuggestionUiModel>,
     onModelChange: (String) -> Unit,
@@ -1215,6 +1219,7 @@ fun ChatModeContent(
             onStopSpeaking = onStopSpeech,
             enabled = pendingInputSubmission == null && !isProcessing && !isAwaitingToolReview,
             isSandboxed = isSandboxed,
+            voiceInputShortcutLabel = voiceInputShortcutLabel,
             focusRequester = focusRequester,
             selectedModel = selectedModel,
             availableModelAliases = availableModelAliases,

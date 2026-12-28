@@ -2,6 +2,7 @@ package ru.souz.tool.mail
 
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import org.junit.jupiter.api.condition.DisabledOnOs
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 import ru.souz.tool.ToolRunBashCommand
@@ -74,6 +75,7 @@ class MailAppleScriptCommandsTest {
 
     @ParameterizedTest
     @ValueSource(booleans = [false, true])
+    @DisabledOnOs(OS.WINDOWS, disabledReason = "Tests the POSIX shell used to pass arguments to macOS AppleScript.")
     fun `mail fields survive the shell as arguments rather than executable source`(send: Boolean) {
         val directory = Files.createTempDirectory("mail-command-test").toFile()
         try {

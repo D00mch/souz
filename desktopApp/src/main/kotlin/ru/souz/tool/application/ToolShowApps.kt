@@ -10,6 +10,7 @@ import ru.souz.runtime.files.FilesToolUtil
 class ToolShowApps(
     private val filesToolUtil: FilesToolUtil,
     private val bash: ToolRunBashCommand = ToolRunBashCommand,
+    private val windowsApplications: WindowsApplications? = null,
 ) : ToolSetup<ToolShowApps.Input> {
 
     data class Input(
@@ -20,7 +21,9 @@ class ToolShowApps(
     enum class AppState { installed, running, }
 
     override val name: String = "ShowApps"
-    override val description: String = "Shows installed or running (launched) apps"
+    override val description: String = if (windowsApplications != null) {
+        "Shows installed apps or processes with visible, titled windows. Running entries include the process ID."
+    } else "Shows installed or running (launched) apps"
     override val fewShotExamples: List<FewShotExample> = listOf(
         FewShotExample(
             request = "Покажи список открытых приложений",
@@ -41,12 +44,23 @@ class ToolShowApps(
   "app-pid" : 54353
 }]
 ```
-The "app-pid" only returned for running apps with `${AppState.running}` input.
+The "app-pid" only returned for running apps with `${AppState.running}` input. On Windows, the "app-bundle-id" contains the installed Shell ID or the running process's executable path.
             """.trimMargin())
         )
     )
 
-    override fun invoke(input: Input, meta: ToolInvocationMeta): String = when (input.state) {
+    override fun invoke(input: Input, meta: ToolInvocationMeta): String {
+        windowsApplications?.let { apps ->
+            val entries = when (input.state) {
+                AppState.installed -> apps.installed()
+                AppState.running -> apps.running()
+            }
+            return restJsonMapper.writeValueAsString(entries)
+        }
+        return showMacApps(input.state)
+    }
+
+    private fun showMacApps(state: AppState): String = when (state) {
         AppState.installed -> {
             val script = filesToolUtil.resourceAsText("scripts/show_installed_apps.sh")
             val appsLines = ToolRunBashCommand.sh(script)

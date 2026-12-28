@@ -10,13 +10,12 @@ import ru.souz.tool.ReturnProperty
 import ru.souz.tool.ToolRunBashCommand
 import ru.souz.tool.ToolSetup
 import java.awt.Toolkit
-import java.awt.datatransfer.StringSelection
-import java.awt.datatransfer.Transferable
 import java.util.UUID
 
 class ToolTextUnderSelection(
     private val bash: ToolRunBashCommand,
     private val toolGetClipboard: ToolGetClipboard,
+    private val prepareWindowsCopy: (() -> (() -> Unit))? = null,
 ) : ToolSetup<ToolTextUnderSelection.Input> {
     object Input
 
@@ -32,14 +31,17 @@ class ToolTextUnderSelection(
     }
 
     private fun getDataFromSelectionWithKeys(meta: ToolInvocationMeta): String {
+        val dispatch: () -> Unit = prepareWindowsCopy?.invoke() ?: { bash.apple(SCRIPT) }
         val clipboard = Toolkit.getDefaultToolkit().systemClipboard
-        val previousContent: Transferable? = runCatching { clipboard.getContents(null) }.getOrNull()
         val marker = "SOUZ_SELECTION_MARKER_${UUID.randomUUID()}"
-        runCatching { clipboard.setContents(StringSelection(marker), null) }
 
+        return ClipboardTransactions.withTemporaryText(clipboard, marker) { readSelection(meta, marker, dispatch) }
+    }
+
+    private fun readSelection(meta: ToolInvocationMeta, marker: String, dispatch: () -> Unit): String {
         var copySettled = false
         return try {
-            bash.apple(SCRIPT)
+            dispatch()
 
             repeat(COPY_RETRY_ATTEMPTS) {
                 Thread.sleep(COPY_RETRY_DELAY_MS)
@@ -54,11 +56,8 @@ class ToolTextUnderSelection(
             copySettled = true
             NO_SELECTION_ERROR
         } finally {
-            // Cmd+C may still complete after interruption of the command or clipboard polling.
+            // Copy can still complete after interruption of dispatch or clipboard polling.
             if (!copySettled) ClipboardTransactions.settle(COPY_RETRY_ATTEMPTS * COPY_RETRY_DELAY_MS)
-            if (previousContent != null) {
-                runCatching { clipboard.setContents(previousContent, null) }
-            }
         }
     }
 

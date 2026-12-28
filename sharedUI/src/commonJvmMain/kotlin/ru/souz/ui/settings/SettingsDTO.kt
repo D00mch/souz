@@ -82,6 +82,8 @@ data class SettingsState(
     val availableAmbientAnalysisModels: List<LLMModel> = emptyList(),
     val availableEmbeddingsModels: List<EmbeddingsModel> = emptyList(),
     val availableVoiceRecognitionModels: List<VoiceRecognitionModel> = emptyList(),
+    val canInstallWindowsSpeech: Boolean = false,
+    val isInstallingWindowsSpeech: Boolean = false,
     val systemPrompt: String = "",
     val requestTimeoutMillis: Long = DEFAULT_REQUEST_TIMEOUT_MILLIS,
     val requestTimeoutInput: String = DEFAULT_REQUEST_TIMEOUT_MILLIS.toString(),
@@ -99,6 +101,9 @@ data class SettingsState(
     val isBalanceLoading: Boolean = false,
     val balance: List<LLMResponse.BalanceItem> = emptyList(),
     val balanceError: String? = null,
+    val microsoftAccount: ru.souz.ui.host.MicrosoftAccountStatus? = null,
+    val microsoftAccountBusy: Boolean = false,
+    val microsoftAccountError: String? = null,
     val defaultCalendar: String? = null,
     val availableCalendars: List<String> = emptyList(),
     val isLoadingCalendars: Boolean = false,
@@ -165,6 +170,8 @@ sealed interface SettingsEvent : VMEvent {
     object CancelLocalModelDownload : SettingsEvent
     data class SelectEmbeddingsModel(val model: EmbeddingsModel): SettingsEvent
     data class SelectVoiceRecognitionModel(val model: VoiceRecognitionModel): SettingsEvent
+    object InstallWindowsSpeech : SettingsEvent
+    object CancelWindowsSpeechInstall : SettingsEvent
     data class InputRequestTimeoutMillis(val millis: String) : SettingsEvent
     data class InputContextSize(val size: String) : SettingsEvent
     data class InputTemperature(val temperature: String) : SettingsEvent
@@ -189,6 +196,8 @@ sealed interface SettingsEvent : VMEvent {
     object OpenPrivacyPolicy: SettingsEvent
     object RefreshBalance: SettingsEvent
     data class SelectDefaultCalendar(val name: String?) : SettingsEvent
+    object ConnectMicrosoft : SettingsEvent
+    object DisconnectMicrosoft : SettingsEvent
     object FetchCalendars : SettingsEvent
     
     // Graph Logs

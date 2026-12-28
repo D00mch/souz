@@ -351,12 +351,8 @@ internal class TelegramBotWorkflow(
 
     private suspend fun sendTextMessage(tdClient: SimpleTelegramClient, chatId: Long, text: String): TdApi.Message {
         return tdClient.send(
-            TdApi.SendMessage(
+            telegramSendMessage(
                 chatId,
-                0L,
-                null,
-                null,
-                null,
                 TdApi.InputMessageText(
                     TdApi.FormattedText(text, null),
                     null,
@@ -465,24 +461,7 @@ internal class TelegramBotWorkflow(
         }
 
         tdClient.send(
-            TdApi.SendMessage(
-                chatId,
-                0L,
-                null,
-                null,
-                null,
-                TdApi.InputMessagePhoto(
-                    TdApi.InputFileLocal(avatarFilePath.toAbsolutePath().toString()),
-                    null,
-                    null,
-                    0,
-                    0,
-                    null,
-                    false,
-                    null,
-                    false,
-                ),
-            ),
+            telegramSendMessage(chatId, telegramLocalPhoto(avatarFilePath.toAbsolutePath().toString())),
         ).awaitResult()
     }
 

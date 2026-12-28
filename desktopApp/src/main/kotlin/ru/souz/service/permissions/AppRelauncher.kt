@@ -1,59 +1,80 @@
 package ru.souz.service.permissions
 
-import io.ktor.util.logging.debug
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
-import java.nio.file.Paths
+import java.nio.file.Path
 import kotlin.io.path.extension
 import kotlin.system.exitProcess
 
-/**
- * Relaunches the packaged application (DMG/APP image) or the current JVM
- * invocation. This is helpful when macOS privacy permissions (e.g., Input
- * Monitoring) are granted and the running process needs to be restarted for
- * the new entitlements to take effect.
- */
 object AppRelauncher {
-    private const val MAC_APP_EXTENSION = "app"
-    private val l = LoggerFactory.getLogger(AppRelauncher::class.java)
+    private const val ARGUMENT_FILE_PROPERTY = "souz.desktop.relaunch.args"
+    private const val ARGUMENT_FILE_PREFIX = "souz-desktop-relaunch-"
+    private val log = LoggerFactory.getLogger(AppRelauncher::class.java)
 
-    fun relaunch(): Boolean {
-        // Prefer the launcher path provided by jpackage (used by Compose Desktop).
-        val packagedAppPath = System.getProperty("jpackage.app-path")
-        l.debug { "packagedAppPath: $packagedAppPath" }
-        val builder = when {
-            !packagedAppPath.isNullOrBlank() -> {
-                val appPath = Paths.get(packagedAppPath)
-                l.debug { "appPath: $appPath" }
-                when {
-                    Files.isDirectory(appPath) && appPath.extension.equals(MAC_APP_EXTENSION, ignoreCase = true) -> {
-                        l.info("About to open with -n")
-                        ProcessBuilder("open", "-n", appPath.toString())
-                    }
-
-                    else -> {
-                        l.info("Just using 'ProcessBuilder(appPath.toString())'")
-                        ProcessBuilder(appPath.toString())
-                    }
-                }
-            }
-
-            else -> {
-                val javaBin = Paths.get(System.getProperty("java.home"), "bin", "java").toString()
-                val classpath = System.getProperty("java.class.path")
-                val mainCommand = System.getProperty("sun.java.command")
-                l.debug { "javaBin $javaBin, classpath $classpath, mainCommand $mainCommand" }
-                ProcessBuilder(javaBin, "-cp", classpath, mainCommand)
-            }
+    fun relaunch(): Boolean = try {
+        val packagedApp = System.getProperty("jpackage.app-path")?.takeIf(String::isNotBlank)
+        when {
+            packagedApp != null -> startPackaged(Path.of(packagedApp))
+            System.getProperty("os.name").startsWith("Windows", ignoreCase = true) -> startWindowsSource()
+            else -> ProcessBuilder(
+                Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-cp",
+                System.getProperty("java.class.path"),
+                System.getProperty("sun.java.command"),
+            ).start()
         }
+        log.info("Relaunch process started, exiting current process")
+        exitProcess(0)
+    } catch (error: Exception) {
+        log.error("Failed to relaunch application", error)
+        false
+    }
 
-        return try {
-            builder.start()
-            l.info("Relaunch process started, exiting current process")
-            exitProcess(0)
-        } catch (e: Exception) {
-            l.error("Failed to relaunch application", e)
-            false
+    private fun startPackaged(app: Path) {
+        val command = if (Files.isDirectory(app) && app.extension.equals("app", ignoreCase = true)) {
+            listOf("open", "-n", app.toString())
+        } else {
+            listOf(app.toString())
         }
+        ProcessBuilder(command).start()
+    }
+
+    private fun startWindowsSource() {
+        val args = Files.createTempFile(ARGUMENT_FILE_PREFIX, ".args")
+        try {
+            writeWindowsSourceArguments(args, System.getProperty("java.class.path"))
+            val java = Path.of(System.getProperty("java.home"), "bin", "javaw.exe")
+            ProcessBuilder(java.toString(), "@${args.toAbsolutePath()}").start()
+        } catch (error: Exception) {
+            runCatching { Files.deleteIfExists(args) }
+            throw error
+        }
+    }
+
+    internal fun writeWindowsSourceArguments(file: Path, classpath: String) {
+        // The Compose classpath can exceed the Windows CreateProcess command length.
+        val argumentFile = file.toAbsolutePath()
+        val arguments = listOf(
+            "-D$ARGUMENT_FILE_PROPERTY=$argumentFile",
+            "-Djava.io.tmpdir=${argumentFile.parent}",
+            "-Duser.home=${System.getProperty("user.home")}",
+            "-cp",
+            classpath,
+            "ru.souz.MainKt",
+        )
+        Files.writeString(file, arguments.joinToString("\n", postfix = "\n") { argument ->
+            "\"" + argument.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+        })
+    }
+
+    internal fun removeConsumedArguments() {
+        val argumentFile = System.clearProperty(ARGUMENT_FILE_PROPERTY) ?: return
+        runCatching {
+            val file = Path.of(argumentFile).toAbsolutePath().normalize()
+            val temp = Path.of(System.getProperty("java.io.tmpdir")).toAbsolutePath().normalize()
+            if (file.parent == temp && file.fileName.toString().startsWith(ARGUMENT_FILE_PREFIX) && file.extension == "args") {
+                Files.deleteIfExists(file)
+            }
+        }.onFailure { log.warn("Failed to remove the relaunch argument file", it) }
     }
 }

@@ -11,6 +11,7 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
+import com.sun.jna.Platform
 import androidx.compose.ui.window.rememberWindowState
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
@@ -33,6 +34,9 @@ import ru.souz.llms.http.ProviderHttpClients
 import ru.souz.service.mcp.McpClientManager
 import ru.souz.service.maintenance.DesktopStateCleanup
 import ru.souz.service.observability.DesktopStructuredLogger
+import ru.souz.service.permissions.AppRelauncher
+import ru.souz.service.permissions.MacAppEnvironment
+import ru.souz.tool.browser.detectWindowsDefaultBrowser
 import ru.souz.ui.host.DesktopSettingsHostPreferences
 import ru.souz.ui.host.SettingsHostPreferences
 import ru.souz.ui.rememberDockWindowController
@@ -40,16 +44,21 @@ import ru.souz.ui.macos.MacWindowVibrancy
 import ru.souz.ui.common.MAIN_WINDOW_MIN_HEIGHT_PX
 import ru.souz.ui.common.MAIN_WINDOW_MIN_WIDTH_PX
 import java.awt.Dimension
-import java.awt.SystemColor.window
 
 import androidx.compose.ui.res.painterResource as jvmPainterResource
 
 private val startupLog = LoggerFactory.getLogger("AppStartup")
 
 fun main() {
+    AppRelauncher.removeConsumedArguments()
     logStartupPlatformInfo()
     val settingsHostPreferences = DesktopSettingsHostPreferences()
-    val agentRuntimeEnvironment = DesktopAgentRuntimeEnvironment(settingsHostPreferences.originalLocale)
+    val locale = settingsHostPreferences.originalLocale
+    val agentRuntimeEnvironment = if (Platform.isWindows()) {
+        DesktopAgentRuntimeEnvironment(locale, ::detectWindowsDefaultBrowser)
+    } else {
+        DesktopAgentRuntimeEnvironment(locale)
+    }
     settingsHostPreferences.applyInterfaceLanguage()
 
     application(exitProcessOnExit = false) {
@@ -61,6 +70,7 @@ fun main() {
             val di = localDI()
             val settingsProvider: SettingsProvider by di.instance()
             val mcpClientManager: McpClientManager by di.instance()
+            val telegramService: ru.souz.service.telegram.TelegramService by di.instance()
             val telegramBotController: ru.souz.service.telegram.TelegramBotController by di.instance()
             val localLlamaRuntime: LocalLlamaRuntime by di.instance()
             val providerHttpClients: ProviderHttpClients by di.instance()
@@ -72,6 +82,7 @@ fun main() {
             val processResources = remember(
                 localLlamaRuntime,
                 mcpClientManager,
+                telegramService,
                 telegramBotController,
                 log,
                 appScope,
@@ -82,6 +93,7 @@ fun main() {
                     applicationScope = appScope,
                     localLlamaRuntime = localLlamaRuntime,
                     mcpClientManager = mcpClientManager,
+                    telegramService = telegramService,
                     telegramBotController = telegramBotController,
                     providerHttpClients = providerHttpClients,
                     gigaHttpClientResource = gigaHttpClientResource,
@@ -111,8 +123,9 @@ fun main() {
                 }
             }
             
+            val isMacOs = MacAppEnvironment.isMac
             try {
-                if (System.getProperty("os.name").contains("Mac")) {
+                if (isMacOs) {
                     Thread.currentThread().contextClassLoader
                         .getResourceAsStream("icon-light.png")?.use {
                             java.awt.Taskbar.getTaskbar().iconImage = javax.imageio.ImageIO.read(it)
@@ -122,8 +135,9 @@ fun main() {
                 println("Failed to set dock icon: ${e.message}")
             }
 
-            val maxWindowWidthPx = 896
-            val maxWindowHeightPx = 700
+            val nativeWindowsFrame = remember { System.getProperty("os.name").startsWith("Windows", ignoreCase = true) }
+            val maxWindowWidthPx = if (nativeWindowsFrame) Int.MAX_VALUE else 896
+            val maxWindowHeightPx = if (nativeWindowsFrame) Int.MAX_VALUE else 700
             val initialWidth = settingsProvider.initialWindowWidthDp
                 .coerceIn(MAIN_WINDOW_MIN_WIDTH_PX, maxWindowWidthPx)
                 .dp
@@ -136,7 +150,6 @@ fun main() {
                 height = initialHeight,
                 position = WindowPosition.Aligned(Alignment.BottomEnd)
             )
-            val isMacOs = remember { System.getProperty("os.name").contains("Mac", ignoreCase = true) }
             val windowController = rememberDockWindowController(windowState, enabled = isMacOs)
             val onWindowClose = if (isMacOs) windowController::hideWindow else ::exitApplication
 
@@ -148,35 +161,39 @@ fun main() {
                 },
                 icon = jvmPainterResource("icon-light.png"),
                 state = windowState,
-                transparent = true,
-                undecorated = true,
+                transparent = !nativeWindowsFrame,
+                undecorated = !nativeWindowsFrame,
                 resizable = true,
                 alwaysOnTop = false
             ) {
                 LaunchedEffect(window) {
                     window.minimumSize = Dimension(MAIN_WINDOW_MIN_WIDTH_PX, MAIN_WINDOW_MIN_HEIGHT_PX)
-                    window.maximumSize = Dimension(maxWindowWidthPx, maxWindowHeightPx)
-                    if (window.width !in MAIN_WINDOW_MIN_WIDTH_PX..maxWindowWidthPx ||
-                        window.height !in MAIN_WINDOW_MIN_HEIGHT_PX..maxWindowHeightPx
-                    ) {
-                        window.setSize(
-                            window.width.coerceIn(MAIN_WINDOW_MIN_WIDTH_PX, maxWindowWidthPx),
-                            window.height.coerceIn(MAIN_WINDOW_MIN_HEIGHT_PX, maxWindowHeightPx)
-                        )
+                    if (!nativeWindowsFrame) {
+                        window.maximumSize = Dimension(maxWindowWidthPx, maxWindowHeightPx)
+                        if (window.width !in MAIN_WINDOW_MIN_WIDTH_PX..maxWindowWidthPx ||
+                            window.height !in MAIN_WINDOW_MIN_HEIGHT_PX..maxWindowHeightPx
+                        ) {
+                            window.setSize(
+                                window.width.coerceIn(MAIN_WINDOW_MIN_WIDTH_PX, maxWindowWidthPx),
+                                window.height.coerceIn(MAIN_WINDOW_MIN_HEIGHT_PX, maxWindowHeightPx)
+                            )
+                        }
                     }
 
-                    // AWT peer can be unavailable on first frame; retry briefly.
-                    repeat(10) {
-                        if (MacWindowVibrancy.install(window)) {
-                            return@LaunchedEffect
+                    if (isMacOs) {
+                        // AWT peer can be unavailable on first frame; retry briefly.
+                        repeat(10) {
+                            if (MacWindowVibrancy.install(window)) {
+                                return@LaunchedEffect
+                            }
+                            delay(80)
                         }
-                        delay(80)
                     }
                 }
 
                 DisposableEffect(window) {
                     onDispose {
-                        MacWindowVibrancy.uninstall(window)
+                        if (isMacOs) MacWindowVibrancy.uninstall(window)
                     }
                 }
 
@@ -185,6 +202,8 @@ fun main() {
                         .distinctUntilChanged()
                         .debounce(1000)
                         .collect { size ->
+                            val floating = !windowState.isMinimized && windowState.placement == WindowPlacement.Floating
+                            if (nativeWindowsFrame && !floating) return@collect
                             settingsProvider.initialWindowWidthDp = size.width.value.roundToInt()
                             settingsProvider.initialWindowHeightDp = size.height.value.roundToInt()
                         }

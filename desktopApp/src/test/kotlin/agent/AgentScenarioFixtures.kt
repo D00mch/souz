@@ -9,6 +9,7 @@ import ru.souz.tool.browser.ToolSafariInfo
 import ru.souz.tool.dataAnalytics.ToolCreatePlotFromCsv
 import ru.souz.tool.dataAnalytics.excel.ExcelRead
 import ru.souz.tool.files.ToolModifyFile
+import java.io.File
 import java.nio.file.Path
 import java.time.LocalDate
 
@@ -111,7 +112,7 @@ internal class ScenarioFiles(initial: Map<String, String>, directories: Set<Stri
     private fun directoryPrefix(path: String): String {
         val directory = canonical(path)
         if (directory !in knownDirectories) throw BadInputException("Directory not found: $path")
-        return directory.trimEnd('/') + "/"
+        return directory.trimEnd(File.separatorChar) + File.separator
     }
 
     fun snapshot(): Map<String, String> = files.toMap()
@@ -122,7 +123,7 @@ internal class ScenarioFiles(initial: Map<String, String>, directories: Set<Stri
         val query = name.trim()
         if (query.isBlank()) throw BadInputException("fileName must not be empty")
         return restJsonMapper.writeValueAsString(files.keys.filter {
-            it.startsWith(prefix) && it.substringAfterLast('/').contains(query, ignoreCase = true)
+            it.startsWith(prefix) && it.substringAfterLast(File.separatorChar).contains(query, ignoreCase = true)
         })
     }
     fun list(path: String): String {

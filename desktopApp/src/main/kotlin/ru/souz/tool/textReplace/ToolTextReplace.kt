@@ -4,14 +4,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import ru.souz.llms.ToolInvocationMeta
 
-import ru.souz.service.keys.MrRobot
 import ru.souz.tool.*
 import java.awt.Toolkit
-import java.awt.datatransfer.StringSelection
-import java.awt.datatransfer.Transferable
 
 class ToolTextReplace(
-    private val bash: ToolRunBashCommand
+    private val bash: ToolRunBashCommand,
+    private val prepareWindowsPaste: (() -> (() -> Unit))? = null,
 ) : ToolSetup<ToolTextReplace.Input> {
 
     data class Input(
@@ -36,23 +34,17 @@ class ToolTextReplace(
     )
 
     override fun invoke(input: Input, meta: ToolInvocationMeta): String = ClipboardTransactions.run {
+        val dispatch: () -> Unit = prepareWindowsPaste?.invoke() ?: { bash.apple(SCRIPT) }
         val clipboard = Toolkit.getDefaultToolkit().systemClipboard
-        val previousContent: Transferable? = runCatching { clipboard.getContents(null) }.getOrNull()
 
-        try {
-            runCatching { clipboard.setContents(StringSelection(input.newText), null) }
-                .onFailure { MrRobot.clipboardPut(input.newText) }
+        ClipboardTransactions.withTemporaryText(clipboard, input.newText) {
             try {
-                bash.apple(SCRIPT)
+                dispatch()
             } finally {
-                // Dispatch can succeed even if waiting for osascript is interrupted.
+                // The active application can consume the paste after dispatch returns.
                 ClipboardTransactions.settle(PASTE_SETTLE_DELAY_MS)
             }
             "ok"
-        } finally {
-            if (previousContent != null) {
-                runCatching { clipboard.setContents(previousContent, null) }
-            }
         }
     }
 

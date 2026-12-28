@@ -108,25 +108,35 @@ class DesktopStateCleanupTest {
     }
 
     @Test
-    fun `unrelated data nested directories and symbolic links are preserved`() = runTest {
+    fun `unrelated data and nested directories are preserved`() = runTest {
         val preserved = listOf(
             "memory.db", "models/model.gguf", "native/bridge.dylib", "vector-index/index",
             "skills/skill.json", "knowledge/entry.json", "docker/state/sessions/session.json",
             "logs/notes.txt", "logs/archive/nested.log", "sessions/legacy.json", "sessions/notes.txt", "sessions/archive/nested.json",
         ).map { file(it) }
-        val outside = Files.writeString(temporaryDirectory.resolve("outside.json"), "keep")
-        Files.setLastModifiedTime(outside, FileTime.from(Instant.EPOCH))
-        val linkedLog = Files.createSymbolicLink(stateRoot.resolve("logs/link.log"), outside)
-        val linkedSession = Files.createSymbolicLink(stateRoot.resolve("sessions/link.json"), outside)
         val expired = file("logs/expired.log")
 
         val job = cleanup().start()
         runCurrent()
 
         assertFalse(Files.exists(expired))
-        (preserved + listOf(outside)).forEach { assertTrue(Files.exists(it), "Must preserve $it") }
-        assertTrue(Files.isSymbolicLink(linkedLog))
-        assertTrue(Files.isSymbolicLink(linkedSession))
+        preserved.forEach { assertTrue(Files.exists(it), "Must preserve $it") }
+        job.cancel()
+    }
+
+    @Test
+    fun `retention preserves file links and their expired targets`() = runTest {
+        val outside = Files.writeString(temporaryDirectory.resolve("outside.json"), "keep")
+        Files.setLastModifiedTime(outside, FileTime.from(Instant.EPOCH))
+        val log = requireFixtureSymlink(Files.createDirectories(stateRoot.resolve("logs")).resolve("link.log"), outside)
+        val session = requireFixtureSymlink(Files.createDirectories(stateRoot.resolve("sessions")).resolve("link.json"), outside)
+
+        val job = cleanup().start()
+        runCurrent()
+
+        assertEquals("keep", Files.readString(outside))
+        assertTrue(Files.isSymbolicLink(log))
+        assertTrue(Files.isSymbolicLink(session))
         job.cancel()
     }
 
@@ -138,8 +148,8 @@ class DesktopStateCleanupTest {
         val oldLog = Files.writeString(outsideLogs.resolve("old.log"), "keep")
         val oldSession = Files.writeString(outsideSessions.resolve("old.json"), "keep")
         listOf(oldLog, oldSession).forEach { Files.setLastModifiedTime(it, FileTime.from(Instant.EPOCH)) }
-        Files.createSymbolicLink(stateRoot.resolve("logs"), outsideLogs)
-        Files.createSymbolicLink(stateRoot.resolve("sessions"), outsideSessions)
+        requireFixtureSymlink(stateRoot.resolve("logs"), outsideLogs)
+        requireFixtureSymlink(stateRoot.resolve("sessions"), outsideSessions)
 
         val job = cleanup().start()
         runCurrent()
@@ -155,7 +165,7 @@ class DesktopStateCleanupTest {
         val outsideLogs = Files.createDirectories(outsideRoot.resolve("logs"))
         val oldLog = Files.writeString(outsideLogs.resolve("old.log"), "keep")
         Files.setLastModifiedTime(oldLog, FileTime.from(Instant.EPOCH))
-        Files.createSymbolicLink(stateRoot, outsideRoot)
+        requireFixtureSymlink(stateRoot, outsideRoot)
 
         val job = cleanup().start()
         runCurrent()

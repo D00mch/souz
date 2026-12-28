@@ -1,6 +1,8 @@
 package ru.souz.service.mcp
 
 import com.fasterxml.jackson.databind.JsonNode
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -46,8 +48,9 @@ class McpClientManager(
                 continue
             }
             val tools = runCatching { session.listTools() }.getOrElse { e ->
-                l.warn("Failed to list MCP tools for {}: {}", serverName, e.message)
                 resetSession(serverName, session)
+                currentCoroutineContext().ensureActive()
+                l.warn("Failed to list MCP tools for {}: {}", serverName, e.message)
                 continue
             }
             for (remoteTool in tools) {
@@ -97,20 +100,22 @@ class McpClientManager(
         val normalizedArgs = normalizeArguments(arguments, tool.inputSchema)
 
         val firstSession = getOrCreateSession(config)
-        val result = runCatching {
+        return runCatching {
             firstSession.callTool(tool.remoteToolName, normalizedArgs)
         }.getOrElse { firstError ->
+            resetSession(tool.serverName, firstSession)
+            currentCoroutineContext().ensureActive()
+            // Stdio can lose the response after the server has already performed the action.
+            if (config.transport == McpTransport.STDIO) throw firstError
             l.warn(
                 "MCP call failed via {}.{}: {}. Restarting session and retrying once.",
                 tool.serverName,
                 tool.remoteToolName,
                 firstError.message,
             )
-            resetSession(tool.serverName, firstSession)
             val restartedSession = getOrCreateSession(config)
             restartedSession.callTool(tool.remoteToolName, normalizedArgs)
         }
-        return result
     }
 
     private suspend fun ensureDiscovered(): McpDiscoveryState {
@@ -128,12 +133,8 @@ class McpClientManager(
             }
         }
 
-    /** Remove and close a session if [expected] is the same as the current one */
-    private fun resetSession(serverName: String, expected: McpSession? = null) {
-        sessions.compute(serverName) { _, session ->
-            if (session === expected) expected?.close()
-            null
-        }
+    private fun resetSession(serverName: String, expected: McpSession) {
+        if (sessions.remove(serverName, expected)) runCatching { expected.close() }
     }
 
     private fun closeAllSessions() {

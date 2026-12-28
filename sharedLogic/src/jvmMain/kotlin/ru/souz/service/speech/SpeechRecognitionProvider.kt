@@ -353,6 +353,7 @@ class ModelAwareSpeechRecognitionProvider(
     private val openAiSpeechProvider: OpenAISpeechRecognitionProvider,
     private val aiTunnelSpeechProvider: AiTunnelSpeechRecognitionProvider,
     private val macOsSpeechProvider: MacOsSpeechRecognitionProvider,
+    private val windowsSpeechProvider: SpeechRecognitionProvider? = null,
 ) : SpeechRecognitionProvider {
     override val enabled: Boolean
         get() = resolveProvider()?.enabled ?: false
@@ -368,6 +369,7 @@ class ModelAwareSpeechRecognitionProvider(
     private fun resolveProvider(): SpeechRecognitionProvider? {
         return when (settingsProvider.voiceRecognitionModel.provider) {
             VoiceRecognitionProvider.LOCAL_MACOS -> macOsSpeechProvider.takeIf { it.enabled }
+            VoiceRecognitionProvider.LOCAL_WINDOWS -> windowsSpeechProvider?.takeIf { it.enabled }
             else -> {
                 val selectedProvider = providerFor(settingsProvider.voiceRecognitionModel.provider)
                 val preferred = buildList {
@@ -386,6 +388,7 @@ class ModelAwareSpeechRecognitionProvider(
         VoiceRecognitionProvider.AI_TUNNEL -> aiTunnelSpeechProvider
         VoiceRecognitionProvider.OPENAI -> openAiSpeechProvider
         VoiceRecognitionProvider.LOCAL_MACOS -> macOsSpeechProvider
+        VoiceRecognitionProvider.LOCAL_WINDOWS -> windowsSpeechProvider
     }
 }
 

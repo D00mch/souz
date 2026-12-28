@@ -9,6 +9,7 @@ Before changing this module, read the relevant pain-point topics below.
 - Keep screens, ViewModels, UI host-port contracts, and UI tests in `:sharedUI`; keep portable runtime logic in `:sharedLogic`.
 - Keep the desktop composition root and lifecycle ownership here. Platform services may implement shared contracts, but shared modules must not depend on desktop implementations.
 - OS-bound browser, mail, calendar, automation, audio, native-key, indexing, and Telegram integrations belong here.
+- Bind an OS-bound integration only on the host OS it supports. A tool category without an implementation for the current OS stays out of the desktop tool catalog instead of failing at call time.
 - Desktop-only persistence belongs here when shared layers depend only on its contracts.
 - Preserve the build's native-resource preparation, signing, and distribution boundaries when changing packaged resources.
 
@@ -16,8 +17,10 @@ Before changing this module, read the relevant pain-point topics below.
 
 - [Telegram runtime and tool safety](docs/telegram-runtime-and-tool-safety.md) — authorization readiness, cache semantics, selection UX, attachments, and SafeMode.
 - [Clipboard transactions](docs/clipboard-transactions.md) — shared ownership and cancellation of native copy/paste tools.
+- [Microsoft account on Windows](docs/windows-microsoft-integration.md) — setup, sign-in, and Outlook and Sticky Notes integration.
 - [Calendar and Notes](docs/calendar-and-notes.md) — background automation, EventKit access, launch triggers, and packaged smoke checks.
 - [Process shutdown](docs/process-shutdown.md) — cancel-and-join ordering, shared completion, and resource failure aggregation.
+- [Windows offline speech](docs/windows-offline-speech.md) — engine, model installation, and process ownership.
 - [Audio recording](docs/audio-recording.md) — native capture, session publication, and lifecycle locking.
 - [State retention](docs/state-retention.md) — desktop cleanup cadence, file ages, and deletion boundaries.
 - [Agent scenario tests](docs/agent-scenario-tests.md) — deterministic fixtures, completion checks, and live provider runs.

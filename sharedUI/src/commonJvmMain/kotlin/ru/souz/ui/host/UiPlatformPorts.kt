@@ -20,6 +20,8 @@ fun interface ExternalLinkOpener {
 interface PermissionPromptService {
     val isSandboxed: Boolean
     val isHeadless: Boolean
+    val supportsInputMonitoringPermission: Boolean
+    val voiceInputShortcutLabel: String? get() = null
 
     fun requestInputMonitoringAccessPromptIfNeeded()
     fun registerNativeHook(): Boolean
@@ -37,6 +39,7 @@ typealias VoiceInputHotkeyRegistration = () -> Unit
 object NoopPermissionPromptService : PermissionPromptService {
     override val isSandboxed: Boolean = false
     override val isHeadless: Boolean = true
+    override val supportsInputMonitoringPermission: Boolean = false
 
     override fun requestInputMonitoringAccessPromptIfNeeded() = Unit
     override fun registerNativeHook(): Boolean = false
@@ -60,7 +63,7 @@ object NoopBackgroundIndexRefresher : BackgroundIndexRefresher {
     override suspend fun rebuildIndexNow() = Unit
 }
 
-typealias CalendarListProvider = () -> List<String>
+typealias CalendarListProvider = suspend () -> List<String>
 
 val NoopCalendarListProvider: CalendarListProvider = { emptyList() }
 

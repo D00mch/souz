@@ -165,6 +165,7 @@ data class MainState(
     val ambientMode: AmbientModeState = AmbientModeState(),
     val ambientSuggestions: List<AmbientSuggestionUiModel> = emptyList(),
     val isSandboxed: Boolean = false,
+    val voiceInputShortcutLabel: String? = null,
     val voiceInputDisabledReason: String? = null,
 ) : VMState {
 

@@ -12,6 +12,7 @@ import ru.souz.tool.config.ToolInstructionStore.Companion.buildInstruction
 import ru.souz.tool.application.ToolShowApps
 import ru.souz.tool.files.ToolListFiles
 import ru.souz.runtime.files.FilesToolUtil
+import ru.souz.service.permissions.MacAppEnvironment
 import java.util.ArrayList
 import kotlin.collections.map
 import ru.souz.tool.browser.BrowserType
@@ -23,6 +24,7 @@ import ru.souz.tool.browser.BrowserType
 class DesktopDataExtractor(
     private val filesToolUtil: FilesToolUtil,
     private val toolShowApps: ToolShowApps,
+    private val windowsHistory: ((Int) -> String)? = null,
 ) {
 
     fun all(): List<StorredData> {
@@ -55,12 +57,12 @@ class DesktopDataExtractor(
                 browserHistory(50) +
                 instructions +
                 facts +
-                notes()
+                (if (MacAppEnvironment.isMac) notes() else emptyList())
     }
 
     fun files(): Sequence<StorredData> = runCatching {
         val res = ToolListFiles(filesToolUtil).invoke(
-            ToolListFiles.Input(System.getenv("HOME"), 3),
+            ToolListFiles.Input("~", 3),
             ToolInvocationMeta.localDefault(),
         )
         res.trim('[', ']')
@@ -72,23 +74,7 @@ class DesktopDataExtractor(
 
     fun browserHistory(count: Int = 10): List<StorredData> {
         return runCatching {
-            val browserType = ToolRunBashCommand.detectDefaultBrowser()
-
-            val rawHistory = when (browserType) {
-                BrowserType.CHROME -> {
-                    ToolChromeInfo(ToolRunBashCommand).invoke(
-                        ToolChromeInfo.Input(ToolChromeInfo.InfoType.history, count = count),
-                        ToolInvocationMeta.localDefault(),
-                    )
-                }
-                else -> {
-                    // Используем Safari как дефолт
-                    ToolSafariInfo(ToolRunBashCommand).invoke(
-                        ToolSafariInfo.Input(ToolSafariInfo.InfoType.history, count = count),
-                        ToolInvocationMeta.localDefault(),
-                    )
-                }
-            }
+            val rawHistory = windowsHistory?.invoke(count) ?: macBrowserHistory(count)
 
             val lines = rawHistory.lines()
             val uniqueUrls = HashSet<String>()
@@ -113,6 +99,17 @@ class DesktopDataExtractor(
             // e.printStackTrace() // Можно раскомментировать для отладки
             emptyList()
         }
+    }
+
+    private fun macBrowserHistory(count: Int): String = when (ToolRunBashCommand.detectDefaultBrowser()) {
+        BrowserType.CHROME -> ToolChromeInfo(ToolRunBashCommand).invoke(
+            ToolChromeInfo.Input(ToolChromeInfo.InfoType.history, count = count),
+            ToolInvocationMeta.localDefault(),
+        )
+        else -> ToolSafariInfo(ToolRunBashCommand).invoke(
+            ToolSafariInfo.Input(ToolSafariInfo.InfoType.history, count = count),
+            ToolInvocationMeta.localDefault(),
+        )
     }
 
     fun notes(): List<StorredData> = runCatching {

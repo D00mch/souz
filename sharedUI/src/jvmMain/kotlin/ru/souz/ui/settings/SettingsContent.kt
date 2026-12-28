@@ -157,13 +157,16 @@ private fun SettingsCheckbox(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
+    val colors = MaterialTheme.souzColors.settings
+    val uncheckedForeground = if (checked) null else colors.uncheckedSwitchForeground
+    val shape = RoundedCornerShape(10.dp)
     val thumbOffset by animateDpAsState(
         targetValue = if (checked) 18.dp else 2.dp,
         animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
         label = "settingsSwitchThumbOffset"
     )
     val backgroundColor by animateColorAsState(
-        targetValue = if (checked) MaterialTheme.souzColors.settings.checkedSwitchTrack else MaterialTheme.souzColors.settings.switchTrack,
+        targetValue = if (checked) colors.checkedSwitchTrack else colors.switchTrack,
         animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
         label = "settingsSwitchBackground"
     )
@@ -172,8 +175,9 @@ private fun SettingsCheckbox(
         modifier = Modifier
             .width(36.dp)
             .height(20.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(shape)
             .background(backgroundColor)
+            .then(if (uncheckedForeground != null) Modifier.border(1.dp, uncheckedForeground, shape) else Modifier)
             .clickable { onCheckedChange(!checked) }
     ) {
         Box(
@@ -181,7 +185,7 @@ private fun SettingsCheckbox(
                 .offset(x = thumbOffset, y = 2.dp)
                 .size(16.dp)
                 .clip(CircleShape)
-                .background(MaterialTheme.souzColors.settings.switchThumb)
+                .background(uncheckedForeground ?: colors.switchThumb)
         )
     }
 }
@@ -293,6 +297,17 @@ fun ModelsSettingsContent(
                 modifier = Modifier.fillMaxWidth(),
             )
 
+            if (state.isInstallingWindowsSpeech) {
+                Text(stringResource(Res.string.windows_speech_downloading))
+                OutlinedButton(onClick = { onEvent(SettingsEvent.CancelWindowsSpeechInstall) }) {
+                    Text(stringResource(Res.string.local_model_download_cancel))
+                }
+            } else if (state.canInstallWindowsSpeech) {
+                OutlinedButton(onClick = { onEvent(SettingsEvent.InstallWindowsSpeech) }) {
+                    Text(stringResource(Res.string.windows_speech_download))
+                }
+            }
+
             if (state.availableAmbientAnalysisModels.isNotEmpty()) {
                 ModelDropdown(
                     label = Res.string.label_ambient_analysis_model,
@@ -302,6 +317,26 @@ fun ModelsSettingsContent(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun MicrosoftAccountSettings(state: SettingsState, onEvent: (SettingsEvent) -> Unit) {
+    val status = state.microsoftAccount ?: return
+    Column(verticalArrangement = Arrangement.spacedBy(SettingsSpacing.labelToFieldSpacing)) {
+        Text("Microsoft account", style = MaterialTheme.typography.labelMedium)
+        when {
+            state.microsoftAccountBusy -> {
+                Text("Complete sign-in in your browser.")
+                OutlinedButton(onClick = { onEvent(SettingsEvent.DisconnectMicrosoft) }) { Text("Cancel") }
+            }
+            status == ru.souz.ui.host.MicrosoftAccountStatus.Unconfigured ->
+                Text("This build needs a Souz Microsoft application ID to connect to Outlook.")
+            status == ru.souz.ui.host.MicrosoftAccountStatus.Connected ->
+                OutlinedButton(onClick = { onEvent(SettingsEvent.DisconnectMicrosoft) }) { Text("Disconnect Microsoft account") }
+            else -> OutlinedButton(onClick = { onEvent(SettingsEvent.ConnectMicrosoft) }) { Text("Connect Microsoft account") }
+        }
+        state.microsoftAccountError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     }
 }
 
@@ -376,13 +411,17 @@ fun GeneralSettingsContent(
                 )
             }
 
-            CalendarDropdown(
-                selectedCalendar = state.defaultCalendar,
-                availableCalendars = state.availableCalendars,
-                isLoading = state.isLoadingCalendars,
-                onDropdownOpen = { onEvent(SettingsEvent.FetchCalendars) },
-                onCalendarSelected = { onEvent(SettingsEvent.SelectDefaultCalendar(it)) }
-            )
+            MicrosoftAccountSettings(state, onEvent)
+
+            if (state.microsoftAccount == null || state.microsoftAccount == ru.souz.ui.host.MicrosoftAccountStatus.Connected) {
+                CalendarDropdown(
+                    selectedCalendar = state.defaultCalendar,
+                    availableCalendars = state.availableCalendars,
+                    isLoading = state.isLoadingCalendars,
+                    onDropdownOpen = { onEvent(SettingsEvent.FetchCalendars) },
+                    onCalendarSelected = { onEvent(SettingsEvent.SelectDefaultCalendar(it)) }
+                )
+            }
 
             SettingsSwitchCard(
                 title = stringResource(Res.string.setting_streaming_title),
@@ -428,11 +467,7 @@ fun GeneralSettingsContent(
                     color = MaterialTheme.souzColors.settings.content
                 )
                 SettingsHoverTooltip(
-                    text = if (state.supportsVoiceRecognitionApiKeys) {
-                        stringResource(Res.string.setup_hint_voice_required)
-                    } else {
-                        stringResource(Res.string.setup_hint_voice_unavailable)
-                    }
+                    text = stringResource(Res.string.setup_voice_reminder_message)
                 ) {
                     OutlinedButton(
                         onClick = { onEvent(SettingsEvent.ChooseVoice) },
@@ -554,10 +589,11 @@ private fun SettingsState.toSharedKeysSettingsUiState(): SharedKeysSettingsUiSta
     } else {
         Res.string.keys_hint_chat_en_build
     }
-    val keysHintVoice = if (supportsVoiceRecognitionApiKeys) {
-        Res.string.keys_hint_voice_required
-    } else {
-        Res.string.keys_hint_voice_unavailable
+    val keysHintVoice = when {
+        canInstallWindowsSpeech || VoiceRecognitionModel.LocalWindowsWhisper in availableVoiceRecognitionModels ->
+            Res.string.hint_windows_offline_speech
+        supportsVoiceRecognitionApiKeys -> Res.string.keys_hint_voice_required
+        else -> Res.string.keys_hint_voice_unavailable
     }
     val keyLabels = listOf(
         ApiKeyField.GIGA_CHAT to stringResource(Res.string.label_key_gigachat),

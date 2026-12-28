@@ -123,7 +123,6 @@ fun SetupScreenContent(
     LaunchedEffect(Unit) { onResizeRequest(SetupWindowSize) }
     val hasNoKeys = state.configuredKeysCount == 0
     val supportsPolzaSpeech = ApiKeyField.POLZA in state.availableApiKeyFields
-    val supportsVoiceRecognition = state.supportsVoiceRecognitionApiKeys
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -273,11 +272,13 @@ fun SetupScreenContent(
 
                     Column(verticalArrangement = Arrangement.spacedBy(SetupSpacing.labelToFieldSpacing)) {
                         Text(
-                            text = if (supportsVoiceRecognition) {
-                                stringResource(Res.string.setup_hint_voice_required)
-                            } else {
-                                stringResource(Res.string.setup_hint_voice_unavailable)
-                            },
+                            text = stringResource(
+                                when {
+                                    state.supportsWindowsOfflineSpeech -> Res.string.hint_windows_offline_speech
+                                    state.supportsVoiceRecognitionApiKeys -> Res.string.setup_hint_voice_required
+                                    else -> Res.string.setup_hint_voice_unavailable
+                                }
+                            ),
                             style = MaterialTheme.typography.bodySmall.copy(
                                 fontSize = 12.sp,
                                 lineHeight = 16.sp

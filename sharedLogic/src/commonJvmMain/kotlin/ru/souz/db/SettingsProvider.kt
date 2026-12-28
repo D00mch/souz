@@ -71,7 +71,7 @@ interface SettingsProvider : AgentSettingsProvider {
         VoiceRecognitionProvider.POLZA -> !polzaApiKey.isNullOrBlank()
         VoiceRecognitionProvider.AI_TUNNEL -> !aiTunnelKey.isNullOrBlank()
         VoiceRecognitionProvider.OPENAI -> !openaiKey.isNullOrBlank()
-        VoiceRecognitionProvider.LOCAL_MACOS -> true
+        VoiceRecognitionProvider.LOCAL_MACOS, VoiceRecognitionProvider.LOCAL_WINDOWS -> true
     }
 }
 

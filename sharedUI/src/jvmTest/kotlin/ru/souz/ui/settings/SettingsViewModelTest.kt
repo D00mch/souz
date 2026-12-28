@@ -69,6 +69,8 @@ import ru.souz.ui.host.ExternalLinkOpener
 import ru.souz.ui.host.InMemorySettingsHostPreferences
 import ru.souz.ui.host.LocalModelUiHost
 import ru.souz.ui.host.LocalCacheCleaner
+import ru.souz.ui.host.MicrosoftAccountHost
+import ru.souz.ui.host.MicrosoftAccountStatus
 import ru.souz.ui.host.NoopPrivacyPolicyOpener
 import ru.souz.ui.host.NoopSupportLogService
 import ru.souz.ui.host.PrivacyPolicyOpener
@@ -76,6 +78,7 @@ import ru.souz.ui.host.SettingsHostPreferences
 import ru.souz.ui.host.SupportLogService
 import ru.souz.ui.host.TelegramControlBot
 import ru.souz.ui.host.TelegramSettingsHost
+import ru.souz.ui.host.WindowsSpeechModelHost
 import ru.souz.ui.host.TelegramUiService
 import ru.souz.ui.host.UiSpeechPlayer
 import java.io.File
@@ -692,6 +695,31 @@ class SettingsViewModelTest {
         verify(exactly = 0) { fixture.agentFacade.setModel(model) }
     }
 
+    @Test
+    fun `Outlook calendar failure is transient and a retry loads calendars`() = runTest(dispatcher) {
+        val account = mockk<MicrosoftAccountHost>()
+        coEvery { account.status() } returns MicrosoftAccountStatus.Connected
+        var attempts = 0
+        val di = DI {
+            bindSingleton<TelegramSettingsHost> { ru.souz.ui.host.NoopTelegramSettingsHost }
+            bindSingleton<SettingsHostPreferences> { InMemorySettingsHostPreferences() }
+            bindSingleton<MicrosoftAccountHost> { account }
+            bindSingleton<CalendarListProvider> {
+                { if (++attempts == 1) error("Calendar offline") else listOf("Work") }
+            }
+        }
+        val viewModel = trackViewModel(SettingsViewModel(di, settingsDispatcher = dispatcher))
+        val effects = mutableListOf<SettingsEffect>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.effects.toList(effects) }
+        viewModel.handleEvent(SettingsEvent.FetchCalendars)
+        runCurrent()
+        assertEquals(listOf<SettingsEffect>(SettingsEffect.ShowSnackbar("Calendar offline")), effects)
+        viewModel.handleEvent(SettingsEvent.FetchCalendars)
+        runCurrent()
+        assertEquals(listOf("Work"), viewModel.uiState.value.availableCalendars)
+        assertNull(viewModel.uiState.value.microsoftAccountError)
+    }
+
     private fun cacheCleanupViewModel(cleaner: LocalCacheCleaner) = trackViewModel(SettingsViewModel(
         di = DI {
             bindSingleton<TelegramSettingsHost> { ru.souz.ui.host.NoopTelegramSettingsHost }
@@ -730,6 +758,7 @@ class SettingsViewModelTest {
         configureLocalModelStore: (LocalModelStore) -> Unit = {},
         configureAgentFacade: (AgentFacade) -> Unit = {},
         localModelUiHost: LocalModelUiHost? = null,
+        windowsSpeech: WindowsSpeechModelHost? = null,
     ): LocalModelSettingsFixture {
         val settingsProvider = mockk<SettingsProvider>(relaxed = true)
         every { settingsProvider.regionProfile } returns REGION_RU
@@ -794,11 +823,30 @@ class SettingsViewModelTest {
             bindSingleton<SupportLogService> { NoopSupportLogService }
             bindSingleton<PrivacyPolicyOpener> { NoopPrivacyPolicyOpener }
             bindSingleton<SettingsHostPreferences> { InMemorySettingsHostPreferences() }
+            if (windowsSpeech != null) bindSingleton<WindowsSpeechModelHost> { windowsSpeech }
             bindSingleton<ExternalLinkOpener> { ExternalLinkOpener { Result.success(Unit) } }
             bindSingleton<CalendarListProvider> { { emptyList() } }
             bindSingleton<UiSpeechPlayer> { mockk(relaxed = true) }
         }
         return LocalModelSettingsFixture(agentFacade, trackViewModel(SettingsViewModel(di, settingsDispatcher = dispatcher)))
+    }
+
+    @Test
+    fun `missing Whisper stays selected and offers reinstall even with a cloud key`() = runTest(dispatcher) {
+        val offline = VoiceRecognitionModel.LocalWindowsWhisper
+        val viewModel = createLocalModelSettingsFixture(
+            windowsSpeech = mockk { every { isInstalled() } returns false },
+            configureSettingsProvider = {
+                every { it.voiceRecognitionModel } returns offline
+                every { it.hasKey(VoiceRecognitionProvider.POLZA) } returns true
+            },
+        ).viewModel
+        viewModel.handleEvent(SettingsEvent.RefreshFromProvider)
+        advanceUntilIdle()
+        val state = viewModel.uiState.value
+        assertTrue(state.canInstallWindowsSpeech)
+        assertEquals(offline, state.voiceRecognitionModel)
+        assertTrue(offline in state.availableVoiceRecognitionModels)
     }
 
     @Test
