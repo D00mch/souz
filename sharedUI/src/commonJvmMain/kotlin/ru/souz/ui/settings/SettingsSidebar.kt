@@ -31,7 +31,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import ru.souz.ui.souzColors
-import ru.souz.ui.usesWindowsSurface
+import ru.souz.ui.LocalWindowsSurface
 import souz.sharedui.generated.resources.Res
 import souz.sharedui.generated.resources.*
 import org.jetbrains.compose.resources.stringResource
@@ -99,7 +99,7 @@ private fun SettingsSidebarItem(
     val isHovered by interactionSource.collectIsHoveredAsState()
     val isPressed by interactionSource.collectIsPressedAsState()
     val isFocused by interactionSource.collectIsFocusedAsState()
-    val windowsStyle = MaterialTheme.usesWindowsSurface
+    val windowsStyle = LocalWindowsSurface.current
     val shape = RoundedCornerShape(if (windowsStyle) 6.dp else 12.dp)
     val colors = MaterialTheme.souzColors.settings
     val backgroundColor = when {

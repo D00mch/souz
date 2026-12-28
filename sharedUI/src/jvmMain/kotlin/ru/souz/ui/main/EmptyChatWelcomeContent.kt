@@ -67,7 +67,7 @@ import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 import ru.souz.ui.souzAssets
-import ru.souz.ui.usesWindowsSurface
+import ru.souz.ui.LocalWindowsSurface
 import souz.sharedui.generated.resources.Res
 import souz.sharedui.generated.resources.*
 
@@ -306,7 +306,7 @@ private fun QuickActionCard(
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
     val isFocused by interactionSource.collectIsFocusedAsState()
-    val windowsStyle = MaterialTheme.usesWindowsSurface
+    val windowsStyle = LocalWindowsSurface.current
     val shape = RoundedCornerShape(if (windowsStyle) 8.dp else 16.dp)
 
     LaunchedEffect(item.id) {

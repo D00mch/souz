@@ -98,10 +98,7 @@ fun AppTypography(appFontFamily: FontFamily = FontFamily.SansSerif): Typography 
 }
 
 private val WindowsShapes = Shapes(small = RoundedCornerShape(4.dp), medium = RoundedCornerShape(6.dp), large = RoundedCornerShape(8.dp))
-private val LocalWindowsSurface = staticCompositionLocalOf { false }
-
-val MaterialTheme.usesWindowsSurface: Boolean
-    @Composable get() = LocalWindowsSurface.current
+internal val LocalWindowsSurface = staticCompositionLocalOf { false }
 
 private val LocalGlassShape = staticCompositionLocalOf { RoundedCornerShape(22.dp) }
 private val LocalSouzAssets = staticCompositionLocalOf<SouzAssets> {
