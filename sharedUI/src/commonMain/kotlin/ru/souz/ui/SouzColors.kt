@@ -55,6 +55,7 @@ data class SettingsColors(
     val destructiveActionContent: Color,
     val accent: Color,
     val accentHover: Color,
+    val uncheckedSwitchForeground: Color? = null,
 )
 
 @Immutable
