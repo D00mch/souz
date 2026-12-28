@@ -304,7 +304,7 @@
     <string name="setup_hint_local_available">Локальные модели доступны без API-ключа.</string>
     <string name="setup_hint_keys_found">Найдено ключей: %d. Можно продолжать.</string>
     <string name="setup_hint_voice_required">Для голосовых команд нужен хотя бы один ключ распознавания речи.</string>
-    <string name="hint_windows_offline_speech">Для голосовых команд без ключа API выберите Whisper Base в разделе «Настройки → Модели».</string>
+    <string name="hint_windows_offline_speech">Чтобы диктовать без ключа API распознавания речи, скачайте и выберите Whisper Base в разделе «Настройки → Модели».</string>
     <string name="setup_hint_voice_unavailable">Голосовые команды в этой сборке пока недоступны.</string>
     <string name="button_open_souz">Открыть Союз ИИ</string>
     <string name="button_add_key_to_proceed">Добавьте хотя бы один ключ</string>

@@ -314,7 +314,7 @@
     <string name="setup_hint_local_available">Local models are available without an API key.</string>
     <string name="setup_hint_keys_found">Keys found: %d. You can continue.</string>
     <string name="setup_hint_voice_required">Voice commands require at least one speech recognition key.</string>
-    <string name="hint_windows_offline_speech">Use Whisper Base in Settings → Models for voice commands without an API key.</string>
+    <string name="hint_windows_offline_speech">To dictate without a speech API key, download and select Whisper Base in Settings → Models.</string>
     <string name="setup_hint_voice_unavailable">Voice commands are not available in this build yet.</string>
     <string name="button_open_souz">Open Souz AI</string>
     <string name="button_add_key_to_proceed">Add at least one key</string>
