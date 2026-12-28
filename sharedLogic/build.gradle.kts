@@ -1,3 +1,7 @@
+import java.util.jar.Attributes
+import java.util.jar.JarOutputStream
+import java.util.jar.Manifest
+
 plugins {
     alias(libs.plugins.kotlinMultiplatform)
 }
@@ -96,7 +100,21 @@ kotlin {
 tasks.withType<Test>().configureEach {
     useJUnitPlatform()
     systemProperty("java.awt.headless", "true")
-    doFirst { systemProperty("souz.test.runtimeClasspath", classpath.asPath) }
+    doFirst {
+        // The test worker and the WebP subprocess must both fit the Windows command line.
+        val runtimeClasspath = if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
+            val jar = temporaryDir.resolve("test-runtime-classpath.jar")
+            val manifest = Manifest().apply {
+                mainAttributes[Attributes.Name.MANIFEST_VERSION] = "1.0"
+                mainAttributes[Attributes.Name.CLASS_PATH] = classpath.joinToString(" ") { it.toURI().toASCIIString() }
+            }
+            JarOutputStream(jar.outputStream(), manifest).use {}
+            jar.absolutePath
+        } else {
+            classpath.asPath
+        }
+        systemProperty("souz.test.runtimeClasspath", runtimeClasspath)
+    }
 }
 
 tasks.register<Exec>("buildRuntimeSandboxImage") {
