@@ -24,6 +24,7 @@ internal fun createSouzColors(isDark: Boolean, scheme: ColorScheme): SouzColors 
         )
     },
     chat = ChatColors(
+        inlineCodeText = scheme.primary,
         userBubbleBackground = if (isDark) Color(0x5C3F434A) else scheme.surfaceVariant,
         userBubbleBorder = if (isDark) Color(0x29FFFFFF) else scheme.outlineVariant,
         pathChipBackground = if (isDark) Color(0x2625CAB0) else scheme.surfaceVariant,

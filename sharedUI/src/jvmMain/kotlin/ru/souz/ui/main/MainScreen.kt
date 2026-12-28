@@ -651,7 +651,7 @@ private fun chatMarkdownColors(textColor: Color) = DefaultMarkdownColors(
     text = textColor,
     codeText = MaterialTheme.colorScheme.onSurface,
     codeBackground = MaterialTheme.colorScheme.surfaceVariant,
-    inlineCodeText = MaterialTheme.colorScheme.primary,
+    inlineCodeText = MaterialTheme.souzColors.chat.inlineCodeText,
     inlineCodeBackground = MaterialTheme.colorScheme.primaryContainer,
     dividerColor = textColor.copy(alpha = 0.2f),
     linkText = MaterialTheme.colorScheme.secondary,
@@ -692,7 +692,7 @@ private fun chatMarkdownTypography(
         paragraph = baseStyle,
         code = codeStyle,
         inlineCode = codeStyle.copy(
-            color = MaterialTheme.colorScheme.primary,
+            color = MaterialTheme.souzColors.chat.inlineCodeText,
             background = MaterialTheme.colorScheme.primaryContainer,
         ),
         quote = baseStyle.copy(color = Color.Gray, fontStyle = FontStyle.Italic),
