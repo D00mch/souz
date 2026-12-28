@@ -139,6 +139,7 @@ const russian:Record<string,string> = {
   "Model “{model}” is unavailable. Return to the scenario to start a new run.": "Модель «{model}» недоступна. Вернись к сценарию, чтобы начать новый запуск.",
   Unavailable: "Недоступно",
   "No model is available to run this scenario.": "Нет доступной модели для запуска сценария.",
+  "Choose a primary model in Settings → Model to run this scenario.": "Для запуска сценария выбери основную модель в «Настройки → Модель».",
   None: "Не выбрано",
   "Loading models…": "Загрузка моделей…",
   "Provider keys": "Ключи провайдеров",

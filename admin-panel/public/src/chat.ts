@@ -158,8 +158,8 @@ export function renderManualChat() {
   const model = run?.model ?? (available.some((entry) => entry.model === requestedChatModel)
     ? requestedChatModel : liveBootstrap ? selectedLiveModel() : "");
   const choices = available.map((entry) => [entry.model, modelLabel(entry.model)]);
-  if (!available.some((entry) => entry.model === model))
-    choices.unshift([model, model ? modelLabel(model) : modelAvailabilityLabel()]);
+  if (model && !available.some((entry) => entry.model === model))
+    choices.unshift([model, modelLabel(model)]);
   const signature = JSON.stringify(choices);
   if (chatModelMenu.dataset.options !== signature) {
     chatModelPicker.close();
@@ -176,7 +176,7 @@ export function renderManualChat() {
   chatModel.value = model;
   for (const option of chatModelMenu.querySelectorAll<HTMLElement>('[role="option"]'))
     option.setAttribute("aria-selected", String(option.dataset.model === model));
-  chatModelValue.textContent = chatModelMenu.querySelector('[aria-selected="true"]')?.textContent ?? "";
+  chatModelValue.textContent = model ? modelLabel(model) : modelAvailabilityLabel();
   chatModel.title = chatModelValue.textContent;
   chatModel.disabled = !!run || !available.length;
   if (chatModel.disabled) chatModelPicker.close();

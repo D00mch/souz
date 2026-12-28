@@ -86,6 +86,7 @@ for (const field of featureFields) {
 }
 
 export function modelAvailabilityLabel() {
+  if (liveBootstrap?.models.length) return t("None");
   return t(unavailableSavedModel ? "Unavailable" : liveProblem || "Loading models…");
 }
 
@@ -97,7 +98,8 @@ export function renderLiveSettingsLabels() {
       .replace("{model}", () => unavailableSavedModel!)
     : "";
   const placeholder = modelPicker.querySelector('option[value=""]');
-  if (placeholder) placeholder.textContent = unavailableSavedModel ? t("Choose model") : liveBootstrap ? t("None") : modelAvailabilityLabel();
+  if (placeholder) placeholder.textContent = unavailableSavedModel || liveBootstrap?.models.length
+    ? t("Choose model") : liveBootstrap ? t("None") : modelAvailabilityLabel();
   const group = modelPicker.querySelector("optgroup");
   if (group) group.label = t(group.disabled ? "Unavailable models" : "Last known models");
   manualModel.textContent = t("Enter manually…");
@@ -288,9 +290,8 @@ function refreshSettingsControls() {
 }
 
 export function selectedLiveModel() {
-  if (!liveBootstrap) return "";
-  const {models, settings} = liveBootstrap;
-  return modelAvailable(settings.defaultModel) ? settings.defaultModel : models[0]?.model ?? "";
+  const model = liveBootstrap?.settings.defaultModel;
+  return model && modelAvailable(model) ? model : "";
 }
 
 function modelAvailable(model:string) {
@@ -311,6 +312,8 @@ export function renderModelNotice(notice:HTMLElement, mode:"chat"|"scenario", mo
   } else if (!busy && liveProblem) {
     message = t(liveProblem === "Unavailable" && mode === "scenario"
       ? "No model is available to run this scenario." : liveProblem);
+  } else if (!busy && mode === "scenario" && !model && liveBootstrap?.models.length && !selectedLiveModel()) {
+    message = t("Choose a primary model in Settings → Model to run this scenario.");
   }
   notice.hidden = !message;
   if (notice.textContent !== message) notice.textContent = message;
@@ -332,8 +335,13 @@ function updateLiveBootstrap(bootstrap:Bootstrap) {
   for (const {model, label} of bootstrap.models) {
     if (label) modelLabels.set(model, label);
   }
+  const defaultModel = selectedLiveModel();
   const available = bootstrap.models.map(({model}) => new Option(modelLabel(model), model));
-  if (!available.length) available.push(new Option("", ""));
+  if (!defaultModel) {
+    const placeholder = new Option("", "");
+    placeholder.hidden = true;
+    available.unshift(placeholder);
+  }
   modelPicker.replaceChildren(...available);
   if (bootstrap.unavailableModels.length) {
     const group = document.createElement("optgroup");
@@ -341,7 +349,7 @@ function updateLiveBootstrap(bootstrap:Bootstrap) {
     group.append(...bootstrap.unavailableModels.map((model) => new Option(model, model)));
     modelPicker.append(group);
   }
-  modelPicker.value = draftModel && modelAvailable(draftModel) ? draftModel : selectedLiveModel();
+  modelPicker.value = draftModel && modelAvailable(draftModel) ? draftModel : defaultModel;
   if (!prior) {
     settingsForms.forEach(showPreferences);
     mcpList.replaceChildren();
