@@ -76,6 +76,7 @@ import ru.souz.ui.host.SettingsHostPreferences
 import ru.souz.ui.host.SupportLogService
 import ru.souz.ui.host.TelegramControlBot
 import ru.souz.ui.host.TelegramSettingsHost
+import ru.souz.ui.host.WindowsSpeechModelHost
 import ru.souz.ui.host.TelegramUiService
 import ru.souz.ui.host.UiSpeechPlayer
 import java.io.File
@@ -730,6 +731,7 @@ class SettingsViewModelTest {
         configureLocalModelStore: (LocalModelStore) -> Unit = {},
         configureAgentFacade: (AgentFacade) -> Unit = {},
         localModelUiHost: LocalModelUiHost? = null,
+        windowsSpeech: WindowsSpeechModelHost? = null,
     ): LocalModelSettingsFixture {
         val settingsProvider = mockk<SettingsProvider>(relaxed = true)
         every { settingsProvider.regionProfile } returns REGION_RU
@@ -794,11 +796,30 @@ class SettingsViewModelTest {
             bindSingleton<SupportLogService> { NoopSupportLogService }
             bindSingleton<PrivacyPolicyOpener> { NoopPrivacyPolicyOpener }
             bindSingleton<SettingsHostPreferences> { InMemorySettingsHostPreferences() }
+            if (windowsSpeech != null) bindSingleton<WindowsSpeechModelHost> { windowsSpeech }
             bindSingleton<ExternalLinkOpener> { ExternalLinkOpener { Result.success(Unit) } }
             bindSingleton<CalendarListProvider> { { emptyList() } }
             bindSingleton<UiSpeechPlayer> { mockk(relaxed = true) }
         }
         return LocalModelSettingsFixture(agentFacade, trackViewModel(SettingsViewModel(di, settingsDispatcher = dispatcher)))
+    }
+
+    @Test
+    fun `missing Whisper stays selected and offers reinstall even with a cloud key`() = runTest(dispatcher) {
+        val offline = VoiceRecognitionModel.LocalWindowsWhisper
+        val viewModel = createLocalModelSettingsFixture(
+            windowsSpeech = mockk { every { isInstalled() } returns false },
+            configureSettingsProvider = {
+                every { it.voiceRecognitionModel } returns offline
+                every { it.hasKey(VoiceRecognitionProvider.POLZA) } returns true
+            },
+        ).viewModel
+        viewModel.handleEvent(SettingsEvent.RefreshFromProvider)
+        advanceUntilIdle()
+        val state = viewModel.uiState.value
+        assertTrue(state.canInstallWindowsSpeech)
+        assertEquals(offline, state.voiceRecognitionModel)
+        assertTrue(offline in state.availableVoiceRecognitionModels)
     }
 
     @Test

@@ -678,19 +678,15 @@ class SettingsViewModel(
 
         val windowsSpeech = windowsSpeechModel
         val localWindowsSpeechAvailable = windowsSpeech?.isInstalled() == true
+        val configuredVoiceRecognitionModel = keysProvider.voiceRecognitionModel
+        val keepOfflineSelection = windowsSpeech != null && configuredVoiceRecognitionModel == VoiceRecognitionModel.LocalWindowsWhisper
         val availableVoiceRecognitionModels = keysProvider.availableVoiceRecognitionModels(
             localMacOsSpeechAvailable = settingsHostPreferences.isLocalMacOsSpeechAvailable(),
-            localWindowsSpeechAvailable = localWindowsSpeechAvailable,
+            localWindowsSpeechAvailable = localWindowsSpeechAvailable || keepOfflineSelection,
         )
-        val configuredVoiceRecognitionModel = keysProvider.voiceRecognitionModel
-        val selectedVoiceRecognitionModel =
-            if (configuredVoiceRecognitionModel == VoiceRecognitionModel.LocalWindowsWhisper && windowsSpeech != null) {
-                configuredVoiceRecognitionModel
-            } else {
-                pickConfiguredOrDefault(configuredVoiceRecognitionModel, availableVoiceRecognitionModels) {
-                    defaultVoiceRecognitionModel(availableVoiceRecognitionModels)
-                }
-            }
+        val selectedVoiceRecognitionModel = pickConfiguredOrDefault(
+            configuredVoiceRecognitionModel, availableVoiceRecognitionModels,
+        ) { defaultVoiceRecognitionModel(availableVoiceRecognitionModels) }
         if (selectedVoiceRecognitionModel != configuredVoiceRecognitionModel) {
             keysProvider.voiceRecognitionModel = selectedVoiceRecognitionModel
         }

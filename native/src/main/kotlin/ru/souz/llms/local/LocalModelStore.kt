@@ -91,15 +91,9 @@ class LocalModelStore(
 
     private fun publishDownload(profile: LocalDownloadableProfile, temporary: Path, target: Path) {
         val expected = profile.sha256
-        if (expected != null) {
-            val digest = MessageDigest.getInstance("SHA-256")
-            DigestInputStream(Files.newInputStream(temporary), digest).use { input ->
-                input.transferTo(java.io.OutputStream.nullOutputStream())
-            }
-            if (HexFormat.of().formatHex(digest.digest()) != expected) {
-                Files.deleteIfExists(temporary)
-                error("The downloaded model did not match the expected checksum.")
-            }
+        if (expected != null && sha256(Files.newInputStream(temporary)) != expected) {
+            Files.deleteIfExists(temporary)
+            error("The downloaded model did not match the expected checksum.")
         }
         Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
     }
@@ -270,6 +264,13 @@ class LocalModelStore(
         private const val HTTP_OK = 200
         private const val HTTP_PARTIAL_CONTENT = 206
         private const val HTTP_RANGE_NOT_SATISFIABLE = 416
+
+        /** Consumes and closes the stream without buffering the asset in memory. */
+        fun sha256(input: InputStream): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+            DigestInputStream(input, digest).use { it.transferTo(java.io.OutputStream.nullOutputStream()) }
+            return HexFormat.of().formatHex(digest.digest())
+        }
 
         private fun defaultRootDir(): Path = DefaultSouzPaths().modelsDir
     }

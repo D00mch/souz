@@ -2,6 +2,7 @@ package ru.souz.service.speech
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -11,11 +12,10 @@ import ru.souz.llms.local.LocalDownloadableProfile
 import ru.souz.llms.local.LocalLicenseRequirements
 import ru.souz.llms.local.LocalModelStore
 import ru.souz.ui.host.WindowsSpeechModelHost
+import java.nio.file.FileSystemException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
-import java.security.MessageDigest
-import java.util.HexFormat
 import java.util.concurrent.TimeUnit
 
 internal class WindowsWhisperSpeechProvider(
@@ -24,6 +24,7 @@ internal class WindowsWhisperSpeechProvider(
     private val language: SpeechRecognitionLanguageProvider,
 ) : SpeechRecognitionProvider, WindowsSpeechModelHost {
     private val requests = Mutex()
+    private val executableHash by lazy { LocalModelStore.sha256(bundledExecutable()) }
     @Volatile private var invalidModel = false
 
     override val enabled: Boolean
@@ -74,9 +75,22 @@ internal class WindowsWhisperSpeechProvider(
                 if (!Files.isRegularFile(output)) error("The offline speech engine returned no transcript.")
                 Files.readString(output).trim()
             } finally {
+                deleteRecording(output, input, work)
+            }
+        }
+    }
+
+    // Windows may briefly retain file handles after the child process exits.
+    private suspend fun deleteRecording(output: Path, input: Path, work: Path) = withContext(NonCancellable) {
+        for (attempt in 0..4) {
+            try {
                 Files.deleteIfExists(output)
                 Files.deleteIfExists(input)
                 Files.deleteIfExists(work)
+                break
+            } catch (locked: FileSystemException) {
+                if (attempt == 4) throw locked
+                delay(25L shl attempt)
             }
         }
     }
@@ -102,19 +116,19 @@ internal class WindowsWhisperSpeechProvider(
         }
     }
 
+    private fun bundledExecutable() = requireNotNull(javaClass.getResourceAsStream(resource)) {
+        "The offline speech engine is missing from this Windows build."
+    }
+
     private fun extractExecutable(): Path {
-        val bytes = requireNotNull(javaClass.getResourceAsStream(resource)) {
-            "The offline speech engine is missing from this Windows build."
-        }.use { it.readAllBytes() }
-        val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
-        val directory = stateRoot.resolve("native/whisper/${HexFormat.of().formatHex(digest)}")
+        val directory = stateRoot.resolve("native/whisper/$executableHash")
         Files.createDirectories(directory)
         val target = directory.resolve("whisper-cli.exe")
-        if (Files.isRegularFile(target) && digest.contentEquals(fileDigest(target))) return target
+        if (Files.isRegularFile(target) && LocalModelStore.sha256(Files.newInputStream(target)) == executableHash) return target
 
         val temporary = Files.createTempFile(directory, "whisper-", ".tmp")
         try {
-            Files.write(temporary, bytes)
+            bundledExecutable().use { Files.copy(it, temporary, StandardCopyOption.REPLACE_EXISTING) }
             Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         } finally {
             Files.deleteIfExists(temporary)
@@ -131,18 +145,7 @@ internal class WindowsWhisperSpeechProvider(
         }
 
     private fun matchesModel(path: Path): Boolean =
-        HexFormat.of().formatHex(fileDigest(path)) == WindowsWhisperModel.sha256
-
-    private fun fileDigest(path: Path): ByteArray = Files.newInputStream(path).use { stream ->
-        val digest = MessageDigest.getInstance("SHA-256")
-        val buffer = ByteArray(65_536)
-        while (true) {
-            val read = stream.read(buffer)
-            if (read < 0) break
-            digest.update(buffer, 0, read)
-        }
-        digest.digest()
-    }
+        LocalModelStore.sha256(Files.newInputStream(path)) == WindowsWhisperModel.sha256
 
     companion object {
         private const val resource = "/speech/windows-x64/whisper-cli.exe"

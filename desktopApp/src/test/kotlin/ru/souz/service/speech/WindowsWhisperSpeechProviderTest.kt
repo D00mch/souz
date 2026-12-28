@@ -33,10 +33,7 @@ class WindowsWhisperSpeechProviderTest {
         val russian = recognizer.recognize(pcm("ru")).lowercase()
         assertContains(russian, "\u0431\u0435\u0437 \u0438\u043d\u0442\u0435\u0440\u043d\u0435\u0442\u0430")
         assertContains(russian, "\u043d\u0430 \u0440\u0443\u0441\u0441\u043a\u043e\u043c \u044f\u0437\u044b\u043a\u0435")
-        val temporaryPrefix = recognizerModelRoot(root)
-        Files.list(temporaryPrefix).use { files ->
-            assertFalse(files.anyMatch { it.fileName.toString().startsWith("speech-") })
-        }
+        assertNoTemporaryRecordings(root)
     }
 
     @Test
@@ -56,6 +53,7 @@ class WindowsWhisperSpeechProviderTest {
         }
         job.cancelAndJoin()
         assertFalse(process.isAlive)
+        assertNoTemporaryRecordings(temp)
         assertContains(recognizer.recognize(audio("en")).lowercase(), "windows runs offline")
     }
 
@@ -67,8 +65,12 @@ class WindowsWhisperSpeechProviderTest {
         return WindowsWhisperSpeechProvider(store, root, language)
     }
 
-    private fun recognizerModelRoot(root: Path) =
-        LocalModelStore(root.resolve("models")).modelPath(WindowsWhisperModel).parent
+    private fun assertNoTemporaryRecordings(root: Path) {
+        val directory = LocalModelStore(root.resolve("models")).modelPath(WindowsWhisperModel).parent
+        Files.list(directory).use { files ->
+            assertFalse(files.anyMatch { it.fileName.toString().startsWith("speech-") })
+        }
+    }
 
     private fun recognizerProcess(root: Path): ProcessHandle? = ProcessHandle.current().descendants().use { processes ->
         processes.filter { it.info().command().orElse("").startsWith(root.resolve("native").toString(), ignoreCase = true) }
