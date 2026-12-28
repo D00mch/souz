@@ -53,6 +53,8 @@ Include the matching ID, URL, and profile name in the owner's settings.
 
 Souz applies the token only to requests to the bound HTTPS URL. A configured endpoint requires a matching profile. Souz rejects the corresponding HTTP URL. Missing credentials and mismatches fail before connecting. To rotate a token, update the deployment secret and restart the backend. To remove an owner's connection, omit the entry from the replacement `mcp` map and remove the operator profile when it is no longer needed.
 
+Trusted `POST /v1/me/settings/mcp/check` accepts a `serverId` and a candidate `server` with the same fields as a settings entry. It validates the destination and profile, initializes an MCP session through the dedicated transport, and closes it. It returns an availability, authorization, access-denied, or connection-failure status without persisting the candidate or invoking tools. Disabled entries remain inert and can be saved before credentials are configured; their URLs still undergo destination validation.
+
 The optional `shbe` policy publishes the intersection of its configured tools and the remote tool list. It hides the `_user` input field and inserts the authorized account when calling a published tool. Treat the profile file and the route providing owner identity as trusted operator inputs.
 
 ## Discovery

@@ -1,0 +1,6 @@
+/.testers.json
+/.env
+/.env.*
+/compose.local.yaml
+/node_modules/
+/dist/

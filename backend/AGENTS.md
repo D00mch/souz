@@ -19,7 +19,7 @@
 - [User file storage](docs/s3-storage.md) — private S3 bucket, owner-scoped metadata, expiry and retryable cleanup.
 - [Attachment contracts](docs/attachments.md) — owner-bound references, acceptance and replay, Docker-only workspace transfers and stored-file selection.
 - [Images](docs/images.md) — request-local vision, shared generation/editing routes, paid-operation receipts and client screenshots.
-- [Named LLM connections](docs/named-llm-connections.md) — server model names, independent endpoints and keys, subagents and summarization.
+- [Named models and cascades](docs/named-llm-connections.md) — OpenAI-compatible and Codex profiles, explicit provider cascades, subagents and summarization.
 - [Provider HTTP lifecycle](../sharedLogic/docs/provider-http-lifecycle.md) — process-owned transports, including Jev, and request-local credentials.
 - [Metrics accounting](docs/metrics-accounting.md) — commit boundaries and instrumentation. See the [metric reference](docs/metrics.md) for meter ownership, labels, and aggregation.
 - [Workspace hooks](docs/hooks.md) — trusted ownership, admission, persistent call budgets, sequential dispatch and single-process recovery.

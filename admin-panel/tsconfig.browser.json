@@ -1,0 +1,9 @@
+{
+  "compilerOptions": {
+    "strict": true, "noEmit": true, "target": "ES2023",
+    "module": "ESNext", "moduleResolution": "Bundler",
+    "allowImportingTsExtensions": true, "types": [],
+    "noUnusedLocals": true, "noUnusedParameters": true
+  },
+  "include": ["public/src", "shared"]
+}

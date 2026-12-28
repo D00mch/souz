@@ -21,7 +21,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import ru.souz.db.CodexCredentials
 import ru.souz.db.SettingsProvider
+import ru.souz.llms.codex.CodexEndpoints
 import ru.souz.llms.codex.*
 import ru.souz.llms.http.providerHttpClientDefaults
 import ru.souz.llms.openai.OpenAIImageGenerationGateway
@@ -33,7 +35,8 @@ class ImageGatewayTest {
     private val settings = mockk<SettingsProvider>(relaxed = true).also {
         every { it.requestTimeoutMillis } returns 5_000L
         every { it.contextSize } returns 24_000
-        every { it.codexAccountId } returns "account"
+        every { it.codexCredentials } returns CodexCredentials("key", "refresh", "account", Long.MAX_VALUE)
+        every { it.codexEndpoints } returns CodexEndpoints()
     }
 
     @Test fun `OpenAI generation and editing use the same route and preserve source bytes`() = runTest {
@@ -59,8 +62,6 @@ class ImageGatewayTest {
     }
 
     @Test fun `Codex requires one output image and completed stream without retrying ambiguous outcomes`() = runTest {
-        val oauth = mockk<CodexOAuthService>()
-        coEvery { oauth.refreshTokenIfNeeded() } returns "key"
         val image = "data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"image_generation_call\",\"result\":\"$base64\"}}\n\n"
         val complete = "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[]}}\n\n"
         for ((stream, success) in listOf(image + complete to true, image to false, image + image + complete to false,
@@ -73,7 +74,7 @@ class ImageGatewayTest {
                 assertEquals("data:image/png;base64,$base64", body["input"][0]["content"][1]["image_url"].asText())
                 respond(stream, headers = headersOf(HttpHeaders.ContentType, "text/event-stream"))
             }) { providerHttpClientDefaults() }.use { http ->
-                val gateway = CodexImageGenerationGateway(settings, oauth, http)
+                val gateway = CodexImageGenerationGateway(CodexOAuthService(settings, http), http)
                 val input = ImageGenerationInput("edit", "sol-test", images = listOf(ImageSource.read(png)))
                 if (success) assertContentEquals(png, gateway.generate(input).image.bytes)
                 else assertFailsWith<IllegalStateException> { gateway.generate(input) }

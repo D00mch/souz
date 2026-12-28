@@ -1,5 +1,7 @@
 package agent
 
+import ru.souz.db.CodexCredentials
+import ru.souz.llms.codex.CodexEndpoints
 import ru.souz.db.SettingsProvider
 import ru.souz.llms.restJsonMapper
 import java.nio.file.Path
@@ -35,9 +37,8 @@ internal fun scenarioCodexSettings(
         "Codex login at $authFile is expired or expires soon. Refresh it through Codex before rerunning."
     }
     return object : SettingsProvider by settings {
-        override var codexAccessToken: String? = accessToken
-        override var codexAccountId: String? = accountId
-        override var codexRefreshToken: String? = null
-        override var codexExpiresAt: Long? = expiresAt
+        override val codexEndpoints = CodexEndpoints()
+        // No refresh token is borrowed from the user's login; expiry still fences every request.
+        override var codexCredentials: CodexCredentials? = CodexCredentials(accessToken, "", accountId, expiresAt)
     }
 }

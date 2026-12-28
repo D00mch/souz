@@ -3,7 +3,6 @@ package ru.souz.backend.client
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
-import ru.souz.backend.chat.model.Chat
 import ru.souz.backend.events.model.PublicToolCallStartedPayload
 import ru.souz.backend.events.service.AgentEventService
 import ru.souz.backend.metrics.BackendMetrics
@@ -18,7 +17,8 @@ internal class LiveClientToolDispatcher(
     private val now: () -> Instant = Instant::now,
 ) {
     suspend fun call(
-        chat: Chat,
+        userId: String,
+        chatId: UUID,
         name: String,
         arguments: Map<String, Any?>,
         timeout: Duration,
@@ -26,10 +26,10 @@ internal class LiveClientToolDispatcher(
         threadId: UUID = UUID.randomUUID(),
         deviceId: String? = null,
     ): ClientToolOutcome {
-        val context = ToolCallContext(chat.userId, chat.id.toString(), threadId.toString(), UUID.randomUUID().toString())
+        val context = ToolCallContext(userId, chatId.toString(), threadId.toString(), UUID.randomUUID().toString())
         val deadline = now().plus(timeout)
         return registry.withChannelTool(context, deadline) { pending ->
-            val published = events.publishClientToolCall(chat.userId, chat.id, threadId, PublicToolCallStartedPayload(
+            val published = events.publishClientToolCall(userId, chatId, threadId, PublicToolCallStartedPayload(
                 toolCallId = context.toolCallId,
                 name = name,
                 deviceId = deviceId,

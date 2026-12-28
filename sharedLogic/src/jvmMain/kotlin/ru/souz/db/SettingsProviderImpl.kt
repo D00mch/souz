@@ -1,5 +1,7 @@
 package ru.souz.db
 
+import com.fasterxml.jackson.module.kotlin.readValue
+import ru.souz.llms.restJsonMapper
 import ru.souz.agent.AgentId
 import ru.souz.llms.EmbeddingsModel
 import ru.souz.llms.DEFAULT_MAX_TOKENS
@@ -119,13 +121,29 @@ class SettingsProviderImpl(
     override var openaiKey: String? by keyDelegate(configKey = OPENAI_KEY, envKey = "OPENAI_API_KEY")
     override var openaiBaseUrl: String? by keyDelegate(configKey = OPENAI_BASE_URL, envKey = OPENAI_BASE_URL)
     override var openaiModel: String? by keyDelegate(configKey = OPENAI_MODEL, envKey = OPENAI_MODEL)
-    override var codexAccessToken: String? by tombstoningKeyDelegate(CODEX_ACCESS_TOKEN)
-    override var codexRefreshToken: String? by tombstoningKeyDelegate(CODEX_REFRESH_TOKEN)
-    override var codexAccountId: String? by tombstoningKeyDelegate(CODEX_ACCOUNT_ID)
-    private var _codexExpiresAtDelegate: String? by tombstoningKeyDelegate(CODEX_EXPIRES_AT)
-    override var codexExpiresAt: Long?
-        get() = _codexExpiresAtDelegate?.toLongOrNull()
-        set(value) { _codexExpiresAtDelegate = value?.toString() }
+    override var codexCredentials: CodexCredentials?
+        get() {
+            // One authoritative value prevents a request from observing a partly rotated login.
+            fun persisted(): CodexCredentials? {
+                val stored = configStore.get<String>(CODEX_OAUTH)?.takeIf(String::isNotBlank) ?: return null
+                return runCatching { restJsonMapper.readValue<CodexCredentials>(stored) }.getOrNull()
+            }
+            if (configStore.contains(CODEX_OAUTH)) return persisted()
+            fun legacy(key: String) = (configStore.get<String>(key) ?: System.getenv(key) ?: System.getProperty(key))
+                ?.takeIf(String::isNotBlank)
+            val login = CodexCredentials(
+                legacy(CODEX_ACCESS_TOKEN) ?: return null,
+                legacy(CODEX_REFRESH_TOKEN) ?: return null,
+                legacy(CODEX_ACCOUNT_ID) ?: return null,
+                legacy(CODEX_EXPIRES_AT)?.toLongOrNull() ?: return null,
+            )
+            // Rotation may have published the snapshot while legacy fields were being read.
+            return if (configStore.contains(CODEX_OAUTH)) persisted() else login
+        }
+        set(value) {
+            configStore.put(CODEX_OAUTH, value?.let(restJsonMapper::writeValueAsString) ?: "")
+            listOf(CODEX_ACCESS_TOKEN, CODEX_REFRESH_TOKEN, CODEX_ACCOUNT_ID, CODEX_EXPIRES_AT).forEach(configStore::rm)
+        }
     override var polzaApiKey: String? by keyDelegate(configKey = POLZA_API_KEY, envKey = POLZA_API_KEY)
 
     override fun hasKey(provider: LlmProvider): Boolean = when (provider) {
@@ -135,8 +153,8 @@ class SettingsProviderImpl(
         LlmProvider.ANTHROPIC -> hasConfiguredValue(ANTHROPIC_KEY, "ANTHROPIC_API_KEY")
         LlmProvider.OPENAI -> hasConfiguredValue(OPENAI_KEY, "OPENAI_API_KEY")
         LlmProvider.LOCAL -> true
-        // Goes through tombstoningKeyDelegate so a disconnect tombstone reads as "no key".
-        LlmProvider.CODEX -> !codexAccessToken.isNullOrBlank()
+        // A disconnected login suppresses legacy deployment credentials.
+        LlmProvider.CODEX -> codexCredentials != null
     }
 
     override fun hasKey(provider: VoiceRecognitionProvider): Boolean = when (provider) {
@@ -340,23 +358,6 @@ class SettingsProviderImpl(
             }
         }
 
-    // Three persisted states, unlike [keyDelegate]: absent entry -> env/system property; non-blank
-    // entry -> stored value; empty entry -> tombstone (set via null) suppressing that fallback.
-    private fun tombstoningKeyDelegate(key: String) =
-        object : ReadWriteProperty<Any?, String?> {
-
-            override fun getValue(thisRef: Any?, property: KProperty<*>): String? =
-                when (val stored = configStore.get<String>(key)) {
-                    null -> System.getenv(key) ?: System.getProperty(key)
-                    "" -> null
-                    else -> stored
-                }
-
-            override fun setValue(thisRef: Any?, property: KProperty<*>, value: String?) {
-                configStore.put(key, value ?: "")
-            }
-        }
-
     companion object {
         const val GIGA_CHAT_KEY = "GIGA_CHAT_KEY"
         const val QWEN_CHAT_KEY = "QWEN_CHAT_KEY"
@@ -365,6 +366,7 @@ class SettingsProviderImpl(
         const val OPENAI_KEY = "OPENAI_KEY"
         const val OPENAI_BASE_URL = "OPENAI_BASE_URL"
         const val OPENAI_MODEL = "OPENAI_MODEL"
+        const val CODEX_OAUTH = "CODEX_OAUTH"
         const val CODEX_ACCESS_TOKEN = "CODEX_ACCESS_TOKEN"
         const val CODEX_REFRESH_TOKEN = "CODEX_REFRESH_TOKEN"
         const val CODEX_ACCOUNT_ID = "CODEX_ACCOUNT_ID"

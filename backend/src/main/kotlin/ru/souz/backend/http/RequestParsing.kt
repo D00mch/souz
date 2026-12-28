@@ -68,15 +68,15 @@ internal fun BackendV1SettingsPatchRequest.toUserSettingsOverrides(namedModels: 
             parseRequestTimeoutMillis(it, fieldName = "requestTimeoutMillis")
         },
         useFewShotExamples = useFewShotExamples,
-        mcp = mcp?.mapValues { (_, server) ->
-            UserMcpServer(
-                enabled = server.enabled,
-                description = server.description,
-                url = server.url,
-                authProfile = server.authProfile,
-            )
-        },
+        mcp = mcp?.mapValues { (_, server) -> server.toUserMcpServer() },
     )
+
+internal fun BackendV1McpServerDto.toUserMcpServer() = UserMcpServer(
+    enabled = enabled,
+    description = description,
+    url = url,
+    authProfile = authProfile,
+)
 
 internal fun BackendV1OnboardingCompleteRequest.toUserSettingsOverrides(namedModels: Set<String> = emptySet()): UserSettingsOverrides =
     UserSettingsOverrides(

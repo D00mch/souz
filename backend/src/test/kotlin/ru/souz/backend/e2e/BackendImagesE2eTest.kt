@@ -376,7 +376,6 @@ class BackendImagesE2eTest {
     ) {
         val user = UUID.randomUUID().toString()
         val chat = createPublicChat(user, tools = clientToolsJson("screen.capture"))
-        val owned = backend.dependencies.publicClientService.requireChat(UUID.fromString(chat), "backend")
         val dispatcher = LiveClientToolDispatcher(backend.clientThreadRegistry, backend.dependencies.eventService)
         withPublicSocket(chat) { socket -> coroutineScope {
             socket.send(Frame.Text(messageFrame(chat, user, "capture")))
@@ -388,7 +387,7 @@ class BackendImagesE2eTest {
                     mapOf("type" to "image", "mimeType" to "image/png", "data" to base64),
                 )))))
                 awaitLockWait("stored_attachments")
-                val other = async { dispatcher.call(owned, "other", emptyMap(), Duration.ofSeconds(5)) }
+                val other = async { dispatcher.call(user, UUID.fromString(chat), "other", emptyMap(), Duration.ofSeconds(5)) }
                 val command = readJson(socket)
                 assertEquals("other", command["payload"]["name"].asText())
                 socket.send(Frame.Text(toolResultFrame(command, "succeeded", mapOf("answer" to "ready"))))
@@ -414,9 +413,6 @@ class BackendImagesE2eTest {
         val user = UUID.randomUUID().toString()
         val chat = createPublicChat(user)
         val peer = createPublicChat(user, requestId = "peer")
-        val service = backend.dependencies.publicClientService
-        val chatRecord = service.requireChat(UUID.fromString(chat), "backend")
-        val peerRecord = service.requireChat(UUID.fromString(peer), "backend")
         val document = backend.attachmentStorage.save(user, "document", "report.txt", "report".byteInputStream())
         val resource = mapOf("type" to "resource_link", "uri" to "attachment:${document.id}")
         val link = mapOf("content" to listOf(resource))
@@ -432,7 +428,7 @@ class BackendImagesE2eTest {
                 }
                 withTableLocked("stored_attachments", "access exclusive") {
                     val calls = List(8) {
-                        val call = async { dispatcher.call(chatRecord, "document", emptyMap(), deadline) }
+                        val call = async { dispatcher.call(user, UUID.fromString(chat), "document", emptyMap(), deadline) }
                         val event = withTimeout(5.seconds) {
                             val incoming = async { readJson(first) }
                             select {
@@ -446,7 +442,7 @@ class BackendImagesE2eTest {
                     awaitLockWait("stored_attachments", count = calls.size)
 
                     suspend fun peerResult(result: Map<String, Any>): ClientToolOutcome = withTimeout(15.seconds) {
-                        val call = async { dispatcher.call(peerRecord, "peer", emptyMap(), deadline) }
+                        val call = async { dispatcher.call(user, UUID.fromString(peer), "peer", emptyMap(), deadline) }
                         val event = withTimeout(5.seconds) {
                             val incoming = async { readJson(second) }
                             select {
@@ -476,7 +472,7 @@ class BackendImagesE2eTest {
                     }
                     // A new preparation is admitted even though the same database lock is still held.
                     assertEquals("tool_image_unavailable", peerResult(link).error?.code)
-                    val disconnected = async { dispatcher.call(chatRecord, "disconnect", emptyMap(), deadline) }
+                    val disconnected = async { dispatcher.call(user, UUID.fromString(chat), "disconnect", emptyMap(), deadline) }
                     val event = withTimeout(5.seconds) { readJson(first) }
                     first.send(Frame.Text(toolResultFrame(event, "succeeded", link)))
                     awaitLockWait("stored_attachments")

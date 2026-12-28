@@ -1,5 +1,6 @@
 package ru.souz.ui.setup
 
+import ru.souz.llms.LlmProvider
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -139,7 +140,7 @@ class SetupViewModel(
             anthropicKey = settingsProvider.anthropicKey.orEmpty(),
             openaiKey = settingsProvider.openaiKey.orEmpty(),
             polzaApiKey = settingsProvider.polzaApiKey.orEmpty(),
-            codexConnected = !settingsProvider.codexAccessToken.isNullOrBlank(),
+            codexConnected = settingsProvider.hasKey(LlmProvider.CODEX),
         )
         val configuredKeysCount = apiKeyAvailabilityUseCase.configuredKeysCount(keys, availability.fields)
         setState {

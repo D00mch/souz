@@ -6,6 +6,7 @@ import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.io.TempDir
+import ru.souz.db.CodexCredentials
 import ru.souz.db.SettingsProvider
 import ru.souz.llms.codex.CodexOAuthService
 import ru.souz.llms.restJsonMapper
@@ -34,17 +35,14 @@ class ScenarioCodexAuthTest {
         val client = mockk<HttpClient>()
 
         val settings = scenarioCodexSettings(baseSettings, authFile, now)
-        assertEquals(token, settings.codexAccessToken)
-        assertEquals("fixture-account", settings.codexAccountId)
-        assertNull(settings.codexRefreshToken)
-        assertEquals(Long.MAX_VALUE, settings.codexExpiresAt)
+        assertEquals(token, settings.codexCredentials?.accessToken)
+        assertEquals("fixture-account", settings.codexCredentials?.accountId)
+        assertEquals("", settings.codexCredentials?.refreshToken)
+        assertEquals(Long.MAX_VALUE, settings.codexCredentials?.expiresAt)
 
         val oauth = CodexOAuthService(settings, client)
-        repeat(2) { assertEquals(token, oauth.refreshTokenIfNeeded()) }
-        settings.codexAccessToken = null
-        settings.codexAccountId = null
-        settings.codexRefreshToken = "in-memory-only"
-        settings.codexExpiresAt = now.epochSecond
+        repeat(2) { assertEquals(token, oauth.credentialsFor().accessToken) }
+        settings.codexCredentials = null
 
         assertEquals(source, authFile.readText())
         verify { baseSettings wasNot Called }
@@ -61,10 +59,10 @@ class ScenarioCodexAuthTest {
         val settings = scenarioCodexSettings(baseSettings, authFile, now)
         val oauth = CodexOAuthService(settings, client)
 
-        assertEquals(token, oauth.refreshTokenIfNeeded())
-        settings.codexExpiresAt = 0L
+        assertEquals(token, oauth.credentialsFor().accessToken)
+        settings.codexCredentials = CodexCredentials(token, "", "fixture-account", 0L)
         repeat(2) {
-            val failure = assertFailsWith<IllegalStateException> { oauth.refreshTokenIfNeeded() }
+            val failure = assertFailsWith<IllegalStateException> { oauth.credentialsFor().accessToken }
             assertEquals("Codex: refresh token is missing", failure.message)
             assertSafeFailure(failure, source, token, "private-refresh-fixture")
         }

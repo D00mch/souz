@@ -19,7 +19,11 @@ import ru.souz.llms.http.ProviderHttpClients
 import ru.souz.llms.http.providerHttpClientDefaults
 import ru.souz.llms.restJsonMapper
 
-internal class McpE2eServer(listResult: String, callResult: String) {
+internal class McpE2eServer(
+    listResult: String,
+    callResult: String,
+    initializeFailures: Map<String, HttpStatusCode> = emptyMap(),
+) {
     data class Request(val path: String, val authorization: String?, val method: String, val params: JsonNode?)
 
     private val received = CopyOnWriteArrayList<Request>()
@@ -30,6 +34,7 @@ internal class McpE2eServer(listResult: String, callResult: String) {
         val method = rpc?.path("method")?.asText() ?: request.method.value
         val path = request.url.encodedPath
         received += Request(path, request.headers[HttpHeaders.Authorization], method, rpc?.path("params"))
+        if (method == "initialize") initializeFailures[path]?.let { return@MockEngine respond("", it) }
         val result = when (method) {
             "DELETE" -> return@MockEngine respond("", HttpStatusCode.OK)
             "notifications/initialized", "notifications/cancelled" ->

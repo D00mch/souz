@@ -19,22 +19,8 @@ internal fun validatedMcpServers(
     }
     val networkPolicy = McpNetworkPolicy.fromEnvironment()
     return servers.mapValues { (id, server) ->
-        if (!McpServerConfig.ID_PATTERN.matches(id)) {
-            throw invalidV1Request("MCP server IDs must contain 1 to 64 letters, digits, underscores or hyphens.")
-        }
-        val description = server.description.replace(WHITESPACE, " ").trim()
-        if (description.isBlank() || description.length > McpServerConfig.MAX_DESCRIPTION_CHARS) {
-            throw invalidV1Request("MCP server descriptions must contain 1 to ${McpServerConfig.MAX_DESCRIPTION_CHARS} characters.")
-        }
-        val url = server.url?.trim().orEmpty()
-        try {
-            networkPolicy.validateUrl(url)
-        } catch (_: IllegalArgumentException) {
-            throw invalidV1Request("MCP URL is invalid or its destination requires an operator allowlist.")
-        } catch (_: UnknownHostException) {
-            throw invalidV1Request("MCP destination is not public.")
-        }
-        val normalized = server.copy(command = null, description = description, url = url)
+        val normalized = validatedMcpServer(id, server, networkPolicy)
+        if (!normalized.enabled) return@mapValues normalized
         try {
             profiles.connection(owner, id, normalized)
         } catch (rejected: McpConnectionRejected) {
@@ -42,6 +28,29 @@ internal fun validatedMcpServers(
         }
         normalized
     }
+}
+
+internal fun validatedMcpServer(
+    id: String,
+    server: UserMcpServer,
+    networkPolicy: McpNetworkPolicy = McpNetworkPolicy.fromEnvironment(),
+): UserMcpServer {
+    if (!McpServerConfig.ID_PATTERN.matches(id)) {
+        throw invalidV1Request("MCP server IDs must contain 1 to 64 letters, digits, underscores or hyphens.")
+    }
+    val description = server.description.replace(WHITESPACE, " ").trim()
+    if (description.isBlank() || description.length > McpServerConfig.MAX_DESCRIPTION_CHARS) {
+        throw invalidV1Request("MCP server descriptions must contain 1 to ${McpServerConfig.MAX_DESCRIPTION_CHARS} characters.")
+    }
+    val url = server.url?.trim().orEmpty()
+    try {
+        networkPolicy.validateUrl(url)
+    } catch (_: IllegalArgumentException) {
+        throw invalidV1Request("MCP URL is invalid or its destination requires an operator allowlist.")
+    } catch (_: UnknownHostException) {
+        throw invalidV1Request("MCP destination is not public.")
+    }
+    return server.copy(command = null, description = description, url = url)
 }
 
 private val WHITESPACE = Regex("\\s+")

@@ -37,9 +37,8 @@ class BackendClientFrameAdmissionE2eTest {
             withPublicSocket(chat) { observer -> coroutineScope {
                 observer.send(Frame.Text(historyFrame(chat, "ready", "user", "ready")))
                 assertEquals("accepted", readJson(observer)["status"].asText())
-                val record = backend.dependencies.publicClientService.requireChat(UUID.fromString(chat), "backend")
                 val dispatcher = LiveClientToolDispatcher(backend.clientThreadRegistry, backend.dependencies.eventService)
-                val caller = async { dispatcher.call(record, "screen.capture", emptyMap(), Duration.ofSeconds(45)) }
+                val caller = async { dispatcher.call(user, UUID.fromString(chat), "screen.capture", emptyMap(), Duration.ofSeconds(45)) }
                 val event = readJson(observer)
                 val frame = Frame.Text(toolResultFrame(event, "succeeded", mapOf("content" to listOf(
                     mapOf("type" to "image", "mimeType" to "image/png", "data" to Base64.getEncoder().encodeToString(attachmentPng)),

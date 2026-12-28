@@ -1,7 +1,6 @@
 package ru.souz.backend.bootstrap
 
 import ru.souz.backend.common.BackendLlmSupport
-import ru.souz.backend.common.hasServerChatAccess
 import ru.souz.backend.config.BackendFeatureFlags
 import ru.souz.backend.http.toDto
 import ru.souz.backend.keys.repository.UserProviderKeyRepository
@@ -23,7 +22,8 @@ class BackendBootstrapService(
                 key.provider.takeIf { it in BackendLlmSupport.userManagedKeyProviders }
             }
         val settings = userSettingsService.get(identity.userId, userManagedProviders, advertisedToolNames)
-        val serverManagedProviders = BackendLlmSupport.chatProviders.filterTo(hashSetOf(), settingsProvider::hasServerChatAccess)
+        val serverManagedProviders = BackendLlmSupport.chatProviders.filterTo(hashSetOf(), settingsProvider::hasKey)
+        val catalog = settingsProvider.namedModels
         return BootstrapResponse(
             user = BootstrapUser(id = identity.userId),
             features = featureFlags,
@@ -37,8 +37,9 @@ class BackendBootstrapService(
                             serverManagedKey = it.provider in serverManagedProviders,
                             userManagedKey = it.provider in userManagedProviders,
                         )
-                    } + userSettingsService.namedModelNames.map {
-                        BootstrapModelCapability(provider = "openai", model = it, serverManagedKey = true, userManagedKey = false)
+                    } + catalog.selections.mapNotNull { (name, stages) ->
+                        if (LlmProvider.CODEX !in serverManagedProviders && catalog.requiresCodex(name)) return@mapNotNull null
+                        BootstrapModelCapability(stages.first().provider.name.lowercase(), name, serverManagedKey = true, userManagedKey = false)
                     },
                 tools = advertisedToolNames.map { toolName ->
                     BootstrapToolCapability(name = toolName, enabled = true)

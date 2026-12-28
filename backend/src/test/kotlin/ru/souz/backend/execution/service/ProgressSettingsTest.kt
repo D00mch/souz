@@ -25,12 +25,12 @@ class ProgressSettingsTest {
     fun `executions snapshot effective progress combinations and legacy settings default to enabled`() = runTest {
         assertNull(restJsonMapper.readValue<StoredSettingsPayload>("{}").intermediateMessages)
         for (intermediate in listOf(null, false, true)) for (narrate in listOf(false, true)) {
-            var stored = UserSettings("user", defaultModel = "test-chat", narrateSteps = narrate, intermediateMessages = intermediate)
+            var stored = UserSettings("user", defaultModel = "gpt-5-mini", narrateSteps = narrate, intermediateMessages = intermediate)
             val repository = mockk<UserSettingsRepository>()
             coEvery { repository.get("user") } answers { stored }
-            val settings = BackendSettingsProvider(MapBackendServerPreferenceStore(), NoLocalModels, MapBackendConfigSource(emptyMap(), emptyMap()))
+            val settings = BackendSettingsProvider(MapBackendServerPreferenceStore(), NoLocalModels, MapBackendConfigSource(mapOf("OPENAI_API_KEY" to "test"), emptyMap()))
             val resolver = EffectiveSettingsResolver(settings, repository, mockk(), BackendFeatureFlags(),
-                TestToolCatalog(), namedModelNames = setOf("test-chat"))
+                TestToolCatalog())
             val factory = AgentExecutionRequestFactory(resolver)
             val prepared = factory.prepareChatTurn("user", UUID.randomUUID(), "hello")
             val enabled = intermediate != false

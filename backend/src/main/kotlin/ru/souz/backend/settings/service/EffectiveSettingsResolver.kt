@@ -5,7 +5,6 @@ import java.time.ZoneId
 import java.util.Locale
 import ru.souz.agent.spi.AgentToolCatalog
 import ru.souz.backend.common.BackendLlmSupport
-import ru.souz.backend.common.hasServerChatAccess
 import ru.souz.backend.common.BackendToolCapabilityPolicy
 import ru.souz.backend.config.BackendFeatureFlags
 import ru.souz.backend.keys.repository.UserProviderKeyRepository
@@ -43,9 +42,10 @@ class EffectiveSettingsResolver(
     private val userProviderKeyRepository: UserProviderKeyRepository,
     private val featureFlags: BackendFeatureFlags,
     private val toolCatalog: AgentToolCatalog,
-    val namedModelNames: Set<String> = emptySet(),
     private val pluginToolCatalog: () -> AgentToolCatalog = { AgentToolCatalog() },
 ) {
+    val namedModels = baseSettingsProvider.namedModels
+    val namedModelNames get() = namedModels.selections.keys
     val advertisedToolNames: Set<String> get() = advertisedToolNames(pluginToolCatalog())
 
     fun advertisedToolNames(pluginCatalog: AgentToolCatalog): Set<String> =
@@ -62,7 +62,8 @@ class EffectiveSettingsResolver(
     )
 
     suspend fun isSelectableDefaultModel(userId: String, model: String): Boolean =
-        model in namedModelNames || findLLMModel(model)?.let { isSelectableModel(it) { loadUserManagedProviders(userId) } } == true
+        if (model in namedModelNames) namedModelAvailable(model, baseSettingsProvider::hasKey)
+        else findLLMModel(model)?.let { isSelectableModel(it) { loadUserManagedProviders(userId) } } == true
 
     suspend fun resolve(
         userId: String,
@@ -163,19 +164,12 @@ class EffectiveSettingsResolver(
         return builtin?.withConfiguredOpenAiCompatibleChatModel()
             ?.takeIf { baseSettingsProvider.supportsChatModel(it) && hasAccess(it.provider) }?.alias
             ?: baseSettingsProvider.automaticChatModels().firstOrNull { hasAccess(it.provider) }?.alias
-            ?: namedModelNames.firstOrNull()
+            ?: namedModelNames.firstOrNull { namedModelAvailable(it, hasAccess) }
             ?: BackendLlmSupport.fallbackChatModel.alias
     }
 
-    /** Models the user can access, in the default-model order; executions fall back along this list. */
-    suspend fun fallbackModels(userId: String): List<String> {
-        val providers = loadUserManagedProviders(userId)
-        // Use upstream IDs so the custom selector cannot resolve back to the active named model.
-        return baseSettingsProvider.automaticChatModels()
-            .filter { baseSettingsProvider.hasServerChatAccess(it.provider) || it.provider in providers }
-            .map { baseSettingsProvider.executionModelId(it.withConfiguredOpenAiCompatibleChatModel()) }
-            .distinct().toList() + listOfNotNull(namedModelNames.firstOrNull())
-    }
+    private suspend fun namedModelAvailable(name: String, hasAccess: suspend (LlmProvider) -> Boolean): Boolean =
+        !namedModels.requiresCodex(name) || hasAccess(LlmProvider.CODEX)
 
     private suspend fun loadUserManagedProviders(userId: String): Set<LlmProvider> =
         userProviderKeyRepository.list(userId)
@@ -191,7 +185,7 @@ class EffectiveSettingsResolver(
     private suspend fun hasProviderAccess(
         provider: LlmProvider,
         userManagedProviders: suspend () -> Set<LlmProvider>,
-    ): Boolean = baseSettingsProvider.hasServerChatAccess(provider) ||
+    ): Boolean = baseSettingsProvider.hasKey(provider) ||
         provider in BackendLlmSupport.userManagedKeyProviders && provider in userManagedProviders()
 
     private fun LLMModel.withConfiguredOpenAiCompatibleChatModel(): LLMModel =

@@ -1,5 +1,6 @@
 .git
 .gradle
+admin-panel/
 **/build
 !**/src/**
 **/.idea
