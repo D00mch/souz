@@ -210,7 +210,6 @@ class EffectiveSettingsResolver(
             ?.takeIf { isSelectableModel(it, userManagedProviders) }?.alias
             ?: BackendLlmSupport.defaultModelOrder.firstOrNull { isSelectableModel(it, userManagedProviders) }?.alias
             ?: namedModelNames.firstOrNull(::namedModelAvailable)
-            ?: owner?.let { modelConnections?.list(it)?.firstOrNull()?.alias }
             ?: BackendLlmSupport.fallbackChatModel.alias
     }
 
