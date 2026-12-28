@@ -9,16 +9,16 @@ import java.nio.file.StandardCopyOption
 import java.util.Comparator
 import java.util.zip.ZipFile
 
-private const val directoryProperty = "souz.windowsPortableGit"
-private const val archiveProperty = "souz.windowsPortableGitArchive"
+private const val DIRECTORY_PROPERTY = "souz.windowsPortableGit"
+private const val ARCHIVE_PROPERTY = "souz.windowsPortableGitArchive"
 
 internal val packagedWindowsGit: Path? by lazy {
-    val archive = System.getProperty(archiveProperty)
+    val archive = System.getProperty(ARCHIVE_PROPERTY)
     if (archive != null) {
         val cache = DefaultSouzPaths().stateRoot.resolve("native/portable-git")
         unpackWindowsPortableGit(Path.of(archive), cache)
     } else {
-        System.getProperty(directoryProperty)?.let(Path::of)?.takeIf(::isGitDistribution)
+        System.getProperty(DIRECTORY_PROPERTY)?.let(Path::of)?.takeIf(::isGitDistribution)
     }
 }
 
