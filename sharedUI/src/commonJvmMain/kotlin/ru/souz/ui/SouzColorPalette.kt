@@ -9,7 +9,7 @@ private val LightSouzColors = createSouzColors(isDark = false, scheme = LightCol
 internal fun souzColors(isDark: Boolean): SouzColors =
     if (isDark) DarkSouzColors else LightSouzColors
 
-private fun createSouzColors(isDark: Boolean, scheme: ColorScheme): SouzColors = SouzColors(
+internal fun createSouzColors(isDark: Boolean, scheme: ColorScheme): SouzColors = SouzColors(
     glass = if (isDark) {
         GlassColors(
             heroBackground = listOf(Color(0xFE1E1E1E), Color(0xFE1E1E1E)),

@@ -12,6 +12,7 @@ import ru.souz.tool.config.ToolInstructionStore.Companion.buildInstruction
 import ru.souz.tool.application.ToolShowApps
 import ru.souz.tool.files.ToolListFiles
 import ru.souz.runtime.files.FilesToolUtil
+import ru.souz.service.permissions.MacAppEnvironment
 import java.util.ArrayList
 import kotlin.collections.map
 import ru.souz.tool.browser.BrowserType
@@ -56,7 +57,7 @@ class DesktopDataExtractor(
                 browserHistory(50) +
                 instructions +
                 facts +
-                notes()
+                (if (MacAppEnvironment.isMac) notes() else emptyList())
     }
 
     fun files(): Sequence<StorredData> = runCatching {

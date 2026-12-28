@@ -16,6 +16,7 @@ Before changing this module, read the relevant pain-point topics below.
 - [Chat search](docs/chat-search.md) — rendered-text offsets, projection reuse, and highlighting consistency.
 - [Chat execution](docs/chat-execution.md) — active-run input, provisional streaming state, and cancellation ownership.
 - [Conversation cleanup](docs/conversation-cleanup.md) — conversation metadata capture and temporary state lifetime.
+- [Windows appearance](docs/windows-appearance.md) — native frame, theme selection, typography, and focus.
 - [Desktop locale](docs/desktop-locale.md) — interface language, formatting locale, and the agent's startup locale.
 
 Add a focused topic under `docs/` only for a lasting, non-obvious constraint and link it here. Keep each topic current-state and operational.
