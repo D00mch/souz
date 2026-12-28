@@ -13,7 +13,7 @@ Release-specific notes moved from `AGENTS.md`.
 
 ## Windows Development Packages
 
-Use a Windows x64 host with JDK 21. Set `WIX_PATH` to the WiX 3.14.1 directory containing `candle.exe` and `light.exe` when building the MSI. The release distributable is a self-contained application image. The MSI uses a per-user installation, a Start menu entry, and a desktop shortcut. Preserve the upgrade UUID across versions.
+The tested desktop target is Windows 11 x64. Use a Windows x64 host with JDK 21. Set `WIX_PATH` to the WiX 3.14.1 directory containing `candle.exe` and `light.exe` when building the MSI. The release distributable is a self-contained application image. The MSI uses a per-user installation, a Start menu entry, and a desktop shortcut. Preserve the upgrade UUID across versions.
 
 ```sh
 ./gradlew :desktopApp:createReleaseDistributable :desktopApp:packageReleaseMsi
