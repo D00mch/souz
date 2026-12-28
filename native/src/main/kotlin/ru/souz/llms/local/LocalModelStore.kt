@@ -9,6 +9,9 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
+import java.security.DigestInputStream
+import java.security.MessageDigest
+import java.util.HexFormat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -86,6 +89,15 @@ class LocalModelStore(
         downloadInternal(profile, onProgress)
     }
 
+    private fun publishDownload(profile: LocalDownloadableProfile, temporary: Path, target: Path) {
+        val expected = profile.sha256
+        if (expected != null && sha256(Files.newInputStream(temporary)) != expected) {
+            Files.deleteIfExists(temporary)
+            error("The downloaded model did not match the expected checksum.")
+        }
+        Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+    }
+
     private suspend fun downloadInternal(
         profile: LocalDownloadableProfile,
         onProgress: suspend (LocalModelDownloadProgress) -> Unit = {},
@@ -124,7 +136,7 @@ class LocalModelStore(
                     existingBytes = existingBytes,
                 )
                 if (totalBytes != null && existingBytes == totalBytes) {
-                    Files.move(tempFile, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+                    publishDownload(profile, tempFile, target)
                     onProgress(LocalModelDownloadProgress(bytesDownloaded = totalBytes, totalBytes = totalBytes))
                     return@withContext target
                 }
@@ -192,7 +204,7 @@ class LocalModelStore(
                         coroutineContext.ensureActive()
                     }
                 }
-                Files.move(tempFile, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+                publishDownload(profile, tempFile, target)
                 l.info("Downloaded local model {} to {}", profile.id, target)
                 target
             } catch (error: Throwable) {
@@ -252,6 +264,13 @@ class LocalModelStore(
         private const val HTTP_OK = 200
         private const val HTTP_PARTIAL_CONTENT = 206
         private const val HTTP_RANGE_NOT_SATISFIABLE = 416
+
+        /** Consumes and closes the stream without buffering the asset in memory. */
+        fun sha256(input: InputStream): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+            DigestInputStream(input, digest).use { it.transferTo(java.io.OutputStream.nullOutputStream()) }
+            return HexFormat.of().formatHex(digest.digest())
+        }
 
         private fun defaultRootDir(): Path = DefaultSouzPaths().modelsDir
     }

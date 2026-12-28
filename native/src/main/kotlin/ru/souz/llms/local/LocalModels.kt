@@ -34,6 +34,7 @@ interface LocalDownloadableProfile {
     val minRamGb: Int
     val licenseRequirements: LocalLicenseRequirements
     val defaultGpuLayers: Int
+    val sha256: String? get() = null
 
     val downloadUrl: String
         get() = "https://huggingface.co/$huggingFaceRepoId/resolve/main/$ggufFilename?download=true"

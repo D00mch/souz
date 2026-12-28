@@ -293,6 +293,17 @@ fun ModelsSettingsContent(
                 modifier = Modifier.fillMaxWidth(),
             )
 
+            if (state.isInstallingWindowsSpeech) {
+                Text(stringResource(Res.string.windows_speech_downloading))
+                OutlinedButton(onClick = { onEvent(SettingsEvent.CancelWindowsSpeechInstall) }) {
+                    Text(stringResource(Res.string.local_model_download_cancel))
+                }
+            } else if (state.canInstallWindowsSpeech) {
+                OutlinedButton(onClick = { onEvent(SettingsEvent.InstallWindowsSpeech) }) {
+                    Text(stringResource(Res.string.windows_speech_download))
+                }
+            }
+
             if (state.availableAmbientAnalysisModels.isNotEmpty()) {
                 ModelDropdown(
                     label = Res.string.label_ambient_analysis_model,

@@ -26,6 +26,7 @@ import ru.souz.llms.LLMModel
 import ru.souz.llms.LLMResponse
 import ru.souz.llms.LocalModelAvailability
 import ru.souz.llms.LlmProvider
+import ru.souz.llms.VoiceRecognitionModel
 import ru.souz.llms.VoiceRecognitionProvider
 import ru.souz.llms.codex.CodexOAuthService
 import ru.souz.llms.codex.CodexOAuthState
@@ -64,6 +65,8 @@ class SettingsViewModel(
     private val calendarListProvider: CalendarListProvider by di.instance()
     private val microsoftAccountHost: ru.souz.ui.host.MicrosoftAccountHost? by di.instanceOrNull()
     private var microsoftAccountJob: Job? = null
+    private val windowsSpeechModel: ru.souz.ui.host.WindowsSpeechModelHost? by di.instanceOrNull()
+    private var windowsSpeechInstall: Job? = null
     private val supportLogService: SupportLogService by di.instance()
     private val localCacheCleaner: LocalCacheCleaner by di.instance()
     private val privacyPolicyOpener: PrivacyPolicyOpener by di.instance()
@@ -278,6 +281,8 @@ class SettingsViewModel(
                 }
                 setState { copy(embeddingsModel = effectiveModel) }
             }
+            InstallWindowsSpeech -> installWindowsSpeech()
+            CancelWindowsSpeechInstall -> windowsSpeechInstall?.cancel()
             is SelectVoiceRecognitionModel -> {
                 if (event.model !in currentState.availableVoiceRecognitionModels) return
                 keysProvider.voiceRecognitionModel = event.model
@@ -671,14 +676,16 @@ class SettingsViewModel(
             localModelUiHost.rebuildIndex(viewModelScope, ioDispatchers)
         }
 
-        val localMacOsSpeechAvailable = settingsHostPreferences.isLocalMacOsSpeechAvailable()
-        val availableVoiceRecognitionModels = keysProvider.availableVoiceRecognitionModels(
-            localMacOsSpeechAvailable = localMacOsSpeechAvailable,
-        )
+        val windowsSpeech = windowsSpeechModel
+        val localWindowsSpeechAvailable = windowsSpeech?.isInstalled() == true
         val configuredVoiceRecognitionModel = keysProvider.voiceRecognitionModel
+        val keepOfflineSelection = windowsSpeech != null && configuredVoiceRecognitionModel == VoiceRecognitionModel.LocalWindowsWhisper
+        val availableVoiceRecognitionModels = keysProvider.availableVoiceRecognitionModels(
+            localMacOsSpeechAvailable = settingsHostPreferences.isLocalMacOsSpeechAvailable(),
+            localWindowsSpeechAvailable = localWindowsSpeechAvailable || keepOfflineSelection,
+        )
         val selectedVoiceRecognitionModel = pickConfiguredOrDefault(
-            configured = configuredVoiceRecognitionModel,
-            available = availableVoiceRecognitionModels,
+            configuredVoiceRecognitionModel, availableVoiceRecognitionModels,
         ) { defaultVoiceRecognitionModel(availableVoiceRecognitionModels) }
         if (selectedVoiceRecognitionModel != configuredVoiceRecognitionModel) {
             keysProvider.voiceRecognitionModel = selectedVoiceRecognitionModel
@@ -721,6 +728,7 @@ class SettingsViewModel(
                 availableAmbientAnalysisModels = availableAmbientAnalysisModels,
                 availableEmbeddingsModels = availableEmbeddingsModels,
                 availableVoiceRecognitionModels = availableVoiceRecognitionModels,
+                canInstallWindowsSpeech = windowsSpeech != null && !localWindowsSpeechAvailable,
                 requestTimeoutMillis = keysProvider.requestTimeoutMillis,
                 requestTimeoutInput = keysProvider.requestTimeoutMillis.toString(),
                 contextSize = keysProvider.contextSize,
@@ -1000,6 +1008,29 @@ class SettingsViewModel(
         available.isEmpty() -> configured
         configured in available -> configured
         else -> default() ?: available.first()
+    }
+
+    private fun installWindowsSpeech() {
+        val model = windowsSpeechModel ?: return
+        if (windowsSpeechInstall?.isActive == true) return
+        windowsSpeechInstall = viewModelScope.launch(settingsDispatcher) {
+            setState { copy(isInstallingWindowsSpeech = true) }
+            try {
+                val previous = keysProvider.voiceRecognitionModel
+                model.install()
+                if (keysProvider.voiceRecognitionModel == previous) {
+                    keysProvider.voiceRecognitionModel = VoiceRecognitionModel.LocalWindowsWhisper
+                }
+                refreshFromProvider()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                l.warn("Offline speech model download failed", error)
+                send(SettingsEffect.ShowSnackbar(getString(Res.string.windows_speech_download_failed)))
+            } finally {
+                setState { copy(isInstallingWindowsSpeech = false) }
+            }
+        }
     }
 
     private fun updateMicrosoftAccount(connect: Boolean) {

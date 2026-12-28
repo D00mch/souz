@@ -161,7 +161,7 @@ class SettingsProviderImpl(
         VoiceRecognitionProvider.POLZA -> hasConfiguredValue(POLZA_API_KEY, POLZA_API_KEY)
         VoiceRecognitionProvider.AI_TUNNEL -> hasConfiguredValue(AI_TUNNEL_KEY, "AITUNNEL_KEY")
         VoiceRecognitionProvider.OPENAI -> hasConfiguredValue(OPENAI_KEY, "OPENAI_API_KEY")
-        VoiceRecognitionProvider.LOCAL_MACOS -> true
+        VoiceRecognitionProvider.LOCAL_MACOS, VoiceRecognitionProvider.LOCAL_WINDOWS -> true
     }
 
     override var supportEmail: String? by keyDelegate(configKey = SUPPORT_EMAIL, envKey = SUPPORT_EMAIL)

@@ -359,6 +359,9 @@
     <string name="local_model_download_progress_message">Souz is downloading %1$s to the local models folder.</string>
     <string name="local_model_download_progress_action">Downloading</string>
     <string name="local_model_download_cancel">Cancel download</string>
+    <string name="windows_speech_download">Download offline speech model (60 MB)</string>
+    <string name="windows_speech_downloading">Downloading offline speech model…</string>
+    <string name="windows_speech_download_failed">Offline speech model download failed. Try again in Models.</string>
     <string name="local_model_download_progress_known">%1$s of %2$s</string>
     <string name="local_model_download_progress_unknown">%1$s downloaded</string>
     <string name="local_model_download_detail_repo">Repo: %1$s</string>

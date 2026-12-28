@@ -24,6 +24,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.io.TempDir
 import kotlin.io.path.createTempFile
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -42,6 +43,7 @@ import ru.souz.llms.LlmProvider
 import ru.souz.llms.restJsonMapper
 import ru.souz.llms.local.LocalChatAPI
 import ru.souz.llms.local.LocalBridgeLoader
+import ru.souz.llms.local.LocalDownloadableProfile
 import ru.souz.llms.local.LocalEmbeddingInputKind
 import ru.souz.llms.local.LocalEmbeddingProfiles
 import ru.souz.llms.local.LocalHostInfo
@@ -799,6 +801,28 @@ class LocalInferenceSupportTest {
         )
         assertEquals(3, requests.size)
         assertTrue(requests.any { it.uri().toString().contains("mmproj-F16.gguf") })
+    }
+
+    @Test
+    fun `completed partial download must pass checksum before publication`(@TempDir root: Path) = runTest {
+        val profile = object : LocalDownloadableProfile by LocalModelProfiles.QWEN3_4B_INSTRUCT_2507 {
+            override val sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        }
+        val complete = binaryResponse("")
+        every { complete.statusCode() } returns 416
+        every { complete.headers() } returns HttpHeaders.of(mapOf("Content-Range" to listOf("bytes */3"))) { _, _ -> true }
+        val client = mockk<HttpClient>()
+        every { client.send(any(), any<HttpResponse.BodyHandler<InputStream>>()) } returnsMany listOf(complete, binaryResponse("abc"))
+        val store = LocalModelStore(root, client)
+        val target = store.modelPath(profile)
+        val partial = target.resolveSibling("${profile.ggufFilename}.part")
+        Files.createDirectories(target.parent)
+        Files.writeString(partial, "bad")
+
+        assertFailsWith<IllegalStateException> { store.download(profile) }
+        assertFalse(Files.exists(target))
+        assertFalse(Files.exists(partial))
+        assertEquals("abc", Files.readString(store.download(profile)))
     }
 
     @Test
