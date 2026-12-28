@@ -69,30 +69,23 @@ class AgentExecutionService internal constructor(
         clientToolsEnabled: Boolean = false,
         attachments: List<FileContent> = emptyList(),
     ): SendMessageResult {
-        val prepared = prepareChatTurn(
+        requireOwnedChat(userId, chatId)
+        val normalizedId = clientMessageId.normalizedMessageId()
+        if (normalizedId != null) {
+            replayMessage(userId, chatId, normalizedId)?.let { return it }
+        }
+        val prepared = requestFactory.prepareChatTurn(
             userId = userId,
             chatId = chatId,
             content = content,
-            clientMessageId = clientMessageId,
+            clientMessageId = normalizedId,
             requestOverrides = requestOverrides,
             executionId = executionId,
             latestDeviceContextJson = latestDeviceContextJson,
-            userMessageMetadata = userMessageMetadata,
+            userMessageMetadataExtras = userMessageMetadata,
             clientToolsEnabled = clientToolsEnabled,
             attachments = attachments,
         )
-        prepared.normalizedClientMessageId?.let { normalizedClientMessageId ->
-            executionRepository.findByClientMessageId(userId, chatId, normalizedClientMessageId)
-                ?.let { existingExecution ->
-                    val userMessageId = existingExecution.userMessageId
-                    val userMessage = userMessageId?.let { messageRepository.getById(userId, chatId, it) }
-                    if (userMessage != null) {
-                        val assistantMessage = existingExecution.assistantMessageId
-                            ?.let { messageRepository.getById(userId, chatId, it) }
-                        return SendMessageResult(userMessage, assistantMessage, existingExecution)
-                    }
-                }
-        }
         try {
             executionRepository.create(prepared.execution)
         } catch (e: ActiveAgentExecutionConflictException) {
@@ -104,6 +97,15 @@ class AgentExecutionService internal constructor(
         }
         return startCreatedChatTurn(prepared)
     }
+
+    private suspend fun replayMessage(userId: String, chatId: UUID, clientMessageId: String): SendMessageResult? {
+        val execution = executionRepository.findByClientMessageId(userId, chatId, clientMessageId) ?: return null
+        val message = execution.userMessageId?.let { messageRepository.getById(userId, chatId, it) } ?: return null
+        val answer = execution.assistantMessageId?.let { messageRepository.getById(userId, chatId, it) }
+        return SendMessageResult(message, answer, execution)
+    }
+
+    private fun String?.normalizedMessageId() = this?.trim()?.takeIf { it.isNotEmpty() }
 
     /**
      * Only the successful insert may start this execution. A persisted ID is never relaunched,
@@ -180,7 +182,7 @@ class AgentExecutionService internal constructor(
             userId = userId,
             chatId = chatId,
             content = content,
-            clientMessageId = clientMessageId,
+            clientMessageId = clientMessageId.normalizedMessageId(),
             requestOverrides = requestOverrides,
             executionId = executionId,
             latestDeviceContextJson = latestDeviceContextJson,

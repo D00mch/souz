@@ -161,9 +161,12 @@ internal fun BackendConfigSource.loadNamedModels(): NamedLlmConfig {
     return NamedLlmConfig(models, cascades, subagents, summary, routing, reasoningEfforts, endpoints)
 }
 
-private fun String.serverUrl(): String = apply { serverUri() }
+private fun String.serverUrl(): String {
+    validateServerUri()
+    return this
+}
 
-internal fun String.serverUri(): URI {
+internal fun String.validateServerUri(): URI {
     val uri = requireNotNull(runCatching { URI(this) }.getOrNull()) { "Invalid server URL." }
     require((uri.scheme == "http" || uri.scheme == "https") && !uri.host.isNullOrBlank() &&
         uri.userInfo == null && uri.query == null && uri.fragment == null &&

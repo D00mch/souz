@@ -15,6 +15,14 @@ class PostgresModelConnections(private val db: DataSource) {
         }
     }
 
+    suspend fun contains(owner: String, alias: String): Boolean = db.read { connection ->
+        connection.prepareStatement("select exists(select 1 from user_model_connections where user_id = ? and alias = ?)").use { statement ->
+            statement.setString(1, owner)
+            statement.setString(2, alias)
+            statement.executeQuery().use { rows -> rows.next() && rows.getBoolean(1) }
+        }
+    }
+
     suspend fun encryptedConnection(owner: String, alias: String): String? = db.read { connection ->
         connection.prepareStatement("select encrypted_connection from user_model_connections where user_id = ? and alias = ?").use { statement ->
             statement.setString(1, owner)

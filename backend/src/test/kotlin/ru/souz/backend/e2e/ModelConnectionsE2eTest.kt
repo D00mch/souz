@@ -132,6 +132,30 @@ class ModelConnectionsE2eTest {
         }
 
     @Test
+    fun `HTTP retry after deletion returns the completed execution without another provider call`() {
+        val clients = mockClients()
+        backendE2eTest("model_retry", mockProvider = false, providerClients = clients) {
+            val owner = UUID.randomUUID().toString()
+            val path = BackendHttpRoutes.MODEL_CONNECTIONS
+            val model = client.post(path) { trusted(owner); jsonBody(mockDraft) }.jsonBody(HttpStatusCode.OK)
+            val messages = BackendHttpRoutes.chatMessages(createPublicChat(owner))
+            suspend fun send() = client.post(messages) {
+                trusted(owner)
+                jsonBody("""{"content":"hello","clientMessageId":" retry ","options":{"model":"${model["alias"].asText()}"}}""")
+            }.jsonBody(HttpStatusCode.OK)["execution"]
+
+            val first = send()
+            assertEquals("retry", first["clientMessageId"].asText())
+            backend.awaitExecution(UUID.fromString(first["id"].asText()))
+            val provider = clients.externalModels.engine as MockEngine
+            assertEquals(2, provider.requestHistory.size) // Connection check and first turn.
+            assertEquals(HttpStatusCode.NoContent, client.delete("$path/${model["id"].asText()}") { trusted(owner) }.status)
+            assertEquals(first["id"], send()["id"])
+            assertEquals(2, provider.requestHistory.size)
+        }
+    }
+
+    @Test
     fun `a waiting execution resumes on another replica after deletion and drops its encrypted snapshot`() {
         backendE2eTest("waiting_model", featureFlags = BackendFeatureFlags(wsEvents = true, options = true),
             mockProvider = false, providerClients = mockClients(), turnRunnerOverride = ScriptedOptionTurnRunner()) {
@@ -222,7 +246,7 @@ class ModelConnectionsE2eTest {
                     assertFalse("first-secret" in entry.toString())
                     val item = "$path/${entry["id"].asText()}"
                     val alias = entry["alias"].asText()
-                    val selection = """{"defaultModel":"$alias"}"""
+                    val selection = """{"defaultModel":"$alias","temperature":0.6}"""
                     assertTrue(catalog(owner).any { it["model"].asText() == alias && it["userManagedKey"].asBoolean() })
                     assertFalse(catalog(other).any { it["model"].asText() == alias })
                     val list = peer.client.get(path) { trusted(owner) }.jsonBody()["items"]
@@ -251,20 +275,27 @@ class ModelConnectionsE2eTest {
                     assertEquals("updated-model", edited["modelId"].asText())
                     assertEquals(alias, edited["alias"].asText())
                     val messages = BackendHttpRoutes.chatMessages(peer.createPublicChat(owner, "rotation"))
-                    val turn = peer.client.post(messages) { trusted(owner); jsonBody("""{"content":"Second"}""") }
-                    assertEquals(alias, turn.jsonBody(HttpStatusCode.OK)["execution"]["model"].asText())
+                    suspend fun send() = peer.client.post(messages) {
+                        trusted(owner); jsonBody("""{"content":"Second","clientMessageId":"rotated"}""")
+                    }.jsonBody(HttpStatusCode.OK)["execution"]
+                    val turn = send()
+                    assertEquals(alias, turn["model"].asText())
                     eventually("request with rotated key") { calls.lastOrNull()?.takeIf { it == "Bearer rotated-secret" } }
                     assertEquals(HttpStatusCode.NoContent, client.delete(item) { trusted(owner) }.status)
+                    assertEquals(turn["id"], send()["id"])
                     finish.countDown()
                     eventually("in-flight answer after removal") {
                         peer.client.get(messages) { trusted(owner) }.jsonBody()["items"].last()["content"].asText().takeIf { it == "external answer" }
                     }
+                    assertEquals(2, calls.size)
                     val missing = peer.client.get(BackendHttpRoutes.BOOTSTRAP) { trusted(owner) }.jsonBody(HttpStatusCode.BadRequest)
                     assertEquals("saved_model_unavailable", missing["error"]["code"].asText())
+                    val rejected = peer.client.patch(BackendHttpRoutes.SETTINGS) { trusted(owner); jsonBody("""{"temperature":0.2}""") }
+                    assertEquals("saved_model_unavailable", rejected.jsonBody(HttpStatusCode.BadRequest)["error"]["code"].asText())
                     val replacement = peer.client.patch(BackendHttpRoutes.SETTINGS) {
                         trusted(owner); jsonBody("""{"defaultModel":"test-chat"}""")
                     }
-                    assertEquals(HttpStatusCode.OK, replacement.status)
+                    assertEquals(0.6, replacement.jsonBody(HttpStatusCode.OK)["settings"]["temperature"].asDouble())
                     assertFalse(catalog(owner).any { it["model"].asText() == alias })
                 }
             }

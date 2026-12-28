@@ -9,7 +9,7 @@ import java.util.UUID
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 import ru.souz.backend.config.NamedLlmModel
-import ru.souz.backend.config.serverUri
+import ru.souz.backend.config.validateServerUri
 import ru.souz.backend.http.BackendV1Exception
 import ru.souz.backend.settings.service.BackendSettingsProvider
 import ru.souz.backend.storage.postgres.PostgresModelConnections
@@ -48,7 +48,7 @@ class ModelConnections(
 ) {
     suspend fun list(owner: String) = store.list(owner)
 
-    suspend fun contains(owner: String, alias: String) = store.encryptedConnection(owner, alias) != null
+    suspend fun contains(owner: String, alias: String) = store.contains(owner, alias)
 
     suspend fun delete(owner: String, id: UUID) {
         if (!store.delete(owner, id)) missing()
@@ -120,7 +120,7 @@ class ModelConnections(
     private fun normalize(input: ModelConnectionDraft): ModelConnectionDraft {
         val base = input.baseUrl.trim().trimEnd('/')
         if (base.length > 1024) reject("invalid_url")
-        val uri = runCatching { base.serverUri() }.getOrElse { reject("invalid_url") }
+        val uri = runCatching { base.validateServerUri() }.getOrElse { reject("invalid_url") }
         if (uri.path.endsWith("/chat/completions") || uri.path.split('/').any { it == "." || it == ".." }) reject("invalid_url")
         val key = input.apiKey.trim()
         val model = input.modelId.trim()
