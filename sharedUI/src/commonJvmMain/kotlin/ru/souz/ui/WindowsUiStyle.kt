@@ -37,6 +37,7 @@ internal fun windowsSouzColors(dark: Boolean, scheme: ColorScheme): SouzColors {
     return base.copy(
         glass = GlassColors(listOf(scheme.background, scheme.background), Color.Transparent, scheme.onSurface),
         chat = base.chat.copy(
+            inlineCodeText = scheme.onPrimaryContainer,
             userBubbleBackground = scheme.surfaceVariant,
             userBubbleBorder = scheme.outlineVariant,
             pathChipBackground = scheme.primaryContainer,

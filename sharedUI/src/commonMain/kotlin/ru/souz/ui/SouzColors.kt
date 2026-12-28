@@ -15,6 +15,7 @@ data class GlassColors(
 
 @Immutable
 data class ChatColors(
+    val inlineCodeText: Color,
     val userBubbleBackground: Color,
     val userBubbleBorder: Color,
     val pathChipBackground: Color,

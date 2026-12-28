@@ -48,6 +48,7 @@ import ru.souz.agent.session.GraphSession
 import ru.souz.agent.session.GraphStepRecord
 import ru.souz.ui.GraphColors
 import ru.souz.ui.glassColors
+import ru.souz.ui.LocalWindowsSurface
 import ru.souz.ui.souzColors
 import ru.souz.ui.common.RealLiquidGlassCard
 import ru.souz.ui.common.DraggableWindowArea
@@ -1099,11 +1100,12 @@ fun ExpandableStepItem(
         }
     }
     
+    val expandedBackground = if (LocalWindowsSurface.current) colors.itemBackground else colors.selectedItemBackground
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
-            .background(if (isExpanded) colors.selectedItemBackground else Color.Transparent)
+            .background(if (isExpanded) expandedBackground else Color.Transparent)
             .border(
                 1.dp,
                 if (isExpanded) colors.selectedNodeBorder.copy(alpha = 0.3f) else colors.panelBorder,

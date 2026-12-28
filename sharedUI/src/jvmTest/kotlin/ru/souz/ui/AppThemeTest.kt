@@ -12,12 +12,15 @@ import kotlin.test.assertTrue
 class AppThemeTest {
 
     @Test
-    fun `Windows switches stay visible when selected text matches the window background`() {
+    fun `Windows switches and inline code stay visible when selected text matches the window background`() {
         val scheme = windowsColorScheme(true).copy(
             background = Color.Black, surfaceVariant = Color.Black, onSurface = Color.White,
             primary = Color.Yellow, onPrimary = Color.Black,
+            primaryContainer = Color.Yellow, onPrimaryContainer = Color.Black,
         )
-        val colors = windowsSouzColors(true, scheme).settings
+        val palette = windowsSouzColors(true, scheme)
+        assertTrue(contrast(palette.chat.inlineCodeText, scheme.primaryContainer, scheme.background) >= 4.5f)
+        val colors = palette.settings
         val unchecked = colors.uncheckedSwitchForeground ?: colors.switchThumb
         assertTrue(contrast(unchecked, colors.switchTrack, scheme.background) >= 3f)
         assertTrue(contrast(colors.switchThumb, colors.checkedSwitchTrack, scheme.background) >= 3f)
