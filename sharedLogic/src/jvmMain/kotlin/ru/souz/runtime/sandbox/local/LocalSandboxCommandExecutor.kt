@@ -16,7 +16,6 @@ import java.util.concurrent.TimeUnit
 
 internal val isWindowsHost = System.getProperty("os.name").startsWith("Windows")
 internal const val MSYS_ARGUMENT_LIMIT = 8_186
-private const val WINDOWS_PORTABLE_GIT_PROPERTY = "souz.windowsPortableGit"
 
 internal class LocalSandboxCommandExecutor(
     private val fileSystem: SandboxFileSystem,
@@ -25,12 +24,7 @@ internal class LocalSandboxCommandExecutor(
         val workingDirectory = request.workingDirectory
             ?.let(fileSystem::resolveExistingDirectory)
             ?.path
-        val portableGit = if (isWindowsHost && request.runtime == SandboxCommandRuntime.BASH) {
-            System.getProperty(WINDOWS_PORTABLE_GIT_PROPERTY)?.let { Path.of(it) }
-                ?.takeIf { Files.isRegularFile(it.resolve("usr/bin/bash.exe")) }
-        } else {
-            null
-        }
+        val portableGit = if (isWindowsHost && request.runtime == SandboxCommandRuntime.BASH) packagedWindowsGit else null
         val command = request.toProcessCommand(portableGit)
         // File-backed stdin cannot leave a writer blocked on a child that outlives its parent.
         val input = request.stdin?.let { Files.createTempFile("souz-command-", ".stdin") }
