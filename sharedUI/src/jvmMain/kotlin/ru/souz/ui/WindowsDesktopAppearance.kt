@@ -26,23 +26,22 @@ internal fun rememberWindowsUiStyle(): WindowsUiStyle? {
     var contrast by remember { mutableStateOf(readHighContrast(toolkit)) }
     DisposableEffect(toolkit) {
         val listener = PropertyChangeListener { contrast = readHighContrast(toolkit) }
-        toolkit.addPropertyChangeListener(highContrastKey, listener)
-        toolkit.addPropertyChangeListener("win.sys.color.window", listener)
-        toolkit.addPropertyChangeListener("win.sys.color.windowText", listener)
-        toolkit.addPropertyChangeListener("win.sys.color.textHighlight", listener)
-        toolkit.addPropertyChangeListener("win.sys.color.textHighlightText", listener)
+        appearanceKeys.forEach { toolkit.addPropertyChangeListener(it, listener) }
         onDispose {
-            toolkit.removePropertyChangeListener(highContrastKey, listener)
-            toolkit.removePropertyChangeListener("win.sys.color.window", listener)
-            toolkit.removePropertyChangeListener("win.sys.color.windowText", listener)
-            toolkit.removePropertyChangeListener("win.sys.color.textHighlight", listener)
-            toolkit.removePropertyChangeListener("win.sys.color.textHighlightText", listener)
+            appearanceKeys.forEach { toolkit.removePropertyChangeListener(it, listener) }
         }
     }
     return WindowsUiStyle(font, contrast)
 }
 
 private const val highContrastKey = "win.highContrast.on"
+private val appearanceKeys = listOf(
+    highContrastKey,
+    "win.frame.backgroundColor",
+    "win.frame.textColor",
+    "win.item.highlightColor",
+    "win.item.highlightTextColor",
+)
 
 private fun readHighContrast(toolkit: Toolkit) =
     if (toolkit.getDesktopProperty(highContrastKey) != true) null else {

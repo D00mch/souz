@@ -1,6 +1,7 @@
 package ru.souz.ui.common
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.padding
@@ -19,7 +20,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.background
 import ru.souz.ui.glassColors
 import ru.souz.ui.usesWindowsSurface
 
@@ -29,11 +29,11 @@ fun RealLiquidGlassCard(
     cornerRadius: Dp = if (MaterialTheme.usesWindowsSurface) 0.dp else 24.dp,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    if (cornerRadius == 0.dp) {
-        Box(modifier.background(MaterialTheme.colorScheme.background), content = content)
+    val cardShape = RoundedCornerShape(cornerRadius)
+    if (MaterialTheme.usesWindowsSurface) {
+        Box(modifier.background(MaterialTheme.colorScheme.background, cardShape), content = content)
         return
     }
-    val cardShape = RoundedCornerShape(cornerRadius)
     val borderThickness = 1.dp
     val glassColors = MaterialTheme.glassColors
     val borderColor = if (LocalWindowInfo.current.isWindowFocused) {
