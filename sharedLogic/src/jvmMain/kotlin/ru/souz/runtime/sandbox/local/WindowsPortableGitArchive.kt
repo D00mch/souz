@@ -1,15 +1,12 @@
 package ru.souz.runtime.sandbox.local
 
+import ru.souz.llms.local.LocalModelStore
 import ru.souz.paths.DefaultSouzPaths
 import java.io.IOException
-import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
-import java.security.DigestInputStream
-import java.security.MessageDigest
 import java.util.Comparator
-import java.util.HexFormat
 import java.util.zip.ZipFile
 
 private const val directoryProperty = "souz.windowsPortableGit"
@@ -26,20 +23,17 @@ internal val packagedWindowsGit: Path? by lazy {
 }
 
 internal fun unpackWindowsPortableGit(archive: Path, cache: Path): Path {
-    val digest = MessageDigest.getInstance("SHA-256")
-    DigestInputStream(Files.newInputStream(archive), digest).use { input ->
-        input.transferTo(OutputStream.nullOutputStream())
-    }
-    Files.createDirectories(cache)
-    val target = cache.resolve(HexFormat.of().formatHex(digest.digest()))
+    val target = cache.resolve(LocalModelStore.sha256(Files.newInputStream(archive)))
     if (isGitDistribution(target)) return target
+    Files.createDirectories(cache)
 
-    val staging = Files.createTempDirectory(cache, ".unpack-")
+    val work = Files.createTempDirectory(cache, ".unpack-")
     try {
+        val staging = Files.createDirectory(work.resolve("git"))
         ZipFile(archive.toFile()).use { zip ->
             for (entry in zip.entries()) {
                 if (Thread.currentThread().isInterrupted) throw InterruptedException("Portable Git extraction cancelled")
-                val entryPath = staging.resolve(entry.name).normalize()
+                val entryPath = staging.resolve(entry.name.replace('\\', '/')).normalize()
                 require(entryPath.startsWith(staging) && entryPath != staging) { "Invalid Portable Git archive entry." }
                 if (entry.isDirectory) {
                     Files.createDirectories(entryPath)
@@ -51,16 +45,18 @@ internal fun unpackWindowsPortableGit(archive: Path, cache: Path): Path {
         }
         check(isGitDistribution(staging)) { "The packaged Portable Git archive is incomplete." }
         try {
+            // Windows cannot replace a non-empty directory with an atomic move.
+            if (Files.exists(target) && !isGitDistribution(target)) {
+                Files.move(target, work.resolve("incomplete"), StandardCopyOption.ATOMIC_MOVE)
+            }
             Files.move(staging, target, StandardCopyOption.ATOMIC_MOVE)
         } catch (error: IOException) {
             if (!isGitDistribution(target)) throw error
         }
         return target
     } finally {
-        if (Files.exists(staging)) {
-            Files.walk(staging).use { paths ->
-                paths.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
-            }
+        Files.walk(work).use { paths ->
+            paths.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
         }
     }
 }

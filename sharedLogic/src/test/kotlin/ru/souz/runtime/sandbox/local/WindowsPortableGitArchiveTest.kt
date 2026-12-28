@@ -13,7 +13,7 @@ import org.junit.jupiter.api.io.TempDir
 
 class WindowsPortableGitArchiveTest {
     @Test
-    fun `publishes complete versions and reuses an unpacked bundle`(@TempDir temp: Path) {
+    fun `reuses a complete bundle and repairs missing files before changing versions`(@TempDir temp: Path) {
         val archive = temp.resolve("git.zip")
         val cache = temp.resolve("cache")
         val entries = mapOf("usr/bin/bash.exe" to "bash", "ucrt64/bin/git.exe" to "git", "LICENSE.txt" to "license")
@@ -22,6 +22,10 @@ class WindowsPortableGitArchiveTest {
         val first = unpackWindowsPortableGit(archive, cache)
         assertEquals("bash", Files.readString(first.resolve("usr/bin/bash.exe")))
         assertEquals(first, unpackWindowsPortableGit(archive, cache))
+
+        Files.delete(first.resolve("usr/bin/bash.exe"))
+        assertEquals(first, unpackWindowsPortableGit(archive, cache))
+        assertEquals("bash", Files.readString(first.resolve("usr/bin/bash.exe")))
 
         writeArchive(archive, entries + ("usr/bin/bash.exe" to "updated"))
         val updated = unpackWindowsPortableGit(archive, cache)
@@ -34,10 +38,12 @@ class WindowsPortableGitArchiveTest {
     fun `rejects an entry leaving the temporary directory and removes the partial extraction`(@TempDir temp: Path) {
         val archive = temp.resolve("git.zip")
         val cache = temp.resolve("cache")
-        writeArchive(archive, mapOf("usr/bin/bash.exe" to "bash", "../unwanted" to "outside"))
-        assertFailsWith<IllegalArgumentException> { unpackWindowsPortableGit(archive, cache) }
-        assertFalse(Files.exists(cache.resolve("unwanted")))
-        Files.list(cache).use { assertFalse(it.findAny().isPresent) }
+        for (entry in listOf("../../unwanted", "..\\..\\unwanted")) {
+            writeArchive(archive, mapOf("usr/bin/bash.exe" to "bash", entry to "outside"))
+            assertFailsWith<IllegalArgumentException> { unpackWindowsPortableGit(archive, cache) }
+            assertFalse(Files.exists(cache.resolve("unwanted")))
+            Files.list(cache).use { assertFalse(it.findAny().isPresent) }
+        }
     }
 
     private fun writeArchive(path: Path, files: Map<String, String>) {
