@@ -34,9 +34,9 @@ internal fun rememberWindowsUiStyle(): WindowsUiStyle? {
     return WindowsUiStyle(font, contrast)
 }
 
-private const val highContrastKey = "win.highContrast.on"
+private const val HIGH_CONTRAST_KEY = "win.highContrast.on"
 private val appearanceKeys = listOf(
-    highContrastKey,
+    HIGH_CONTRAST_KEY,
     "win.frame.backgroundColor",
     "win.frame.textColor",
     "win.item.highlightColor",
@@ -44,7 +44,7 @@ private val appearanceKeys = listOf(
 )
 
 private fun readHighContrast(toolkit: Toolkit) =
-    if (toolkit.getDesktopProperty(highContrastKey) != true) null else {
+    if (toolkit.getDesktopProperty(HIGH_CONTRAST_KEY) != true) null else {
         val background = Color(SystemColor.window.rgb)
         val content = Color(SystemColor.windowText.rgb)
         val selected = Color(SystemColor.textHighlight.rgb)
