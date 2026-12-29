@@ -1,4 +1,4 @@
-package ru.souz.mcp
+package ru.souz.http
 
 import java.io.IOException
 import okhttp3.ResponseBody
@@ -7,12 +7,15 @@ import okio.BufferedSource
 import okio.ForwardingSource
 import okio.buffer
 
-/** Bounds JSON and both SSE response paths before the SDK or Ktor can accumulate a frame. */
-internal class McpResponseBody(private val delegate: ResponseBody) : ResponseBody() {
+internal const val MAX_RESPONSE_BYTES = 1_048_576L
+internal const val MAX_JSON_DEPTH = 64
+
+/** Bounds JSON and SSE before the client can accumulate a frame. */
+internal class RestrictedResponseBody(private val delegate: ResponseBody) : ResponseBody() {
     private val guarded = object : ForwardingSource(delegate.source()) {
         private var total = 0L
-        private val json = McpJsonDepthGuard()
-        private val sse = this@McpResponseBody.delegate.contentType()?.let {
+        private val json = JsonDepthGuard()
+        private val sse = this@RestrictedResponseBody.delegate.contentType()?.let {
             it.type == "text" && it.subtype == "event-stream"
         } == true
         private var prefix = 0
@@ -25,10 +28,10 @@ internal class McpResponseBody(private val delegate: ResponseBody) : ResponseBod
             if (byteCount == 0L) return 0
             try {
                 val chunk = Buffer()
-                val read = super.read(chunk, minOf(byteCount, 8_192, McpLimits.RESPONSE_BYTES - total + 1))
+                val read = super.read(chunk, minOf(byteCount, 8_192, MAX_RESPONSE_BYTES - total + 1))
                 if (read <= 0) return read
                 total += read
-                if (total > McpLimits.RESPONSE_BYTES) throw IOException("MCP response exceeds the byte limit.")
+                if (total > MAX_RESPONSE_BYTES) throw IOException("Response exceeds the byte limit.")
                 val bytes = chunk.readByteArray()
                 bytes.forEach { byte -> if (sse) acceptSse(byte.toInt() and 255) else json.accept(byte.toInt() and 255) }
                 sink.write(bytes)
@@ -74,7 +77,7 @@ internal class McpResponseBody(private val delegate: ResponseBody) : ResponseBod
 }
 
 /** UTF-8 continuation bytes cannot alias JSON punctuation; no unbounded strings or nesting stack. */
-private class McpJsonDepthGuard {
+private class JsonDepthGuard {
     private var depth = 0
     private var quoted = false
     private var escaped = false
@@ -96,7 +99,7 @@ private class McpJsonDepthGuard {
             34 -> quoted = true
             123, 91 -> {
                 depth++
-                if (depth > McpLimits.JSON_DEPTH) throw IOException("MCP JSON exceeds the nesting limit.")
+                if (depth > MAX_JSON_DEPTH) throw IOException("JSON exceeds the nesting limit.")
             }
             125, 93 -> depth--
         }

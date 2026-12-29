@@ -1,5 +1,6 @@
 package ru.souz.backend.agent.model
 
+import ru.souz.backend.config.NamedLlmModel
 import ru.souz.agent.spi.ModelRouting
 import ru.souz.llms.FileContent
 import ru.souz.backend.plugins.PluginBinding
@@ -25,4 +26,5 @@ internal data class BackendConversationTurnRequest(
     val attachments: List<FileContent> = emptyList(),
     /** Set only for a new turn that may be routed by complexity. */
     val routing: ModelRouting? = null,
+    val externalModel: NamedLlmModel.OpenAI? = null,
 )

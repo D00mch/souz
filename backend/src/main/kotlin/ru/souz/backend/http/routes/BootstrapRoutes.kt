@@ -18,6 +18,7 @@ internal fun Route.v1Routes(deps: BackendHttpDependencies) {
     onboardingRoutes(deps)
     settingsRoutes(deps)
     providerKeyRoutes(deps)
+    modelConnectionRoutes(deps)
     chatRoutes(deps)
     clientRestRoutes(deps)
     messageRoutes(deps)

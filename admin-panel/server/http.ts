@@ -32,11 +32,3 @@ export function panelOrigins(port:number, configured?:string) {
   }
   return origins;
 }
-
-export function modelUrlAllowed(url:URL, configured = process.env.PANEL_HTTP_MODEL_URLS) {
-  if (url.protocol === "https:") return true;
-  if (url.protocol !== "http:") return false;
-  if (["127.0.0.1", "[::1]", "localhost"].includes(url.hostname)) return true;
-  const exact = url.href.replace(/\/+$/, "");
-  return (configured ?? "").split(",").some((entry) => entry.trim().replace(/\/+$/, "") === exact);
-}

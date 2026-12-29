@@ -1,5 +1,6 @@
 package ru.souz.backend.http
 
+import ru.souz.backend.keys.service.ModelConnections
 import ru.souz.backend.client.ClientRestTransport
 import ru.souz.backend.storage.postgres.PostgresClientDelivery
 import ru.souz.backend.bootstrap.BackendBootstrapService
@@ -29,6 +30,7 @@ internal data class BackendHttpDependencies(
     val readinessProbe: PostgresReadinessProbe,
     val onboardingService: BackendOnboardingService,
     val userSettingsService: UserSettingsService,
+    val modelConnections: ModelConnections,
     val providerKeyService: UserProviderKeyService,
     val chatService: ChatService,
     val messageService: MessageService,

@@ -25,7 +25,6 @@ import ru.souz.backend.http.invalidV1Request
 import ru.souz.backend.http.unsupportedBackendModel
 
 internal data class PreparedChatTurn(
-    val normalizedClientMessageId: String?,
     val effectiveSettings: EffectiveUserSettings,
     val execution: AgentExecution,
     val conversationKey: AgentConversationKey,
@@ -60,18 +59,17 @@ internal class AgentExecutionRequestFactory(
     ): PreparedChatTurn {
         val pluginSnapshot = plugins?.snapshotForRequest()
         val available = effectiveSettingsResolver.advertisedToolNames(pluginSnapshot?.catalog ?: AgentToolCatalog())
-        val effectiveSettings = effectiveSettingsResolver.resolve(userId, requestOverrides, availableToolNames = available)
+        val (effectiveSettings, external) = effectiveSettingsResolver.resolveForTurn(userId, requestOverrides, available)
         val pluginBindings = pluginSnapshot?.defaultBindings.orEmpty().filter { binding ->
             pluginSnapshot?.catalog?.toolsByCategory?.values?.any { tools ->
                 tools.keys.any { it.startsWith("plugin.${binding.id}.") && it in effectiveSettings.enabledTools }
             } == true
         }
-        val provider = effectiveSettingsResolver.namedModels.selections[effectiveSettings.defaultModel]?.first()?.provider
+        val provider = external?.provider ?: effectiveSettingsResolver.namedModels.selections[effectiveSettings.defaultModel]?.first()?.provider
             ?: requireNotNull(findLLMModel(effectiveSettings.defaultModel)).provider
         if (provider !in BackendLlmSupport.chatProviders) {
             throw unsupportedBackendModel()
         }
-        val normalizedClientMessageId = clientMessageId?.trim()?.takeIf { it.isNotEmpty() }
         val routing = modelRouting?.takeIf { requestOverrides.defaultModel == null }?.let { configured ->
             if (!effectiveSettings.hasSavedDefaultModel || effectiveSettings.defaultModel == effectiveSettingsResolver.defaultModel()) {
                 configured
@@ -79,7 +77,10 @@ internal class AgentExecutionRequestFactory(
                 configured.copy(complex = RoutedModel(effectiveSettings.defaultModel, provider))
             }
         }?.takeIf { targets ->
-            listOf(targets.simple, targets.complex).all { effectiveSettingsResolver.isSelectableDefaultModel(userId, it.model) }
+            listOf(targets.simple, targets.complex).all { target ->
+                (external != null && target.model == effectiveSettings.defaultModel) ||
+                    effectiveSettingsResolver.isSelectableDefaultModel(userId, target.model)
+            }
         }
         // Turning intermediate messages off also drops the narration prompt instruction.
         val narrateSteps = effectiveSettings.narrateSteps && effectiveSettings.intermediateMessages
@@ -91,7 +92,7 @@ internal class AgentExecutionRequestFactory(
             assistantMessageId = null,
             status = AgentExecutionStatus.QUEUED,
             requestId = null,
-            clientMessageId = normalizedClientMessageId,
+            clientMessageId = clientMessageId,
             model = effectiveSettings.defaultModel,
             provider = provider,
             startedAt = Instant.now(),
@@ -120,7 +121,6 @@ internal class AgentExecutionRequestFactory(
         )
 
         return PreparedChatTurn(
-            normalizedClientMessageId = normalizedClientMessageId,
             effectiveSettings = effectiveSettings,
             execution = execution,
             conversationKey = AgentConversationKey.fromChat(userId, chatId),
@@ -142,12 +142,13 @@ internal class AgentExecutionRequestFactory(
                 pluginBindings = pluginBindings,
                 clientToolsEnabled = clientToolsEnabled,
                 routing = routing,
+                externalModel = external,
             ),
-            userMessageMetadata = userMessageMetadata(normalizedClientMessageId) + userMessageMetadataExtras,
+            userMessageMetadata = userMessageMetadata(clientMessageId) + userMessageMetadataExtras,
         )
     }
 
-    fun prepareContinuationTurn(
+    suspend fun prepareContinuationTurn(
         execution: AgentExecution,
         option: Option,
     ): PreparedContinuationTurn {
@@ -160,13 +161,14 @@ internal class AgentExecutionRequestFactory(
         )
     }
 
-    fun createContinuationTurnRequest(
+    private suspend fun createContinuationTurnRequest(
         execution: AgentExecution,
         option: Option,
     ): BackendConversationTurnRequest {
         val model = execution.model ?: throw internalError("Execution model is missing.")
         val builtin = findLLMModel(model)
-        if (builtin == null && model !in effectiveSettingsResolver.namedModelNames) {
+        val external = effectiveSettingsResolver.externalModel(execution.userId, model, execution.metadata[METADATA_EXTERNAL_MODEL])
+        if (builtin == null && external == null && model !in effectiveSettingsResolver.namedModelNames) {
             throw invalidV1Request("Unknown configured model: $model.")
         }
         if (builtin != null && builtin !in BackendLlmSupport.chatModels) {
@@ -174,6 +176,7 @@ internal class AgentExecutionRequestFactory(
         }
         return BackendConversationTurnRequest(
             prompt = option.toContinuationInput(),
+            externalModel = external,
             reasoningEffort = execution.metadata[METADATA_REASONING_EFFORT],
             model = model,
             locale = execution.metadata[METADATA_LOCALE]
@@ -253,6 +256,7 @@ internal class AgentExecutionRequestFactory(
     }
 }
 
+internal const val METADATA_EXTERNAL_MODEL = "externalModel"
 private const val METADATA_PLUGIN_BINDINGS = "pluginBindings"
 
 private fun Option.toContinuationInput(): String {

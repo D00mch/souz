@@ -49,7 +49,7 @@ class InitialWaitingDeliveryTest {
         fixture.withStalledLookup { entered, release, subscription ->
             val completed = terminal(AgentExecutionStatus.COMPLETED)
             val executions = mockk<AgentExecutionRepository> {
-                coEvery { commitTurn(any(), any(), any(), any(), any(), any()) } returns
+                coEvery { commitTurn(any(), any(), any(), any(), any(), any(), any()) } returns
                     CommittedAgentTurn(completed, mockk(relaxed = true), true)
             }
             val runner = mockk<BackendConversationTurnRunner> {

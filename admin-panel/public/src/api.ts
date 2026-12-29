@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { bootstrap, cancellation, connectionResult, connectionState, createChat, events, execution, inspectionSettings,
+import { bootstrap, cancellation, searchState, connectionReceipt, connectionState, createChat, events, execution, inspectionSettings,
   messages, panelError, settings, submitMessage, tester, type ConnectionDraft, type Settings } from "../../shared/panel.ts";
 
 type Request = (path:string, method?:string, body?:object, signal?:AbortSignal)=>Promise<unknown>;
@@ -71,9 +71,15 @@ export function panelApi(request:Request) {
       z.object({settings}).parse(await request("settings", "PATCH", changes)),
     checkMcp:async (draft:{serverId:string, server:Settings["mcp"][string]}) =>
       z.object({status:z.string()}).parse(await request("mcp/check", "POST", draft)),
-    connections:async () => connectionState.parse(await request("stand-connections")),
+    connections:async () => connectionState.parse(await request("model-connections")),
+    checkConnection:async (draft:ConnectionDraft) =>
+      connectionReceipt.parse(await request("model-connections/check", "POST", draft)),
     connection:async (suffix:string, method:"POST"|"PUT"|"DELETE", body?:ConnectionDraft) =>
-      connectionResult.parse(await request("stand-connections" + suffix, method, body)),
+      request("model-connections" + suffix, method, body),
+    checkSearch:async (draft:Omit<ConnectionDraft,"baseUrl"|"receipt">, signal:AbortSignal) =>
+      connectionReceipt.parse(await request("search/check", "POST", draft, signal)),
+    search:async (method:"GET"|"PUT"|"DELETE", body?:Omit<ConnectionDraft,"baseUrl">) =>
+      searchState.parse(await request("search", method, body)),
     create:async (body:z.infer<typeof createChat>, signal:AbortSignal) =>
       id.parse(await request("chats", "POST", body, signal)),
     submit:async (path:string, body:z.infer<typeof submitMessage>, signal:AbortSignal) =>

@@ -5,6 +5,7 @@ import java.util.Locale
 import ru.souz.agent.AgentId
 import ru.souz.agent.runtime.DEFAULT_SUBAGENT_TASK_TIMEOUT
 import ru.souz.backend.config.NamedLlmConfig
+import ru.souz.backend.config.isExternalModel
 import ru.souz.backend.config.loadNamedModels
 import ru.souz.backend.config.BackendConfigSource
 import ru.souz.backend.config.SystemBackendConfigSource
@@ -40,6 +41,7 @@ class BackendSettingsProvider(
         source.value(SUBAGENT_MODELS_JSON, SUBAGENT_MODELS_JSON),
         BackendLlmSupport.chatProviders,
     ).also { legacy ->
+        require(legacy.keys.none(::isExternalModel)) { "Subagent IDs must not use personal connection names." }
         require(legacy.keys.intersect(namedModels.selections.keys).isEmpty()) { "SUBAGENT_MODELS_JSON IDs must not overlap named model selections." }
     } + namedModels.subagentModels.associateWith { namedModels.selections.getValue(it).first().provider }
 
@@ -51,7 +53,7 @@ class BackendSettingsProvider(
     override var anthropicKey: String? = configured("ANTHROPIC_API_KEY")
     override var openaiKey: String? = configured("OPENAI_API_KEY")
     override var openaiBaseUrl: String? = configured(OPENAI_BASE_URL)
-    override var openaiModel: String? = configured(OPENAI_MODEL)
+    override var openaiModel: String? = configured(OPENAI_MODEL)?.also { require(!isExternalModel(it)) }
     override val openaiSummarizationApiKey: String? = namedModels.summarization?.apiKey ?: configured("OPENAI_SUMMARIZATION_API_KEY")
     override val openaiSummarizationBaseUrl: String? = namedModels.summarization?.baseUrl ?: configured("OPENAI_SUMMARIZATION_BASE_URL")
     override val openaiSummarizationModel: String? = namedModels.summarization?.modelId ?: configured("OPENAI_SUMMARIZATION_MODEL")

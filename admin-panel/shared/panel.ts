@@ -27,14 +27,12 @@ export const bootstrap = z.object({
 export type Bootstrap = z.infer<typeof bootstrap>;
 
 export const connection = z.object({
-  id:z.string().regex(/^[a-f0-9-]{36}$/), alias:z.string(), version:z.string(),
+  id:z.string().regex(/^[a-f0-9-]{36}$/), alias:z.string(),
   modelId:z.string(), baseUrl:z.string(), disableThinking:z.boolean().default(false),
 });
-export const connectionState = z.object({
-  enabled:z.boolean(), busy:z.boolean().optional(), pending:z.boolean().optional(), failed:z.boolean().optional(),
-  loadedRevision:z.string().optional(), desiredRevision:z.string().optional(),
-  items:z.array(connection.extend({pending:z.boolean(), pendingRemoval:z.boolean().optional()})),
-});
+export const connectionReceipt = z.object({receipt:z.string().min(1)});
+export const connectionState = z.object({items:z.array(connection)});
+export const searchState = z.object({modelId:z.string().optional(), disableThinking:z.boolean().optional()});
 export type ConnectionState = z.infer<typeof connectionState>;
 export function activeStandModelLabels(items:z.infer<typeof connection>[]) {
   const labels = items.map(({modelId, baseUrl}) => modelId + " · " + new URL(baseUrl).host);
@@ -45,9 +43,6 @@ export function activeStandModelLabels(items:z.infer<typeof connection>[]) {
 }
 
 export type ConnectionDraft = {baseUrl:string, modelId:string, apiKey:string, disableThinking:boolean, receipt?:string};
-export const connectionResult = z.object({
-  receipt:z.string().optional(), issue:z.string().optional(), verified:z.boolean().optional(), saved:z.boolean().optional(),
-}).refine(value => value.issue || value.receipt || value.verified || value.saved);
 
 export const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 export const uuid = z.string().regex(uuidPattern);

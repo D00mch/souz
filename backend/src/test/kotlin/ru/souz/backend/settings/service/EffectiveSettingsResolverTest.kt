@@ -1,18 +1,24 @@
 package ru.souz.backend.settings.service
 
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.mockk
+import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import ru.souz.backend.http.BackendV1Exception
 import kotlinx.coroutines.test.runTest
+import ru.souz.agent.spi.ModelRouting
+import ru.souz.agent.spi.RoutedModel
 import ru.souz.backend.config.BackendFeatureFlags
 import ru.souz.backend.config.NamedLlmConfig
 import ru.souz.backend.config.NamedLlmModel
+import ru.souz.backend.execution.service.AgentExecutionRequestFactory
 import ru.souz.backend.keys.model.UserProviderKey
 import ru.souz.backend.keys.repository.UserProviderKeyRepository
+import ru.souz.backend.keys.service.ModelConnections
 import ru.souz.backend.settings.model.UserSettings
 import ru.souz.backend.settings.repository.UserSettingsRepository
 import ru.souz.backend.testutil.TestToolCatalog
@@ -30,6 +36,27 @@ import ru.souz.llms.LlmProvider.OPENAI
 import ru.souz.llms.LlmProvider.QWEN
 
 class EffectiveSettingsResolverTest {
+    @Test
+    fun `a routed turn loads the saved connection only once`() = runTest {
+        val alias = "external-test-${UUID.randomUUID()}"
+        val model = NamedLlmModel.OpenAI("upstream", "https://example.test", "key")
+        val connections = mockk<ModelConnections>()
+        coEvery { connections.resolve(USER, alias, null) } returns model
+        val repository = mockk<UserSettingsRepository>()
+        coEvery { repository.get(USER) } returns UserSettings(USER, defaultModel = alias)
+        val config = MapBackendConfigSource(mapOf("OPENAI_API_KEY" to "test"))
+        val settings = BackendSettingsProvider(MapBackendServerPreferenceStore(), config)
+        val resolver = EffectiveSettingsResolver(settings, repository, mockk(), BackendFeatureFlags(), TestToolCatalog(), connections)
+        val target = RoutedModel(OpenAIGpt5Mini.alias, OPENAI)
+        val factory = AgentExecutionRequestFactory(resolver, modelRouting = ModelRouting(target, target))
+
+        val request = factory.prepareChatTurn(USER, UUID.randomUUID(), "hello").runtimeRequest
+        assertEquals(alias, request.routing?.complex?.model)
+        assertEquals(model, request.externalModel)
+        coVerify(exactly = 1) { connections.resolve(USER, alias, null) }
+        coVerify(exactly = 0) { connections.contains(USER, alias) }
+    }
+
     @Test
     fun `selects the default model with at most one stored key listing`() = runTest {
         val named = "test-chat"

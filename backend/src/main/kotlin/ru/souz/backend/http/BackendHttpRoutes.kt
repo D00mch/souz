@@ -13,6 +13,8 @@ internal object BackendHttpRoutes {
     const val ONBOARDING_COMPLETE = "$V1/onboarding/complete"
     const val SETTINGS = "$V1/me/settings"
     const val MCP_CHECK = "$SETTINGS/mcp/check"
+    const val MODEL_CONNECTIONS = "$V1/me/model-connections"
+    const val MODEL_CONNECTION = "$MODEL_CONNECTIONS/{connectionId}"
     const val PROVIDER_KEYS = "$V1/me/provider-keys"
     const val CHATS = "$V1/chats"
     const val WS = "$V1/ws"

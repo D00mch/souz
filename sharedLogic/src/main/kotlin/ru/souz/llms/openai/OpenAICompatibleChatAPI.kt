@@ -37,6 +37,7 @@ class OpenAICompatibleChatAPI(
     private val baseUrl: String? = null,
     private val requestParameters: String? = null,
     private val timeoutMillis: Long? = null,
+    private val redactErrors: Boolean = false,
 ) : LLMChatAPI {
     init {
         require(provider == LlmProvider.OPENAI || provider == LlmProvider.AI_TUNNEL || provider == LlmProvider.QWEN) {
@@ -78,6 +79,9 @@ class OpenAICompatibleChatAPI(
             else -> error("Unsupported provider: $provider")
         }
 
+    private fun chatError(status: Int, detail: String) =
+        LLMResponse.Chat.Error(status, if (redactErrors) "External model request failed." else detail)
+
     override suspend fun message(body: LLMRequest.Chat): LLMResponse.Chat = try {
         val response = client.post(chatCompletionsUrl) {
             applyRequestDefaults()
@@ -89,16 +93,16 @@ class OpenAICompatibleChatAPI(
                 l.info("Model: ${body.model}. Response received")
             }
         } else {
-            LLMResponse.Chat.Error(response.status.value, text)
+            chatError(response.status.value, text)
         }
     } catch (e: ClientRequestException) {
         val text = e.response.bodyAsText()
-        LLMResponse.Chat.Error(e.response.status.value, text)
+        chatError(e.response.status.value, text)
     } catch (cancellation: CancellationException) {
         throw cancellation
     } catch (t: Throwable) {
-        l.error("Model: ${body.model}. Error in chat", t)
-        LLMResponse.Chat.Error(-1, "Connection error: ${t.message}")
+        if (!redactErrors) l.error("Model: ${body.model}. Error in chat", t)
+        chatError(-1, "Connection error: ${t.message}")
     }
 
     override suspend fun messageStream(body: LLMRequest.Chat): Flow<LLMResponse.Chat> = channelFlow {
@@ -111,7 +115,7 @@ class OpenAICompatibleChatAPI(
             }.execute { response ->
                 if (!response.status.isSuccess()) {
                     val text = response.bodyAsText()
-                    send(LLMResponse.Chat.Error(response.status.value, text))
+                    send(chatError(response.status.value, text))
                     return@execute
                 }
 
@@ -138,19 +142,19 @@ class OpenAICompatibleChatAPI(
                         } catch (cancellation: CancellationException) {
                             throw cancellation
                         } catch (e: Exception) {
-                            l.warn("Model: ${body.model}. Failed to parse stream chunk: $data", e)
+                            if (!redactErrors) l.warn("Model: ${body.model}. Failed to parse stream chunk: $data", e)
                         }
                     }
                 }
             }
         } catch (e: ClientRequestException) {
             val text = e.response.bodyAsText()
-            send(LLMResponse.Chat.Error(e.response.status.value, text))
+            send(chatError(e.response.status.value, text))
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (t: Throwable) {
-            l.error("Provider: $provider. Model: ${body.model}. Error in stream chat", t)
-            send(LLMResponse.Chat.Error(-1, "Connection error: ${t.message}"))
+            if (!redactErrors) l.error("Provider: $provider. Model: ${body.model}. Error in stream chat", t)
+            send(chatError(-1, "Connection error: ${t.message}"))
         }
     }
 
@@ -313,7 +317,7 @@ class OpenAICompatibleChatAPI(
                     null
                 }
             } catch (e: Exception) {
-                l.warn(
+                if (!redactErrors) l.warn(
                     "Failed to parse tool call content for $provider: ${msg.content}. " +
                             "Falling back to standard content.",
                     e,
@@ -397,7 +401,7 @@ class OpenAICompatibleChatAPI(
         }
 
         if (pendingToolCallIds.isNotEmpty()) {
-            l.warn(
+            if (!redactErrors) l.warn(
                 "$provider payload has unresolved tool calls {}. Delaying {} messages until resolved.",
                 pendingToolCallIds,
                 delayed.size,
@@ -613,7 +617,7 @@ class OpenAICompatibleChatAPI(
         if (argsText.isBlank()) return emptyMap()
         return runCatching { restJsonMapper.readValue<Map<String, Any>>(argsText) }
             .getOrElse {
-                l.warn("Failed to parse $provider tool arguments: $argsText")
+                if (!redactErrors) l.warn("Failed to parse $provider tool arguments: $argsText")
                 emptyMap()
             }
     }

@@ -147,7 +147,7 @@ internal class BackendConversationRuntimeFactory(
         val hookBudget = hookStore.budgetFor(key.userId, request.executionId, executionQuotas)
         val voiceMeta = ToolInvocationMeta(key.userId, key.conversationId, request.executionId)
         val executionApi = BackendExecutionLlmChatApi(
-            llmConfig = llmConfig,
+            llmConfig = request.externalModel?.let { llmConfig.withModel(request.model, it) } ?: llmConfig,
             userId = key.userId,
             settingsProvider = settingsProvider,
             credentialResolver = credentialResolver,

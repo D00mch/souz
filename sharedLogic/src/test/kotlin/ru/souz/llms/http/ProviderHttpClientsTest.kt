@@ -9,27 +9,36 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertSame
 
 class ProviderHttpClientsTest {
+    private fun mockClients() = ProviderHttpClients(
+        standard = mockk(relaxed = true),
+        openAi = mockk(relaxed = true),
+        jev = mockk(relaxed = true),
+        mcp = mockk(relaxed = true),
+        externalModels = mockk(relaxed = true),
+    )
+
+    private fun ProviderHttpClients.verifyClosedOnce() = verify(exactly = 1) {
+        standard.close()
+        openAi.close()
+        jev.close()
+        mcp.close()
+        externalModels.close()
+    }
+
     @Test
     fun `provider resources close each distinct client exactly once`() {
-        val standard = mockk<HttpClient>(relaxed = true)
-        val openAi = mockk<HttpClient>(relaxed = true)
-        val jev = mockk<HttpClient>(relaxed = true)
-        val mcp = mockk<HttpClient>(relaxed = true)
-        val clients = ProviderHttpClients(standard, openAi, jev, mcp)
+        val clients = mockClients()
 
         clients.close()
         clients.close()
 
-        verify(exactly = 1) { standard.close() }
-        verify(exactly = 1) { openAi.close() }
-        verify(exactly = 1) { jev.close() }
-        verify(exactly = 1) { mcp.close() }
+        clients.verifyClosedOnce()
     }
 
     @Test
     fun `same client instance is not closed twice`() {
         val client = mockk<HttpClient>(relaxed = true)
-        val clients = ProviderHttpClients(client, client, client, mcp = client)
+        val clients = ProviderHttpClients(client, client, client, mcp = client, externalModels = client)
 
         clients.close()
 
@@ -40,22 +49,14 @@ class ProviderHttpClientsTest {
     fun `both close failures are preserved`() {
         val standardFailure = IllegalStateException("standard close failed")
         val openAiFailure = IllegalArgumentException("openAi close failed")
-        val standard = mockk<HttpClient>(relaxed = true)
-        val openAi = mockk<HttpClient>(relaxed = true)
-        val jev = mockk<HttpClient>(relaxed = true)
-        every { standard.close() } throws standardFailure
-        every { openAi.close() } throws openAiFailure
-        val mcp = mockk<HttpClient>(relaxed = true)
-        val clients = ProviderHttpClients(standard, openAi, jev, mcp)
+        val clients = mockClients()
+        every { clients.standard.close() } throws standardFailure
+        every { clients.openAi.close() } throws openAiFailure
 
         val thrown = assertFailsWith<IllegalStateException> { clients.close() }
 
         assertSame(standardFailure, thrown)
         assertSame(openAiFailure, thrown.suppressed.single())
-        verify(exactly = 1) { standard.close() }
-        verify(exactly = 1) { openAi.close() }
-        verify(exactly = 1) { jev.close() }
-        verify(exactly = 1) { mcp.close() }
+        clients.verifyClosedOnce()
     }
-
 }

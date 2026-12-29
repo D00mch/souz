@@ -52,34 +52,29 @@ class UserSettingsService(
         if (overrides.defaultModel?.let(::findLLMModel)?.provider == LlmProvider.GIGA) {
             throw invalidV1Request(BackendLlmSupport.GIGA_UNSUPPORTED_MESSAGE)
         }
-        if (
-            overrides.defaultModel != null &&
-            !effectiveSettingsResolver.isSelectableDefaultModel(userId, overrides.defaultModel)
-        ) {
-            throw invalidV1Request("defaultModel must be available to the current user.")
-        }
         val now = Instant.now()
         val existing = userSettingsRepository.get(userId) ?: UserSettings(userId = userId, createdAt = now)
-        userSettingsRepository.save(
-            existing.copy(
-                defaultModel = overrides.defaultModel ?: existing.defaultModel,
-                temperature = overrides.temperature ?: existing.temperature,
-                locale = overrides.locale ?: existing.locale,
-                timeZone = overrides.timeZone ?: existing.timeZone,
-                systemPrompt = overrides.systemPrompt ?: existing.systemPrompt,
-                enabledTools = overrides.enabledTools ?: existing.enabledTools,
-                showToolEvents = overrides.showToolEvents ?: existing.showToolEvents,
-                streamingMessages = overrides.streamingMessages ?: existing.streamingMessages,
-                narrateSteps = overrides.narrateSteps ?: existing.narrateSteps,
-                intermediateMessages = overrides.intermediateMessages ?: existing.intermediateMessages,
-                schemaVersion = UserSettings.CURRENT_SCHEMA_VERSION,
-                interfaceLanguage = overrides.interfaceLanguage ?: existing.interfaceLanguage,
-                requestTimeoutMillis = overrides.requestTimeoutMillis ?: existing.requestTimeoutMillis,
-                useFewShotExamples = overrides.useFewShotExamples ?: existing.useFewShotExamples,
-                mcp = overrides.mcp?.let { validatedMcpServers(userId, it, mcpProfiles) } ?: existing.mcp,
-                updatedAt = now,
-            )
+        val updated = existing.copy(
+            defaultModel = overrides.defaultModel ?: existing.defaultModel,
+            temperature = overrides.temperature ?: existing.temperature,
+            locale = overrides.locale ?: existing.locale,
+            timeZone = overrides.timeZone ?: existing.timeZone,
+            systemPrompt = overrides.systemPrompt ?: existing.systemPrompt,
+            enabledTools = overrides.enabledTools ?: existing.enabledTools,
+            showToolEvents = overrides.showToolEvents ?: existing.showToolEvents,
+            streamingMessages = overrides.streamingMessages ?: existing.streamingMessages,
+            narrateSteps = overrides.narrateSteps ?: existing.narrateSteps,
+            intermediateMessages = overrides.intermediateMessages ?: existing.intermediateMessages,
+            schemaVersion = UserSettings.CURRENT_SCHEMA_VERSION,
+            interfaceLanguage = overrides.interfaceLanguage ?: existing.interfaceLanguage,
+            requestTimeoutMillis = overrides.requestTimeoutMillis ?: existing.requestTimeoutMillis,
+            useFewShotExamples = overrides.useFewShotExamples ?: existing.useFewShotExamples,
+            mcp = overrides.mcp?.let { validatedMcpServers(userId, it, mcpProfiles) } ?: existing.mcp,
+            updatedAt = now,
         )
-        return get(userId)
+        val resolved = effectiveSettingsResolver.resolveForPatch(updated, overrides.defaultModel)
+        val personality = userSettingsRepository.personality(userId)
+        userSettingsRepository.save(updated)
+        return ResolvedUserSettings(resolved, personality)
     }
 }

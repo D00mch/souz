@@ -40,6 +40,14 @@ A `codex` profile shares the [server OAuth login](distributed-backend-boundary.m
 
 Both profile types accept `timeoutMs` from 1 to 300000 milliseconds per model request. The execution timeout applies when omitted. `reasoningEfforts` supplies defaults for named Codex profiles and built-in OpenAI or Codex selectors. Explicit request effort takes precedence.
 
+## Personal connections
+
+The [connection API](../src/main/kotlin/ru/souz/backend/http/routes/ModelConnectionRoutes.kt) manages personal models. Deployment models are read-only. Personal aliases use the reserved format `external-<slug>-<UUID>` and survive edits. Reuse a draft's receipt within five minutes to skip a second probe. All replicas need the same master key to decrypt credentials.
+
+Changes apply to new turns. Waiting turns keep an encrypted snapshot until resume or cancellation. If the saved default disappears, select a replacement from the owner's model list.
+
+The [transport](../../sharedLogic/src/main/kotlin/ru/souz/http/RestrictedHttpClient.kt) requires public HTTPS by default and blocks redirects. For private or HTTP endpoints, set `SOUZ_MODEL_ENDPOINT_ALLOWLIST` on all replicas at startup to comma-separated exact base URLs. HTTP exposes credentials and prompts in transit.
+
 ## Cascades
 
 List distinct named models or built-in Codex selectors in dispatch order. For example, `CodexGpt61Sol` and `gpt-6.1-sol` identify the same stage. Routing and subagents can select a cascade. Execution records retain its public name and primary provider.

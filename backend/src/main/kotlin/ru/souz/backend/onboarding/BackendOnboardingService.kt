@@ -6,6 +6,7 @@ import ru.souz.backend.common.BackendLlmSupport
 import ru.souz.backend.common.BackendToolCapabilityPolicy
 import ru.souz.backend.bootstrap.BackendBootstrapService
 import ru.souz.backend.bootstrap.BootstrapModelCapability
+import ru.souz.backend.config.isExternalModel
 import ru.souz.backend.http.BackendV1Exception
 import ru.souz.backend.http.invalidV1Request
 import ru.souz.backend.security.RequestIdentity
@@ -26,7 +27,7 @@ class BackendOnboardingService(
         val storedSettings = userSettingsRepository.get(identity.userId)
         val completed = storedSettings?.onboardingCompletedAt != null
         val recommendedDefaultModel = bootstrap.settings.defaultModel
-            .takeIf { alias -> alias in userSettingsService.namedModelNames || findLLMModel(alias) in BackendLlmSupport.chatModels }
+            .takeIf { alias -> isExternalModel(alias) || alias in userSettingsService.namedModelNames || findLLMModel(alias) in BackendLlmSupport.chatModels }
             ?: BackendLlmSupport.fallbackChatModel.alias
         val recommendedProvider = bootstrap.capabilities.models.firstOrNull { it.model == recommendedDefaultModel }?.provider
             ?: findLLMModel(recommendedDefaultModel)?.provider?.name?.lowercase()
@@ -43,7 +44,7 @@ class BackendOnboardingService(
             }
         val keyProviders = BackendLlmSupport.userManagedKeyProviders.mapTo(hashSetOf()) { it.name.lowercase() }
         val userManagedProviders = bootstrap.capabilities.models
-            .filter { it.provider in keyProviders && it.model !in userSettingsService.namedModelNames }
+            .filter { it.provider in keyProviders && !isExternalModel(it.model) && it.model !in userSettingsService.namedModelNames }
             .groupBy { it.provider }
             .toSortedMap()
             .map { (provider, models) ->

@@ -1,7 +1,7 @@
 import { api } from "./context.ts";
 import { element } from "./dom.ts";
-import { connectionRefresh, replacementModels } from "./refresh.ts";
-import { type Bootstrap, type ConnectionDraft, type ConnectionState } from "../../shared/panel.ts";
+import { replacementModels } from "./refresh.ts";
+import { errorCode, type Bootstrap, type ConnectionDraft, type ConnectionState } from "../../shared/panel.ts";
 import { settingsCategoryButtons } from "./workspace.ts";
 import { t } from "./locale.ts";
 
@@ -11,6 +11,7 @@ const standStatus = element("#stand-connection-status");
 const standAdd = element<HTMLButtonElement>("#stand-connection-add");
 const standForm = element<HTMLFormElement>("#stand-connection-form");
 const standFormStatus = element("#stand-connection-form-status");
+
 const standCheck = element<HTMLButtonElement>("#stand-connection-check");
 const standSubmit = element<HTMLButtonElement>("#stand-connection-submit");
 const standCheckStatus = element("#stand-connection-check-status");
@@ -26,14 +27,10 @@ const standIssues:Record<string,string> = {
   provider_model_missing: "Model or route not found. Check the model ID and the API base URL.",
   provider_rate_limit: "The provider rate limit was reached. Try again later.",
   provider_unavailable: "The provider is temporarily unavailable.",
-  provider_timeout: "The provider did not answer in time.",
   provider_unreachable: "Could not connect to the API.",
   provider_rejected: "The provider rejected the request. Check the model ID and parameters.",
   provider_invalid_response: "The response did not match OpenAI Chat Completions.",
-  connections_disabled: "Connections are managed by the server configuration.",
-  connection_in_progress: "Connections are temporarily unavailable. Try again shortly.",
   connection_not_found: "Connection not found.",
-  connection_limit: "The connection limit has been reached.",
   connection_check_required: "Check the connection again before saving.",
 };
 type Item = ConnectionState["items"][number];
@@ -44,7 +41,6 @@ export function setupConnections(updateLiveBootstrap:(data:Bootstrap)=>void,
   let standBusy = false;
   let standCheckReceipt:string|undefined;
   let standState:ConnectionState|undefined;
-  let standRevision:string|null|undefined;
 
   function renderStandConnections() {
     standList.replaceChildren(...(standState?.items ?? []).map((item) => {
@@ -57,67 +53,48 @@ export function setupConnections(updateLiveBootstrap:(data:Bootstrap)=>void,
       label.append(title, endpoint);
       const actions = document.createElement("div");
       actions.className = "settings-actions";
-      if (item.pendingRemoval) {
-        const removal = document.createElement("small");
-        removal.textContent = t("Removal pending");
-        label.append(removal);
-      } else {
-        for (const [action, caption] of [["check", "Check access"], ["edit", "Edit connection"], ["delete", "Delete"]]) {
-          const button = document.createElement("button");
-          button.type = "button";
-          button.dataset.action = action;
-          button.dataset.id = item.id;
-          button.textContent = t(caption);
-          actions.append(button);
-        }
-        row.append(actions);
+      for (const [action, caption] of [["check", "Check access"], ["edit", "Edit connection"], ["delete", "Delete"]]) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.dataset.action = action;
+        button.dataset.id = item.id;
+        button.textContent = t(caption);
+        actions.append(button);
       }
-      row.prepend(label);
-      if (item.pending) {
-        const notice = document.createElement("p");
-        notice.className = "notice";
-        notice.textContent = t("Souz must be restarted.");
-        if (standState?.failed) notice.textContent += " " + t("The previous configuration is still active.");
-        row.append(notice);
-      }
+      row.append(label, actions);
       return row;
     }));
     syncStandListControls();
   }
 
-  const loadStandConnections = connectionRefresh(async current => {
+  let generation = 0;
+  async function loadStandConnections(refresh = false) {
+    const current = ++generation;
     const state = await api.connections();
-    if (!current()) return false;
-    if (state.enabled && !state.pending) {
-      if (standRevision !== undefined && standRevision !== state.loadedRevision) {
-        try {
-          const bootstrap = await api.bootstrap();
-          if (!current()) return false;
-          updateLiveBootstrap(bootstrap);
-        } catch (error) {
-          if (!current()) return false;
-          if (!showUnavailableSavedModel(error)) throw error;
-        }
-      }
-      standRevision = state.loadedRevision;
-    } else if (state.pending && standRevision === undefined) standRevision = null;
-    const changed = state.busy !== standState?.busy || state.failed !== standState?.failed ||
-      JSON.stringify(state.items) !== JSON.stringify(standState?.items);
+    if (generation !== current) return;
+    const changed = JSON.stringify(state.items) !== JSON.stringify(standState?.items);
     standState = state;
-    standSection.hidden = !state.enabled;
+    standSection.hidden = false;
     if (changed) {
       renderStandConnections();
       onConnectionsChanged();
     }
-    return !!(state.pending || state.busy);
-  });
+    if (refresh) {
+      try {
+        const bootstrap = await api.bootstrap();
+        if (generation === current) updateLiveBootstrap(bootstrap);
+      } catch (error) {
+        if (generation === current && !showUnavailableSavedModel(error)) throw error;
+      }
+    }
+  }
 
   function openStandConnection(item?:Item) {
     editingStandConnection = item?.id;
     standForm.reset();
+    clearStandCheck();
     standFormStatus.textContent = "";
     standStatus.textContent = "";
-    clearStandCheck();
     if (item) {
       element<HTMLInputElement>('[name="baseUrl"]', standForm).value = item.baseUrl;
       element<HTMLInputElement>('[name="modelId"]', standForm).value = item.modelId;
@@ -144,7 +121,7 @@ export function setupConnections(updateLiveBootstrap:(data:Bootstrap)=>void,
 
   function syncStandListControls() {
     standAdd.hidden = !standForm.hidden;
-    standAdd.disabled = standBusy || !!standState?.busy;
+    standAdd.disabled = standBusy;
     for (const button of standList.querySelectorAll("button"))
       button.disabled = standAdd.disabled || !standForm.hidden;
   }
@@ -178,12 +155,10 @@ export function setupConnections(updateLiveBootstrap:(data:Bootstrap)=>void,
     setStandBusy(true);
     standCheckStatus.textContent = t("Checking access…");
     try {
-      const result = await api.connection("/check", "POST", draft);
-      standCheckReceipt = result.receipt;
-      standCheckStatus.textContent = t(result.receipt ? "Model responded."
-        : standIssues[result.issue ?? ""] ?? "Connection request failed.");
-    } catch {
-      standCheckStatus.textContent = t("Connection request failed.");
+      standCheckReceipt = (await api.checkConnection(draft)).receipt;
+      standCheckStatus.textContent = t("Model responded.");
+    } catch (error) {
+      standCheckStatus.textContent = t(standIssues[errorCode(error) ?? ""] ?? "Connection request failed.");
     } finally {
       setStandBusy(false);
     }
@@ -197,21 +172,18 @@ export function setupConnections(updateLiveBootstrap:(data:Bootstrap)=>void,
     status.textContent = t(check ? "Checking access…" : "Saving connection…");
     try {
       const path = (id ? "/" + id : "") + (check ? "/check" : "");
-      const result = await api.connection(path, method, body);
-      if (result.issue) {
-        if (result.issue === "connection_check_required") clearStandCheck();
-        status.textContent = t(standIssues[result.issue ?? ""] ?? "Connection request failed.");
-        return;
-      }
+      await api.connection(path, method, body);
       if (check) {
         status.textContent = t("Model responded.");
         return;
       }
       if (editing) closeStandConnection();
       standStatus.textContent = t(method === "DELETE" ? "Removal saved." : "Connection saved.");
-      await loadStandConnections().catch(() => {});
-    } catch {
-      status.textContent = t("Connection request failed.");
+      await loadStandConnections(true);
+    } catch (error) {
+      if (errorCode(error) === "connection_check_required") clearStandCheck();
+      (standForm.hidden ? standStatus : status).textContent =
+        t(standIssues[errorCode(error) ?? ""] ?? "Connection request failed.");
     } finally {
       setStandBusy(false);
       if (editing && standForm.hidden) focusStandConnection(id);
@@ -252,9 +224,9 @@ export function setupConnections(updateLiveBootstrap:(data:Bootstrap)=>void,
       void runStandAction("DELETE", item.id);
   };
   for (const button of settingsCategoryButtons) {
-    if (!["model", "skills"].includes(button.dataset.settingsSection ?? "")) continue;
-    button.addEventListener("click", () => { void loadStandConnections().catch(() => {}); });
+    if (button.dataset.settingsSection !== "model") continue;
+    button.addEventListener("click", () => { void loadStandConnections(true).catch(() => { standStatus.textContent = t("Connection request failed."); }); });
   }
-  return {renderStandConnections, loadStandConnections, enabled:() => standState?.enabled,
+  return {renderStandConnections, loadStandConnections,
     replacements:(missing:string, lastCatalog:string|null) => replacementModels(standState?.items ?? [], missing, lastCatalog)};
 }

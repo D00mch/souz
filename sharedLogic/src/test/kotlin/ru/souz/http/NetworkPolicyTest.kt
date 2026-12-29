@@ -1,4 +1,4 @@
-package ru.souz.mcp
+package ru.souz.http
 
 import java.net.InetAddress
 import java.net.UnknownHostException
@@ -8,10 +8,21 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
-class McpNetworkPolicyTest {
+class NetworkPolicyTest {
+    @Test
+    fun `model destinations require public HTTPS or an exact operator exception`() {
+        val privateUrl = "http://model:8000/v1/chat/completions"
+        val models = NetworkPolicy(setOf(privateUrl), allowPublicHttp = false)
+        models.validateUrl(privateUrl)
+        models.validateUrl("https://public.example/v1/chat/completions")
+        assertFailsWith<IllegalArgumentException> { models.validateUrl("http://public.example/v1/chat/completions") }
+        assertFailsWith<IllegalArgumentException> { models.validateUrl("http://model:8000/other/chat/completions") }
+        assertFailsWith<IllegalArgumentException> { models.validateUrl("https://127.0.0.1/v1/chat/completions") }
+    }
+
     @Test
     fun `HTTP parser accepts normalized endpoints while preserving destination restrictions`() {
-        val policy = McpNetworkPolicy(setOf("https://xn--bcher-kva.example/mcp%20tools?x=1"))
+        val policy = NetworkPolicy(setOf("https://xn--bcher-kva.example/mcp%20tools?x=1"), allowPublicHttp = true)
         policy.validateUrl("HTTPS://bücher.example:443/unused/../mcp tools?x=1")
         policy.validateUrl("https://public.example/mcp tools")
         val invalid = listOf(
@@ -26,7 +37,7 @@ class McpNetworkPolicyTest {
 
     @Test
     fun `literal destinations reject reserved IPv4 IPv6 and alternative numeric forms`() {
-        val policy = McpNetworkPolicy()
+        val policy = NetworkPolicy(allowPublicHttp = true)
         val blocked = listOf("0.0.0.0", "10.0.0.1", "100.64.1.1", "127.0.0.1", "127.1", "2130706433",
             "169.254.169.254", "172.16.0.1", "192.168.0.1", "198.18.0.1", "224.0.0.1",
             "[::]", "[::1]", "[::ffff:127.0.0.1]", "[fc00::1]", "[fe80::1]", "[2002:7f00:1::]",
@@ -41,11 +52,11 @@ class McpNetworkPolicyTest {
     fun `DNS checks every answer on each lookup and private exceptions bind exact endpoints`() {
         var answers = listOf(InetAddress.getByName("1.1.1.1"))
         val dns = Dns { answers }
-        val policy = McpNetworkPolicy(resolver = dns)
+        val policy = NetworkPolicy(resolver = dns)
         assertEquals(answers, policy.lookup("server.example"))
         answers = answers + InetAddress.getByName("127.0.0.1")
         assertFailsWith<UnknownHostException> { policy.lookup("server.example") }
-        val allowed = McpNetworkPolicy(setOf("https://server.example/mcp"), dns)
+        val allowed = NetworkPolicy(setOf("https://server.example/mcp"), dns)
         assertEquals(answers, allowed.lookup("server.example"))
         assertFailsWith<UnknownHostException> { allowed.lookup("other.server.example") }
         allowed.validateUrl("https://server.example/mcp")
@@ -53,7 +64,7 @@ class McpNetworkPolicyTest {
             "http://server.example/mcp", "https://server.example/mcp?other=1").forEach {
             assertFailsWith<IllegalArgumentException> { allowed.validateUrl(it) }
         }
-        assertTrue(McpNetworkPolicy(setOf("http://127.0.0.1/mcp")).let {
+        assertTrue(NetworkPolicy(setOf("http://127.0.0.1/mcp")).let {
             it.validateUrl("http://127.0.0.1/mcp")
             true
         })

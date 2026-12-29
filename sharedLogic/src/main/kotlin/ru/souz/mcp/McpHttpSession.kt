@@ -24,6 +24,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
+import ru.souz.http.MAX_RESPONSE_BYTES
+import ru.souz.http.NetworkPolicy
 import ru.souz.llms.restJsonMapper
 
 data class McpToolDefinition(
@@ -163,7 +165,7 @@ class McpHttpSession private constructor(
         ): McpHttpSession {
             require(timeoutMillis > 0) { "MCP request timeout must be positive." }
             val authenticatedEndpoint = bearerToken?.let {
-                McpNetworkPolicy.normalizedEndpoint(url).also { endpoint ->
+                NetworkPolicy.normalizedEndpoint(url).also { endpoint ->
                     require(endpoint.startsWith("https://")) { "Authenticated MCP requests require HTTPS." }
                 }
             }
@@ -172,10 +174,10 @@ class McpHttpSession private constructor(
             val transport = StreamableHttpClientTransport(
                 httpClient,
                 authenticatedEndpoint ?: url,
-                maxInlineSseEventSize = McpLimits.RESPONSE_BYTES.toInt(),
+                maxInlineSseEventSize = MAX_RESPONSE_BYTES.toInt(),
                 requestBuilder = {
                     if (bearerToken != null) {
-                        require(McpNetworkPolicy.normalizedEndpoint(this.url.buildString()) == authenticatedEndpoint) {
+                        require(NetworkPolicy.normalizedEndpoint(this.url.buildString()) == authenticatedEndpoint) {
                             "MCP authorization destination does not match the session."
                         }
                         bearerAuth(bearerToken)

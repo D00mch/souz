@@ -1,7 +1,9 @@
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
+import { connectionReceipt } from "../shared/panel.ts";
 import { completion, type ToolResult } from "./protocol.ts";
-import { readJson } from "./http.ts";
-import { activeStandConnections, readStandConnectionKey } from "./stand-connections.ts";
+import { readJson, RequestError } from "./http.ts";
+import { readSearch, saveSearch, searchDraft, type SearchSettings } from "./search-settings.ts";
 
 const polzaBaseUrl = "https://polza.ai/api/v1";
 
@@ -35,27 +37,48 @@ function sourceDocuments(annotations:unknown[] = []) {
   return [...documents.values()];
 }
 
-async function activePolzaSearchConnection() {
-  const {revision, items} = await activeStandConnections();
-  const connection = items.find(({baseUrl}) => baseUrl === polzaBaseUrl);
-  if (!connection || !revision) return null;
-  return {connection, apiKey:await readStandConnectionKey(revision, connection.id)};
+export async function searchWithPolza(owner:string, query:unknown, signal:AbortSignal):Promise<ToolResult> {
+  const settings = await readSearch(owner).catch(() => null);
+  if (!settings) return failed("Configure Polza web search under Skills.");
+  return runPolzaSearch(settings, query, signal);
 }
 
-export function polzaSearchAvailable(items:{baseUrl:string}[]) {
-  return items.some(({baseUrl}) => baseUrl === polzaBaseUrl);
+// Only the single panel process needs to verify pending checks. Keep no draft keys between requests.
+const checkSecret = randomBytes(32);
+function signCheck(owner:string, draft:SearchSettings, expires:number) {
+  return createHmac("sha256", checkSecret).update(JSON.stringify([owner, expires, draft])).digest();
 }
 
-export async function searchWithPolza(query:unknown, signal:AbortSignal):Promise<ToolResult> {
+function parseSearch(input:unknown) {
+  const candidate = searchDraft.safeParse(input);
+  if (!candidate.success) throw new RequestError(400, "invalid_search_settings");
+  return candidate.data;
+}
+
+export async function checkSearch(owner:string, input:unknown, signal:AbortSignal) {
+  const draft = parseSearch(input);
+  const check = await runPolzaSearch(draft, "Kotlin official website", signal);
+  if (check.status !== "succeeded") throw new RequestError(400, "search_check_failed");
+  const expires = Date.now() + 5 * 60_000;
+  return {receipt:expires + "." + signCheck(owner, draft, expires).toString("hex")};
+}
+
+export async function configureSearch(owner:string, input:unknown) {
+  const draft = parseSearch(input);
+  const receipt = connectionReceipt.safeParse(input).data?.receipt;
+  const match = receipt?.match(/^(\d{13})\.([a-f0-9]{64})$/);
+  if (!match || Number(match[1]) <= Date.now() ||
+      !timingSafeEqual(signCheck(owner, draft, Number(match[1])), Buffer.from(match[2], "hex")))
+    throw new RequestError(400, "connection_check_required");
+  await saveSearch(owner, draft);
+  return {modelId:draft.modelId, disableThinking:draft.disableThinking};
+}
+
+async function runPolzaSearch(connection:SearchSettings, query:unknown, signal:AbortSignal):Promise<ToolResult> {
   if (typeof query !== "string" || !query.trim() || query.length > 2000)
     return failed("Web search requires a query of 1 to 2000 characters.");
 
   try {
-    const active = await activePolzaSearchConnection();
-    if (!active) return failed("Configure an active Polza connection under Model → External connections to use web search.");
-    const {connection, apiKey} = active;
-    if (!apiKey) return failed("The active Polza connection key is unavailable.");
-
     const body:Record<string, unknown> = {
       model:connection.modelId,
       messages:[
@@ -68,7 +91,7 @@ export async function searchWithPolza(query:unknown, signal:AbortSignal):Promise
     };
     if (connection.disableThinking) body.thinking = {type:"disabled"};
     const response = await fetch(polzaBaseUrl + "/chat/completions", {
-      method:"POST", headers:{Authorization:"Bearer " + apiKey, "Content-Type":"application/json"},
+      method:"POST", headers:{Authorization:"Bearer " + connection.apiKey, "Content-Type":"application/json"},
       body:JSON.stringify(body), redirect:"error", signal:AbortSignal.any([signal, AbortSignal.timeout(35_000)]),
     });
     if (!response.ok) {

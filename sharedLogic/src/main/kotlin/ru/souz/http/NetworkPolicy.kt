@@ -1,4 +1,4 @@
-package ru.souz.mcp
+package ru.souz.http
 
 import java.net.InetAddress
 import java.net.UnknownHostException
@@ -7,9 +7,10 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 
 /** The same policy validates literal URLs and the addresses actually used by the socket connector. */
-class McpNetworkPolicy(
+class NetworkPolicy(
     privateEndpoints: Set<String> = emptySet(),
     private val resolver: Dns = Dns.SYSTEM,
+    private val allowPublicHttp: Boolean = false,
 ) {
     private val endpointsByHost = privateEndpoints.map(::parseEndpoint).groupBy { normalizeHost(it.host) }
 
@@ -17,38 +18,34 @@ class McpNetworkPolicy(
         val parsed = parseEndpoint(url)
         val host = normalizeHost(parsed.host)
         endpointsByHost[host]?.let { allowed ->
-            require(parsed in allowed) { "MCP endpoint is not in the operator allowlist." }
+            require(parsed in allowed) { "Endpoint is not in the operator allowlist." }
             return
         }
-        require(host != "localhost" && !host.endsWith(".localhost")) { "MCP destination is not public." }
+        require(allowPublicHttp || parsed.isHttps) { "Public destinations require HTTPS." }
+        require(host != "localhost" && !host.endsWith(".localhost")) { "Destination is not public." }
         if (host.contains(':') || host.all { it.isDigit() || it == '.' }) {
-            require(isPublic(InetAddress.getByName(host))) { "MCP destination is not public." }
+            require(isPublic(InetAddress.getByName(host))) { "Destination is not public." }
         }
     }
 
     internal fun lookup(hostname: String): List<InetAddress> {
         val addresses = resolver.lookup(hostname)
         if (addresses.isEmpty() || (normalizeHost(hostname) !in endpointsByHost && addresses.any { !isPublic(it) })) {
-            throw UnknownHostException("MCP destination is not public.")
+            throw UnknownHostException("Destination is not public.")
         }
         return addresses
     }
 
     companion object {
-        fun fromEnvironment(): McpNetworkPolicy = McpNetworkPolicy(
-            System.getenv("MCP_PRIVATE_ENDPOINT_ALLOWLIST").orEmpty().split(',')
-                .map(String::trim).filter(String::isNotEmpty).toSet()
-        )
-
         fun normalizedEndpoint(url: String): String = parseEndpoint(url).toString()
 
         private fun normalizeHost(host: String): String = host.lowercase().removeSuffix(".")
 
         private fun parseEndpoint(url: String): HttpUrl {
-            require(url.length <= 2_048) { "MCP URL exceeds the length limit." }
+            require(url.length <= 2_048) { "URL exceeds the length limit." }
             return url.toHttpUrl().also {
                 require(it.username.isEmpty() && it.password.isEmpty() && it.fragment == null) {
-                    "MCP URLs must not contain user information or fragments."
+                    "URLs must not contain user information or fragments."
                 }
             }
         }

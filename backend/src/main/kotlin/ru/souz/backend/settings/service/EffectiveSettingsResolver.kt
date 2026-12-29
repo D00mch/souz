@@ -1,5 +1,6 @@
 package ru.souz.backend.settings.service
 
+import io.ktor.http.HttpStatusCode
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
@@ -8,13 +9,17 @@ import ru.souz.backend.common.BackendLlmSupport
 import ru.souz.backend.common.BackendToolCapabilityPolicy
 import ru.souz.backend.common.supportsChatModel
 import ru.souz.backend.config.BackendFeatureFlags
+import ru.souz.backend.config.NamedLlmModel
+import ru.souz.backend.config.isExternalModel
 import ru.souz.backend.keys.repository.UserProviderKeyRepository
+import ru.souz.backend.keys.service.ModelConnections
 import ru.souz.backend.settings.model.EffectiveUserSettings
 import ru.souz.backend.settings.model.ToolPermission
 import ru.souz.backend.settings.model.UserMcpServer
 import ru.souz.backend.settings.model.UserSettings
 import ru.souz.backend.settings.repository.UserSettingsRepository
 import ru.souz.llms.findLLMModel
+import ru.souz.backend.http.BackendV1Exception
 import ru.souz.backend.http.invalidV1Request
 import ru.souz.llms.LLMModel
 import ru.souz.llms.LlmProvider
@@ -43,6 +48,7 @@ class EffectiveSettingsResolver(
     private val userProviderKeyRepository: UserProviderKeyRepository,
     private val featureFlags: BackendFeatureFlags,
     private val toolCatalog: AgentToolCatalog,
+    private val modelConnections: ModelConnections? = null,
     private val pluginToolCatalog: () -> AgentToolCatalog = { AgentToolCatalog() },
 ) {
     val namedModels = baseSettingsProvider.namedModels
@@ -52,10 +58,17 @@ class EffectiveSettingsResolver(
     fun advertisedToolNames(pluginCatalog: AgentToolCatalog): Set<String> =
         BackendToolCapabilityPolicy.advertisedToolNames(toolCatalog, pluginCatalog)
 
-    internal suspend fun defaultModel(): String = normalizeModel(baseSettingsProvider.configuredChatModel?.alias) { emptySet() }
+    internal suspend fun defaultModel(): String = normalizeModel(baseSettingsProvider.configuredChatModel?.alias, { emptySet() })
+
+    internal suspend fun externalModel(userId: String, alias: String, snapshot: String?) =
+        if (isExternalModel(alias)) modelConnections?.resolve(userId, alias, snapshot) else null
+
+    private fun unavailableModel(model: String): Nothing =
+        throw BackendV1Exception(HttpStatusCode.BadRequest, "saved_model_unavailable", "Unknown configured model: $model.")
 
     suspend fun isSelectableDefaultModel(userId: String, model: String): Boolean =
-        if (model in namedModelNames) namedModelAvailable(model)
+        if (isExternalModel(model)) modelConnections?.contains(userId, model) == true
+        else if (model in namedModelNames) namedModelAvailable(model)
         else findLLMModel(model)?.let { isSelectableModel(it) { loadUserManagedProviders(userId) } } == true
 
     suspend fun resolve(
@@ -64,12 +77,50 @@ class EffectiveSettingsResolver(
         userManagedProviders: Set<LlmProvider>? = null,
         availableToolNames: Set<String> = advertisedToolNames,
     ): EffectiveUserSettings {
+        val persisted = storedSettings(userId)
+        requireAvailableConnection(userId, requestOverrides?.defaultModel ?: persisted.defaultModel)
+        return effectiveSettings(persisted, requestOverrides, userManagedProviders, availableToolNames)
+    }
+
+    internal suspend fun resolveForPatch(updated: UserSettings, requestedModel: String?): EffectiveUserSettings {
+        if (requestedModel == null) {
+            requireAvailableConnection(updated.userId, updated.defaultModel)
+        } else if (!isSelectableDefaultModel(updated.userId, requestedModel)) {
+            throw invalidV1Request("defaultModel must be available to the current user.")
+        }
+        return effectiveSettings(updated)
+    }
+
+    internal suspend fun resolveForTurn(
+        userId: String,
+        overrides: UserSettingsOverrides,
+        availableToolNames: Set<String>,
+    ): Pair<EffectiveUserSettings, NamedLlmModel.OpenAI?> {
+        val settings = effectiveSettings(storedSettings(userId), overrides, availableToolNames = availableToolNames)
+        val model = settings.defaultModel
+        val external = externalModel(userId, model, snapshot = null)
+        if (external == null && isExternalModel(model)) unavailableModel(model)
+        return settings to external
+    }
+
+    private suspend fun storedSettings(userId: String) =
+        userSettingsRepository.get(userId) ?: userSettingsRepository.save(defaultsFor(userId))
+
+    private suspend fun requireAvailableConnection(userId: String, model: String?) {
+        if (model != null && isExternalModel(model) && modelConnections?.contains(userId, model) != true) unavailableModel(model)
+    }
+
+    private suspend fun effectiveSettings(
+        persisted: UserSettings,
+        requestOverrides: UserSettingsOverrides? = null,
+        userManagedProviders: Set<LlmProvider>? = null,
+        availableToolNames: Set<String> = advertisedToolNames,
+    ): EffectiveUserSettings {
+        val userId = persisted.userId
         var loadedProviders = userManagedProviders
         val providers: suspend () -> Set<LlmProvider> = {
             loadedProviders ?: loadUserManagedProviders(userId).also { loadedProviders = it }
         }
-        val persisted = userSettingsRepository.get(userId)
-            ?: userSettingsRepository.save(defaultsFor(userId))
 
         val defaultLocale = baseSettingsProvider.defaultLocale
         val locale = (requestOverrides?.locale ?: persisted.locale)?.takeIf { it.language.isNotBlank() } ?: defaultLocale
@@ -87,6 +138,7 @@ class EffectiveSettingsResolver(
         val defaultModel = normalizeModel(
             model = requestOverrides?.defaultModel ?: persisted.defaultModel ?: baseSettingsProvider.configuredChatModel?.alias,
             userManagedProviders = providers,
+            owner = userId,
         )
         val enabledTools = normalizeEnabledTools(requestOverrides?.enabledTools ?: persisted.enabledTools, availableToolNames)
         val showToolEventsPreference = requestOverrides?.showToolEvents ?: persisted.showToolEvents ?: true
@@ -148,7 +200,9 @@ class EffectiveSettingsResolver(
     private suspend fun normalizeModel(
         model: String?,
         userManagedProviders: suspend () -> Set<LlmProvider>,
+        owner: String? = null,
     ): String {
+        if (owner != null && model != null && isExternalModel(model)) return model
         if (model != null && model in namedModelNames) return model
         val builtin = model?.let { findLLMModel(it) ?: throw invalidV1Request("Unknown configured model: $it.") }
         if (builtin?.provider == LlmProvider.GIGA) return builtin.alias
