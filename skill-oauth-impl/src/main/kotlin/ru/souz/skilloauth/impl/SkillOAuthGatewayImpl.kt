@@ -306,7 +306,7 @@ class SkillOAuthGatewayImpl(
         const val EXPIRY_SAFETY_MARGIN_SECONDS = 60L
         const val STATE_BYTES = 32
         val secureRandom = SecureRandom()
-        val urlEncoder = Base64.getUrlEncoder().withoutPadding()
+        val urlEncoder: Base64.Encoder = Base64.getUrlEncoder().withoutPadding()
         fun randomValue(): String = urlEncoder.encodeToString(ByteArray(STATE_BYTES).also(secureRandom::nextBytes))
     }
 }
