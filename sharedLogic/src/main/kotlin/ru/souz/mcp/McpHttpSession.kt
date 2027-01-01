@@ -66,7 +66,9 @@ val McpOAuthPlugin = createClientPlugin("McpOAuth") {
         }
         val deadline = requireNotNull(request.getCapabilityOrNull(HttpTimeoutCapability)?.requestTimeoutMillis)
         val token = bounded(deadline) {
-            oauth.token()?.takeIf(bearerSyntax::matches) ?: throw McpConnectionRejected("MCP authorization is required.")
+            // The short session cleanup deadline must not interrupt refresh token rotation.
+            oauth.token(request.method != HttpMethod.Delete)?.takeIf(bearerSyntax::matches)
+                ?: throw McpConnectionRejected("MCP authorization is required.")
         }
         request.bearerAuth(token)
     }

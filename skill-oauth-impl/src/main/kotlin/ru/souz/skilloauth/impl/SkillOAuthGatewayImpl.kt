@@ -64,9 +64,13 @@ class SkillOAuthGatewayImpl(
     ) {
         suspend fun authorizationUrl(): String = startAuthorization(userId, key, client, scopes)
 
-        suspend fun accessToken(): String? {
+        suspend fun accessToken(allowRefresh: Boolean = true): String? {
             val credential = credentialRepository.find(userId, key) ?: return null
             if (credential.refreshTokenEncrypted == null || !credential.grantedScopes.containsAll(scopes)) return null
+            if (!allowRefresh) {
+                if (credential.expiresAt?.isAfter(clock.instant()) == false) return null
+                return crypto.decrypt(credential.accessTokenEncrypted)
+            }
             return try {
                 ensureFreshAccessToken(credential, client, scopes)
             } catch (_: ReconnectRequiredException) {

@@ -14,7 +14,7 @@ class McpConnection(
 }
 
 /** The host binds the resolver to one owner and server. A missing grant must never fall back to anonymous access. */
-class McpOAuth(endpoint: String, internal val token: suspend () -> String?) {
+class McpOAuth(endpoint: String, internal val token: suspend (allowRefresh: Boolean) -> String?) {
     internal val endpoint = NetworkPolicy.normalizedEndpoint(endpoint)
 }
 

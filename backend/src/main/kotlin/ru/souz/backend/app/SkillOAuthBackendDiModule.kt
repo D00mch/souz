@@ -72,7 +72,8 @@ fun skillOAuthBackendModule(config: SkillOAuthBackendConfig?): DI.Module = DI.Mo
         bindSingleton<SkillOAuthCredentialRepository> { PostgresSkillOAuthCredentialRepository(instance()) }
         bindSingleton<SkillOAuthPendingStateRepository> { PostgresSkillOAuthPendingStateRepository(instance()) }
         bindSingleton { SkillOAuthTokenCrypto(rawBase64Key = config.tokenEncryptionKey) }
-        bindSingleton {
+        // Without a tag Kodein also resolves this implementation as the tool-facing SkillOAuthGateway.
+        bindSingleton(tag = BackendDiTags.HOST_OAUTH) {
             SkillOAuthGatewayImpl(
                 credentialRepository = instance(),
                 pendingStateRepository = instance(),
@@ -81,6 +82,8 @@ fun skillOAuthBackendModule(config: SkillOAuthBackendConfig?): DI.Module = DI.Mo
                 clock = instance(),
             )
         }
-        bindSingleton<SkillOAuthGateway> { instance<SkillOAuthGatewayImpl>() }
+        if (config.providers.values.any { it.mcp == null }) {
+            bindSingleton<SkillOAuthGateway> { instance<SkillOAuthGatewayImpl>(tag = BackendDiTags.HOST_OAUTH) }
+        }
     }
 }

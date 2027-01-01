@@ -29,6 +29,7 @@ Use the same candidate for trusted `POST /v1/me/settings/mcp/check` and `POST /v
 3. Check again and save the complete MCP map with the entry under its server ID. Neither endpoint saves settings or invokes a tool. Background discovery never starts consent.
 
 Each grant belongs to the owner, provider, server ID and normalized endpoint. Disabling a connection stops calls. Reusing the same binding can reuse the grant. Operator-protected endpoints still require their matching profile.
+Souz advertises `ConnectOAuthProvider` and `SafeApiCall` only when at least one configured provider supports Skills.
 
 ### Static Bearer profiles
 
@@ -95,7 +96,7 @@ Reject duplicate tool names and repeated listing cursors. Bound each remote list
 
 Preserve SDK result JSON, including `isError`. `mcp_timeout` and `mcp_request_failed` can leave the outcome unknown. Never replay tool calls automatically. Propagate cancellation and omit URLs, arguments, and remote errors from diagnostics.
 
-After child cleanup, close sessions concurrently even on cancellation or failure. Keep independent deadlines for protocol notifications and remote termination, then always close local session resources. The backend closes the borrowed transport after application work stops. See [session lifecycle](../../sharedLogic/src/main/kotlin/ru/souz/mcp/McpHttpSession.kt).
+After child cleanup, close sessions concurrently even on cancellation or failure. An OAuth session sends `DELETE` only with an unexpired access token and never starts a refresh during termination. Keep independent deadlines for protocol notifications and remote termination, then always close local session resources. The backend closes the borrowed transport after application work stops. See [session lifecycle](../../sharedLogic/src/main/kotlin/ru/souz/mcp/McpHttpSession.kt).
 
 ## Verification
 

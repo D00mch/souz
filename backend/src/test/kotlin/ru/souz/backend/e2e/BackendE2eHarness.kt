@@ -76,6 +76,7 @@ import ru.souz.jobs.impl.PostgresJobService
 import ru.souz.backend.storage.postgres.PostgresHistoryMemoryRepository
 import ru.souz.backend.agent.runtime.BackendConversationTurnRunner
 import ru.souz.backend.app.BackendAppConfig
+import ru.souz.backend.app.BackendDiTags
 import ru.souz.backend.app.BackendLlmLimits
 import ru.souz.backend.app.BackendApplicationScope
 import ru.souz.backend.app.BackendRuntimeResources
@@ -438,7 +439,7 @@ internal class BackendE2eBackend(
         bindSingleton<SkillClassifier>(overrides = true) { skillClassifier }
         bindSingleton<Clock>(overrides = true) { clock }
         if (oauthProvider != null) {
-            bindSingleton<SkillOAuthGatewayImpl>(overrides = true) {
+            bindSingleton<SkillOAuthGatewayImpl>(tag = BackendDiTags.HOST_OAUTH, overrides = true) {
                 SkillOAuthGatewayImpl(instance(), instance(), instance(), mapOf(oauthProvider.name to oauthProvider), clock = clock)
             }
         }

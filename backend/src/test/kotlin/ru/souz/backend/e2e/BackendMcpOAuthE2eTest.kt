@@ -87,10 +87,16 @@ class BackendMcpOAuthE2eTest {
                 val operations = mcp.requests.filter { it.method.startsWith("tools/") }
                 assertEquals(listOf("tools/list", "tools/call", "tools/call"), operations.map { it.method })
                 assertEquals(listOf(1, 1, 2).map { "Bearer private-access-$it" }, operations.map { it.authorization })
+                assertEquals(2, grants.size)
+                assertEquals("Bearer private-access-2", mcp.requests.last { it.method == "DELETE" }.authorization)
                 clock.shift += Duration.ofMinutes(3)
                 assertEquals("AVAILABLE", status())
                 assertEquals("Bearer private-access-3", mcp.requests.last().authorization)
                 assertEquals(listOf("private-code", "private-refresh-1", "private-refresh-2"), grants.toList())
+
+                val bootstrap = client.get(BackendHttpRoutes.BOOTSTRAP) { trusted(owner) }.jsonBody(HttpStatusCode.OK)
+                val tools = bootstrap["capabilities"]["tools"].map { it["name"].asText() }
+                assertEquals(emptySet(), tools.intersect(setOf("ConnectOAuthProvider", "SafeApiCall")))
             }
         }
     }
@@ -103,6 +109,7 @@ class BackendMcpOAuthE2eTest {
         if (results.size >= 3) {
             assertEquals("read completed", restJsonMapper.readTree(results.last().content).at("/content/0/text").asText())
         }
+        if (results.size == 4) clock.shift += Duration.ofSeconds(70) // Enter the refresh margin just before cleanup.
         when (results.size) {
             0 -> toolCallReply(request, "LoadMcpTools", mapOf("serverId" to "store"))
             1 -> toolCallReply(request, "GetSkillByName", mapOf("skillId" to id))
