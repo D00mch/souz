@@ -12,6 +12,8 @@
 
     <logger name="ru.souz" level="${SOUZ_APP_LOG_LEVEL}"/>
     <logger name="SouzClientWebSocket" level="${SOUZ_APP_LOG_LEVEL}"/>
+    <!-- The SDK logs raw server responses. Souz emits sanitized MCP diagnostics. -->
+    <logger name="io.modelcontextprotocol.kotlin.sdk" level="OFF"/>
 
     <root level="${LOG_LEVEL}">
         <appender-ref ref="CONSOLE"/>

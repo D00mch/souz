@@ -169,6 +169,7 @@ fun backendDiModule(
     import(skillRuntimeToolsDiModule())
     val skillOAuthConfig = SkillOAuthBackendConfig.from(appConfig)
     import(skillOAuthBackendModule(skillOAuthConfig))
+    bindSingleton { appConfig.mcpProfiles.withOAuth(instanceOrNull()) }
 
     bindSingleton { BackendApplicationScope() }
     bindSingleton { PluginFailureSignal() }
@@ -352,7 +353,7 @@ fun backendDiModule(
         UserSettingsService(
             userSettingsRepository = instance(),
             effectiveSettingsResolver = instance(),
-            mcpProfiles = appConfig.mcpProfiles,
+            mcpProfiles = instance(),
             mcpHttpClient = instance<ProviderHttpClients>().mcp,
         )
     }
@@ -417,7 +418,7 @@ fun backendDiModule(
     bindSingleton {
         BackendConversationRuntimeFactory(
             userSettingsRepository = instance(),
-            mcpProfiles = appConfig.mcpProfiles,
+            mcpProfiles = instance(),
             personalitySync = instance(),
             llmConfig = instance(),
             skillClassifier = instance(),

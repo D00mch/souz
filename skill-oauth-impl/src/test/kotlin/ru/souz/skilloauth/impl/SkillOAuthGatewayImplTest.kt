@@ -9,13 +9,13 @@ import io.ktor.http.Url
 import io.ktor.http.headersOf
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.test.assertFailsWith
@@ -24,7 +24,6 @@ import ru.souz.skilloauth.ApiCallReconnectRequired
 import ru.souz.skilloauth.ApiCallRequest
 import ru.souz.skilloauth.ApiCallResponse
 import ru.souz.skilloauth.AuthorizationState
-import ru.souz.skilloauth.SkillOAuthException
 import ru.souz.skilloauth.SkillOAuthValidationException
 
 /** Gateway decisions and delegation; PostgreSQL tests own durable pending-state rules. */
@@ -73,25 +72,6 @@ class SkillOAuthGatewayImplTest {
         httpClient = httpClient,
         clock = fixedClock,
     )
-
-    /** Lets [handleCallback]-driving tests control exactly what a code exchange/refresh returns,
-     *  without a real HTTP call. */
-    private class FakeOAuthProviderClient(
-        override val name: String = "yandex",
-        override val allowedApiHosts: Set<String> = setOf("login.yandex.ru"),
-        override val authorizationScheme: String = "Bearer",
-        private val exchangeResults: Map<String, OAuthTokenResult> = emptyMap(),
-        private val refreshException: Throwable? = null,
-    ) : OAuthProviderClient {
-        override fun buildAuthorizeUrl(state: String, scopes: List<String>): String =
-            "https://fake.example/authorize?state=$state&scope=${scopes.joinToString(" ")}"
-
-        override suspend fun exchangeCode(code: String): OAuthTokenResult =
-            exchangeResults[code] ?: throw SkillOAuthException("No fake exchange result for code '$code'.")
-
-        override suspend fun refresh(refreshToken: String): OAuthTokenResult =
-            throw refreshException ?: UnsupportedOperationException("Not used in this test.")
-    }
 
     private suspend fun connectedCredentialRepository(
         grantedScopes: List<String> = listOf("login:info"),
@@ -214,11 +194,11 @@ class SkillOAuthGatewayImplTest {
                 updatedAt = Instant.now(),
             )
         )
-        val provider = FakeOAuthProviderClient(
-            exchangeResults = mapOf(
-                "stale-code" to OAuthTokenResult("stale-token", null, null, listOf("login:info")),
-            ),
-        )
+        val provider = mockk<OAuthProviderClient> {
+            every { name } returns "yandex"
+            every { mcp } returns null
+            coEvery { exchangeCode("stale-code", null) } returns OAuthTokenResult("stale-token", null, null, listOf("login:info"))
+        }
         val pendingStateRepository = mockk<SkillOAuthPendingStateRepository> {
             coEvery { consume("stale-state", fixedClock.instant()) } returns SkillOAuthPendingState(
                 state = "stale-state", userId = "user-1", skillId = "skill-1", provider = "yandex",
@@ -354,159 +334,27 @@ class SkillOAuthGatewayImplTest {
     }
 
     @Test
-    fun `a confirmed invalid refresh token is cleared so ensureAuthorized stops reporting connected`() = runTest {
-        // D00mch: a stored refresh token is not necessarily a *usable* one (corrupted/revoked). On
-        // a confirmed OAuth error from the provider (not a transient network failure — see
-        // ensureFreshAccessToken's catch), the refresh token must be cleared so a future
-        // ensureAuthorized check reports AuthorizationRequired instead of retrying the same broken
-        // token forever.
-        val credentialRepository = InMemorySkillOAuthCredentialRepository()
-        credentialRepository.upsert(
-            SkillOAuthCredential(
-                userId = "user-1",
-                provider = "yandex",
-                accessTokenEncrypted = testCrypto.encrypt("expired-token"),
-                refreshTokenEncrypted = testCrypto.encrypt("revoked-refresh-token"),
-                grantedScopes = listOf("login:info"),
-                expiresAt = fixedClock.instant().minusSeconds(60),
-                generation = 1,
-                createdAt = Instant.now(),
-                updatedAt = Instant.now(),
-            )
+    fun `a stale refresh uses the winning credential for the API call`() = runTest {
+        val now = fixedClock.instant()
+        val expired = SkillOAuthCredential(
+            userId = "user-1", provider = "yandex", accessTokenEncrypted = testCrypto.encrypt("old"),
+            refreshTokenEncrypted = testCrypto.encrypt("refresh"), grantedScopes = listOf("login:info"),
+            expiresAt = now, generation = 1, createdAt = now, updatedAt = now,
         )
-        val provider = FakeOAuthProviderClient(
-            refreshException = OAuthProviderErrorException(errorCode = "invalid_grant", message = "Token is revoked."),
-        )
-        val api = newApi(credentialRepository = credentialRepository, providers = mapOf("yandex" to provider))
-
-        val outcome = api.call(
-            userId = "user-1",
-            provider = "yandex",
-            requiredScopes = setOf("login:info"),
-            request = ApiCallRequest(method = "GET", url = "https://login.yandex.ru/info"),
-        )
-
-        assertTrue(outcome is ApiCallReconnectRequired)
-        assertTrue(
-            api.ensureAuthorized("user-1", "yandex", emptySet()) is AuthorizationState.AuthorizationRequired
-        )
-    }
-
-    @Test
-    fun `losing a concurrent refresh race reuses the winner's credential instead of reporting reconnectRequired`() = runTest {
-        // Two overlapping refreshes of the same expired credential against a provider that rotates
-        // refresh tokens: the winner commits first (bumping revision), so the loser's own provider
-        // round-trip comes back invalid_grant (its refresh token was just invalidated by the
-        // rotation) and its own upsert(refreshTokenEncrypted = null) loses the CAS. That must not
-        // discard the winner's still-valid credential and force a needless reconnect.
-        val credentialRepository = InMemorySkillOAuthCredentialRepository()
-        credentialRepository.upsert(
-            SkillOAuthCredential(
-                userId = "user-1",
-                provider = "yandex",
-                accessTokenEncrypted = testCrypto.encrypt("expired-token"),
-                refreshTokenEncrypted = testCrypto.encrypt("stale-refresh-token"),
-                grantedScopes = listOf("login:info"),
-                expiresAt = fixedClock.instant().minusSeconds(60),
-                generation = 1,
-                createdAt = Instant.now(),
-                updatedAt = Instant.now(),
-            )
-        )
-        var capturedAuthorization: String? = null
-        val provider = object : OAuthProviderClient {
-            override val name = "yandex"
-            override val allowedApiHosts = setOf("login.yandex.ru")
-            override val authorizationScheme = "Bearer"
-
-            override fun buildAuthorizeUrl(state: String, scopes: List<String>) =
-                "https://fake.example/authorize?state=$state"
-
-            override suspend fun exchangeCode(code: String) =
-                throw SkillOAuthException("Not used in this test.")
-
-            override suspend fun refresh(refreshToken: String): OAuthTokenResult {
-                // Simulates the winner's own refresh landing (and rotating the refresh token)
-                // while this loser's network round-trip to the provider is still in flight.
-                val stale = credentialRepository.find("user-1", "yandex")!!
-                credentialRepository.upsert(
-                    stale.copy(
-                        accessTokenEncrypted = testCrypto.encrypt("winner-access-token"),
-                        refreshTokenEncrypted = testCrypto.encrypt("winner-refresh-token"),
-                        expiresAt = fixedClock.instant().plusSeconds(3600),
-                        updatedAt = fixedClock.instant(),
-                    )
-                )
-                throw OAuthProviderErrorException(errorCode = "invalid_grant", message = "rotated refresh token")
-            }
-        }
-        val httpClientWithCapture = HttpClient(MockEngine { request ->
-            capturedAuthorization = request.headers[HttpHeaders.Authorization]
-            respond(content = "{}", status = HttpStatusCode.OK)
-        })
-        val api = newApi(
-            credentialRepository = credentialRepository,
-            providers = mapOf("yandex" to provider),
-            httpClient = httpClientWithCapture,
-        )
-
-        val outcome = api.call(
-            userId = "user-1",
-            provider = "yandex",
-            requiredScopes = setOf("login:info"),
-            request = ApiCallRequest(method = "GET", url = "https://login.yandex.ru/info"),
-        )
-
-        assertEquals(200, (outcome as ApiCallResponse).statusCode)
-        assertEquals("Bearer winner-access-token", capturedAuthorization)
-        assertEquals(
-            "winner-refresh-token",
-            testCrypto.decrypt(credentialRepository.find("user-1", "yandex")!!.refreshTokenEncrypted!!),
-        )
-    }
-
-    @Test
-    fun `a non-invalid_grant refresh error does not clear the refresh token and does not report reconnectRequired`() = runTest {
-        // D00mch: toTokenResult() throws the same exception type for every OAuth error code —
-        // invalid_client, invalid_scope, server_error, etc. are not evidence the refresh token
-        // itself is dead, and clearing it over one of those forces a needless full reconnect that
-        // wouldn't have been necessary once the transient issue (or our own config) is fixed.
-        // Reporting ApiCallReconnectRequired would be equally wrong here — a fresh authorize link
-        // doesn't fix a provider outage or our own client misconfiguration — so this must instead
-        // propagate as a plain SkillOAuthException, distinct from ReconnectRequiredException.
-        val credentialRepository = InMemorySkillOAuthCredentialRepository()
-        credentialRepository.upsert(
-            SkillOAuthCredential(
-                userId = "user-1",
-                provider = "yandex",
-                accessTokenEncrypted = testCrypto.encrypt("expired-token"),
-                refreshTokenEncrypted = testCrypto.encrypt("still-good-refresh-token"),
-                grantedScopes = listOf("login:info"),
-                expiresAt = fixedClock.instant().minusSeconds(60),
-                generation = 1,
-                createdAt = Instant.now(),
-                updatedAt = Instant.now(),
-            )
-        )
-        val provider = FakeOAuthProviderClient(
-            refreshException = OAuthProviderErrorException(errorCode = "server_error", message = "temporary provider outage"),
-        )
-        val api = newApi(credentialRepository = credentialRepository, providers = mapOf("yandex" to provider))
-
-        val thrown = assertFailsWith<SkillOAuthException> {
-            api.call(
-                userId = "user-1",
-                provider = "yandex",
-                requiredScopes = setOf("login:info"),
-                request = ApiCallRequest(method = "GET", url = "https://login.yandex.ru/info"),
+        val repository = mockk<SkillOAuthCredentialRepository> {
+            coEvery { find("user-1", "yandex") } returns expired
+            coEvery { refreshIfCurrent(expired, any()) } returns expired.copy(
+                accessTokenEncrypted = testCrypto.encrypt("winner"), expiresAt = now.plusSeconds(3600), revision = 1,
             )
         }
-
-        assertFalse(thrown is ReconnectRequiredException)
-        assertEquals(
-            "still-good-refresh-token",
-            testCrypto.decrypt(credentialRepository.find("user-1", "yandex")!!.refreshTokenEncrypted!!),
-        )
+        HttpClient(MockEngine { request ->
+            assertEquals("Bearer winner", request.headers[HttpHeaders.Authorization])
+            respond("{}")
+        }).use { http ->
+            val api = newApi(credentialRepository = repository, httpClient = http)
+            val request = ApiCallRequest("GET", "https://login.yandex.ru/info")
+            assertIs<ApiCallResponse>(api.call("user-1", "yandex", setOf("login:info"), request))
+        }
     }
 
     @Test

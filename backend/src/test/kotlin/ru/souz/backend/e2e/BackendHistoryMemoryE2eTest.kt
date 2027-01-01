@@ -794,13 +794,6 @@ private suspend fun BackendE2eScope.submit(owner: String, chat: String, text: St
     return sent.jsonBody()["execution"]["id"].asText().also { backend.awaitExecution(UUID.fromString(it)) }
 }
 
-private class ShiftedClock : Clock() {
-    @Volatile var shift: Duration = Duration.ZERO
-    override fun instant(): Instant = Instant.now().plus(shift)
-    override fun getZone(): ZoneId = ZoneOffset.UTC
-    override fun withZone(zone: ZoneId): Clock = this
-}
-
 private val COMPLETED_TURN_FIELDS = setOf("content", "timestamp", "tags", "document_id")
 private val HISTORY_FIELDS = setOf("content", "timestamp", "document_id", "tags", "observation_scopes", "metadata")
 

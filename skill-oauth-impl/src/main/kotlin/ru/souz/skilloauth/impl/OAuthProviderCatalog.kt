@@ -3,6 +3,9 @@ package ru.souz.skilloauth.impl
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
 
+/** A provider with an MCP resource is reserved for that exact endpoint. */
+data class McpOAuthConfig(val endpoint: String, val scopes: Set<String>)
+
 data class OAuthProviderCatalogEntry(
     val name: String,
     val authorizeEndpoint: String,
@@ -11,6 +14,7 @@ data class OAuthProviderCatalogEntry(
     val extraAuthorizeParams: Map<String, String> = emptyMap(),
     /** See [OAuthProviderClient.authorizationScheme]; defaults to the RFC 6750-standard `Bearer`. */
     val authorizationScheme: String = "Bearer",
+    val mcp: McpOAuthConfig? = null,
 )
 
 /**

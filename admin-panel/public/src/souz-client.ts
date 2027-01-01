@@ -517,11 +517,13 @@ function mcpServerDraft(row:HTMLElement) {
   if ([...mcpList.children].some((other) => other !== row && element<HTMLInputElement>("[data-mcp-id]", other).value.trim() === serverId))
     throw new Error("Server IDs must be unique.");
   const authProfile = element<HTMLInputElement>("[data-mcp-auth-profile]", row).value.trim();
+  const oauthProvider = liveBootstrap?.settings.mcp[row.dataset.savedId ?? ""]?.oauthProvider;
   return {serverId, server:{
     enabled:true,
     description:element<HTMLInputElement>("[data-mcp-description]", row).value.trim(),
     url:element<HTMLInputElement>("[data-mcp-url]", row).value.trim(),
     ...(authProfile && {authProfile}),
+    ...(oauthProvider && !authProfile && {oauthProvider}),
   }};
 }
 

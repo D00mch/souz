@@ -35,9 +35,12 @@ interface OAuthProviderClient {
      */
     val authorizationScheme: String
 
-    fun buildAuthorizeUrl(state: String, scopes: List<String>): String
+    /** A dedicated MCP provider requires PKCE and is unavailable to ordinary Skill calls. */
+    val mcp: McpOAuthConfig? get() = null
 
-    suspend fun exchangeCode(code: String): OAuthTokenResult
+    fun buildAuthorizeUrl(state: String, scopes: List<String>, codeChallenge: String? = null): String
+
+    suspend fun exchangeCode(code: String, codeVerifier: String? = null): OAuthTokenResult
 
     suspend fun refresh(refreshToken: String): OAuthTokenResult
 }

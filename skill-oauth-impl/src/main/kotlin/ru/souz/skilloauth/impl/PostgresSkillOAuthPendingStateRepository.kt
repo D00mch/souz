@@ -16,6 +16,7 @@ class PostgresSkillOAuthPendingStateRepository(
         activeSince: Instant,
         expiresAt: Instant,
         reuseExisting: Boolean,
+        pkceVerifierEncrypted: String?,
     ): SkillOAuthPendingState =
         dataSource.withTransaction { connection ->
             connection.prepareStatement(
@@ -63,6 +64,7 @@ class PostgresSkillOAuthPendingStateRepository(
                     }
                 }
                 if (existingPending != null &&
+                    (existingPending.pkceVerifierEncrypted != null) == (pkceVerifierEncrypted != null) &&
                     !existingPending.expiresAt.isBefore(now) &&
                     scopes.all { it in existingPending.requestedScopes }
                 ) {
@@ -93,15 +95,16 @@ class PostgresSkillOAuthPendingStateRepository(
             connection.prepareStatement(
                 """
                 insert into skill_oauth_pending_states(
-                    state, user_id, skill_id, provider, requested_scopes, generation, expires_at
+                    state, user_id, skill_id, provider, requested_scopes, generation, expires_at, pkce_verifier_encrypted
                 )
-                values (?, ?, ?, ?, ?, ?, ?)
+                values (?, ?, ?, ?, ?, ?, ?, ?)
                 on conflict (user_id, provider) do update set
                     state = excluded.state,
                     skill_id = excluded.skill_id,
                     requested_scopes = excluded.requested_scopes,
                     generation = excluded.generation,
-                    expires_at = excluded.expires_at
+                    expires_at = excluded.expires_at,
+                    pkce_verifier_encrypted = excluded.pkce_verifier_encrypted
                 returning *
                 """.trimIndent()
             ).use { statement ->
@@ -112,6 +115,7 @@ class PostgresSkillOAuthPendingStateRepository(
                 statement.setScopes(5, mergedScopes)
                 statement.setLong(6, nextGeneration)
                 statement.setInstant(7, expiresAt)
+                statement.setString(8, pkceVerifierEncrypted)
                 statement.executeQuery().use { resultSet ->
                     resultSet.next()
                     resultSet.toPendingState()
@@ -169,5 +173,6 @@ class PostgresSkillOAuthPendingStateRepository(
             requestedScopes = scopes("requested_scopes"),
             generation = getLong("generation"),
             expiresAt = instant("expires_at"),
+            pkceVerifierEncrypted = getString("pkce_verifier_encrypted"),
         )
 }

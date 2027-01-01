@@ -3,16 +3,42 @@ package ru.souz.skilloauth.impl
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.test.runTest
+import org.flywaydb.core.Flyway
 
 class PostgresSkillOAuthPendingStateRepositoryTest {
     private val now = Instant.parse("2026-01-01T00:00:00Z")
     private val activeSince = now.minusSeconds(600)
+
+    @Test
+    fun `PKCE migration preserves outstanding Skill authorizations`() = runTest {
+        val schema = newSkillOAuthTestSchema("oauth_v1")
+        skillOAuthTestDataSource(schema, migrate = false).use { source ->
+            Flyway.configure().dataSource(source).defaultSchema(schema)
+                .locations("classpath:db/migration-skill-oauth").table("flyway_schema_history_skill_oauth")
+                .target("1").load().migrate()
+            source.connection.use { connection ->
+                connection.createStatement().use { statement ->
+                    statement.executeUpdate(
+                        """
+                        insert into skill_oauth_pending_states(state, user_id, skill_id, provider, expires_at)
+                        values ('legacy', 'user', '', 'yandex', '2026-01-02T00:00:00Z')
+                        """.trimIndent(),
+                    )
+                }
+            }
+            SkillOAuthMigrations.migrate(source, schema)
+            val pending = assertNotNull(PostgresSkillOAuthPendingStateRepository(source).consume("legacy", now))
+            assertEquals("yandex", pending.provider)
+            assertNull(pending.pkceVerifierEncrypted)
+        }
+    }
 
     @Test
     fun `consume returns and deletes a pending state that has not expired`() = runTest {
@@ -208,7 +234,9 @@ class PostgresSkillOAuthPendingStateRepositoryTest {
                 now = now,
                 activeSince = activeSince,
                 expiresAt = now.plusSeconds(600),
+                pkceVerifierEncrypted = "first-ciphertext",
             )
+            assertEquals("first-ciphertext", first.pkceVerifierEncrypted)
 
             val later = now.plusSeconds(60)
             for (scopes in listOf(first.requestedScopes, listOf("login:info"))) {
@@ -221,6 +249,7 @@ class PostgresSkillOAuthPendingStateRepositoryTest {
                     now = later,
                     activeSince = activeSince,
                     expiresAt = later.plusSeconds(600),
+                    pkceVerifierEncrypted = "other-ciphertext",
                 )
 
                 // Exact and subset requests retain the original scope grant, state, generation and expiry.
@@ -278,6 +307,7 @@ class PostgresSkillOAuthPendingStateRepositoryTest {
                 now = now,
                 activeSince = activeSince,
                 expiresAt = now.plusSeconds(600),
+                pkceVerifierEncrypted = "first-ciphertext",
             )
 
             val second = repository.beginAuthorization(
@@ -290,9 +320,11 @@ class PostgresSkillOAuthPendingStateRepositoryTest {
                 activeSince = activeSince,
                 expiresAt = now.plusSeconds(600),
                 reuseExisting = false,
+                pkceVerifierEncrypted = "second-ciphertext",
             )
 
             assertEquals("state-second", second.state)
+            assertEquals("second-ciphertext", repository.consume(second.state, now)?.pkceVerifierEncrypted)
             // the old one must be superseded, not left dangling alongside the new one.
             assertNull(repository.consume(first.state, now))
         }

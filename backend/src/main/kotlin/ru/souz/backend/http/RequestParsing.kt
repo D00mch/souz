@@ -50,6 +50,7 @@ internal fun BackendV1McpServerDto.toUserMcpServer() = UserMcpServer(
     description = description,
     url = url,
     authProfile = authProfile,
+    oauthProvider = oauthProvider,
 )
 
 internal fun BackendV1OnboardingCompleteRequest.toUserSettingsOverrides(namedModels: Set<String> = emptySet()): UserSettingsOverrides =

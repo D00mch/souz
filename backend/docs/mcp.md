@@ -10,9 +10,25 @@ Trusted `GET /v1/me/settings` returns `settings.mcp`. In `PATCH /v1/me/settings`
 {"mcp":{"calendar":{"enabled":true,"description":"Calendar events","url":"https://calendar.example.com/mcp"}}}
 ```
 
-Use HTTP(S) URLs without credentials or fragments. Open endpoints omit `authProfile`. Legacy command-only entries are inert, and enabled legacy HTTP entries without a description use their ID. `enabledTools` governs compiled tools and JVM plugins independently. See [settings validation](../src/main/kotlin/ru/souz/backend/settings/service/McpSettings.kt) for ID, description, and count limits.
+Use HTTP(S) URLs without credentials or fragments. Omit both `authProfile` and `oauthProvider` for open endpoints. Authenticated entries select exactly one mode. Legacy command-only entries are inert, and enabled legacy HTTP entries without a description use their ID. `enabledTools` governs compiled tools and JVM plugins independently. See [settings validation](../src/main/kotlin/ru/souz/backend/settings/service/McpSettings.kt) for ID, description, and count limits.
 
 Set `MCP_PRIVATE_ENDPOINT_ALLOWLIST` in the backend environment to allow private destinations. It defaults to empty and accepts comma-separated full URLs. An allowlisted host accepts only the listed normalized URLs and trusts its DNS answers. See [Compose configuration](../../compose.yaml) and [destination policy](../../sharedLogic/src/main/kotlin/ru/souz/http/NetworkPolicy.kt).
+
+### Delegated OAuth
+
+The [provider catalog](../../skill-oauth-impl/src/main/resources/oauth-providers.json) binds each MCP provider to an exact HTTPS resource and fixed permissions. For [VkusVill](https://mcp.vkusvill.ru/), register the browser-reachable Souz `/oauth/callback` URI and grant `purchase_history.read offline_access`. Set `VKUSVILL_OAUTH_CLIENT_ID`, `VKUSVILL_OAUTH_CLIENT_SECRET`, `VKUSVILL_OAUTH_REDIRECT_URI` and the existing `SKILL_OAUTH_TOKEN_ENCRYPTION_KEY` (32 bytes in Base64) through the backend secret store.
+
+Use the same candidate for trusted `POST /v1/me/settings/mcp/check` and `POST /v1/me/settings/mcp/authorize`.
+
+```json
+{"serverId":"store","server":{"enabled":true,"description":"Groceries","url":"https://mcp.vkusvill.ru/mcp","oauthProvider":"vkusvill"}}
+```
+
+1. Check the candidate. A mismatched OAuth provider or endpoint returns HTTP 400. A valid binding without a grant returns `AUTHORIZATION_REQUIRED` even if anonymous discovery is available.
+2. On explicit sign-in, request `/authorize` and open the returned `authorizationUrl` in the owner's browser. The public callback consumes the state once. Keep the link and callback query private.
+3. Check again and save the complete MCP map with the entry under its server ID. Neither endpoint saves settings or invokes a tool. Background discovery never starts consent.
+
+Each grant belongs to the owner, provider, server ID and normalized endpoint. Disabling a connection stops calls. Reusing the same binding can reuse the grant. Operator-protected endpoints still require their matching profile.
 
 ### Static Bearer profiles
 
@@ -68,6 +84,8 @@ All three paging tools take a nonnegative integer `offset` (default 0) and an in
 The [MCP catalogue](../../sharedLogic/src/main/kotlin/ru/souz/mcp/McpToolCatalog.kt) publishes complete listings atomically for immediate lookup and invocation in the same execution. Failed listings leave the previous snapshot intact. Reserve `mcp.` IDs against file and client Skills, and `LoadMcpTools` against client declarations. Children receive only selected immutable tool snapshots without the loader.
 
 ## Transport and limits
+
+Resolve OAuth credentials in the dedicated Ktor client before each send, including on an existing session. Match the normalized HTTPS resource, including path and query, before resolving a token. A missing grant stops the request.
 
 Use the dedicated transport without proxies, redirects, or connection retries. Outside the operator allowlist, reject non-public literals and any DNS set containing a non-public answer. Accept only UTF-8 and identity encoding. Bound JSON and SSE bytes and nesting before SDK buffering. [Transport guards](../../sharedLogic/src/main/kotlin/ru/souz/http/RestrictedHttpClient.kt)
 

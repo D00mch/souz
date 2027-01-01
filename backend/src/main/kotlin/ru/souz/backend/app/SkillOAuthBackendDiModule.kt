@@ -49,6 +49,7 @@ class SkillOAuthBackendConfig private constructor(
                             allowedApiHosts = entry.allowedApiHosts,
                             extraAuthorizeParams = entry.extraAuthorizeParams,
                             authorizationScheme = entry.authorizationScheme,
+                            mcp = entry.mcp,
                         ),
                     )
                 }
@@ -77,6 +78,7 @@ fun skillOAuthBackendModule(config: SkillOAuthBackendConfig?): DI.Module = DI.Mo
                 pendingStateRepository = instance(),
                 crypto = instance(),
                 providers = config.providers,
+                clock = instance(),
             )
         }
         bindSingleton<SkillOAuthGateway> { instance<SkillOAuthGatewayImpl>() }

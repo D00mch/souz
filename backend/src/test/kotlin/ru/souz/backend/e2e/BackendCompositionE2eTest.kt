@@ -540,6 +540,7 @@ class BackendCompositionE2eTest {
             "/v1/onboarding/complete" to setOf("post"),
             "/v1/me/settings" to setOf("get", "patch"),
             "/v1/me/settings/mcp/check" to setOf("post"),
+            "/v1/me/settings/mcp/authorize" to setOf("post"),
             "/v1/me/model-connections" to setOf("get", "post"),
             "/v1/me/model-connections/check" to setOf("post"),
             "/v1/me/model-connections/{connectionId}" to setOf("put", "delete"),

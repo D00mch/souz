@@ -1,6 +1,8 @@
 package ru.souz.backend.http.routes
 
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.server.response.header
 import io.ktor.server.application.call
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
@@ -28,6 +30,7 @@ import ru.souz.mcp.McpConnectionCheck
 
 internal data class McpCheckRequest(val serverId: String, val server: BackendV1McpServerDto)
 internal data class McpCheckResponse(val status: McpConnectionCheck)
+internal data class McpAuthorizeResponse(val authorizationUrl: String)
 
 internal fun Route.settingsRoutes(deps: BackendHttpDependencies) {
     get(BackendHttpRoutes.SETTINGS) {
@@ -62,6 +65,28 @@ internal fun Route.settingsRoutes(deps: BackendHttpDependencies) {
         }
         responses {
             jsonResponse<McpCheckResponse>(HttpStatusCode.OK, "Connection check result.")
+            v1ErrorResponses(HttpStatusCode.BadRequest)
+        }
+    }
+
+    post(BackendHttpRoutes.MCP_AUTHORIZE) {
+        val userId = call.requireUserIdFromTrustedProxy()
+        call.requireJsonContentV1()
+        val request = call.receiveOrV1BadRequest<McpCheckRequest>()
+        val url = deps.userSettingsService.authorizeMcpServer(userId, request.serverId, request.server.toUserMcpServer())
+        call.response.header(HttpHeaders.CacheControl, "no-store")
+        call.respond(McpAuthorizeResponse(url))
+    }.describeV1(
+        operationId = "authorizeMcpConnection",
+        tag = BackendOpenApiTags.SETTINGS,
+        summary = "Start OAuth for an MCP server",
+        description = "Returns a browser sign-in link for the trusted owner and this connection without saving settings.",
+    ) {
+        requestBody {
+            jsonBody<McpCheckRequest>(description = "Enabled candidate MCP server with oauthProvider and its ID.")
+        }
+        responses {
+            jsonResponse<McpAuthorizeResponse>(HttpStatusCode.OK, "Short-lived authorization link.")
             v1ErrorResponses(HttpStatusCode.BadRequest)
         }
     }

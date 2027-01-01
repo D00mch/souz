@@ -11,15 +11,33 @@ import ru.souz.backend.settings.model.UserMcpServer
 import ru.souz.http.NetworkPolicy
 import ru.souz.mcp.McpConnection
 import ru.souz.mcp.McpConnectionRejected
+import ru.souz.mcp.McpOAuth
 import ru.souz.mcp.McpServerConfig
+import ru.souz.skilloauth.impl.SkillOAuthGatewayImpl
 
 class McpConnectionProfiles private constructor(
     private val profiles: Map<String, Profile>,
+    private val oauth: SkillOAuthGatewayImpl? = null,
     private val env: (String) -> String?,
 ) {
     private val protectedEndpoints = profiles.values.mapTo(hashSetOf()) { it.url }
 
+    internal fun withOAuth(gateway: SkillOAuthGatewayImpl?) = McpConnectionProfiles(profiles, gateway, env)
+
+    internal fun oauthGrant(owner: String, serverId: String, server: UserMcpServer): SkillOAuthGatewayImpl.McpOAuthGrant {
+        val endpoint = NetworkPolicy.normalizedEndpoint(requireNotNull(server.url))
+        if (!server.enabled || server.authProfile != null || server.oauthProvider == null || endpoint in protectedEndpoints) {
+            throw McpConnectionRejected("MCP OAuth requires an enabled connection without an operator profile.")
+        }
+        return oauth?.mcpGrant(owner, server.oauthProvider, serverId, endpoint)
+            ?: throw McpConnectionRejected("The MCP OAuth provider is unavailable or does not match this HTTPS endpoint.")
+    }
+
     internal fun connection(owner: String, serverId: String, server: UserMcpServer): McpConnection {
+        if (server.oauthProvider != null) {
+            val grant = oauthGrant(owner, serverId, server)
+            return McpConnection(oauth = McpOAuth(requireNotNull(server.url), grant::accessToken))
+        }
         val endpoint = NetworkPolicy.normalizedEndpoint(requireNotNull(server.url))
         val profileId = server.authProfile
         if (profileId == null) {
@@ -89,7 +107,7 @@ class McpConnectionProfiles private constructor(
                 }
                 profile.copy(url = endpoint)
             }
-            return McpConnectionProfiles(profiles, source::env)
+            return McpConnectionProfiles(profiles, env = source::env)
         }
 
         private fun checkConfig(condition: Boolean, message: String) {

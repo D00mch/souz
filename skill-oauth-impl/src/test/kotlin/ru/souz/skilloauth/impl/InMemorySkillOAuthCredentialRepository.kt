@@ -12,17 +12,27 @@ internal class InMemorySkillOAuthCredentialRepository : SkillOAuthCredentialRepo
     }
 
     override suspend fun upsert(credential: SkillOAuthCredential): SkillOAuthCredential? = mutex.withLock {
+        store(credential)
+    }
+
+    private fun store(credential: SkillOAuthCredential): SkillOAuthCredential? {
         val key = credential.userId to credential.provider
         val existing = credentials[key]
         val accepted = existing == null ||
             credential.generation > existing.generation ||
             (credential.generation == existing.generation && credential.revision == existing.revision)
-        if (!accepted) {
-            return@withLock null
-        }
+        if (!accepted) return null
         val stored = credential.copy(revision = (existing?.revision ?: -1) + 1)
         credentials[key] = stored
-        stored
+        return stored
+    }
+
+    override suspend fun refreshIfCurrent(
+        snapshot: SkillOAuthCredential,
+        refresh: suspend () -> SkillOAuthCredential,
+    ): SkillOAuthCredential? = mutex.withLock {
+        val current = credentials[snapshot.userId to snapshot.provider]
+        if (current == snapshot) store(refresh()) else current
     }
 
     override suspend fun delete(userId: String, provider: String): Unit = mutex.withLock {

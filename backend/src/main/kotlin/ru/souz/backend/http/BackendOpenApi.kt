@@ -246,7 +246,7 @@ internal object BackendOpenApiSchemas {
 
     fun settingsPatch(schema: JsonSchema): JsonSchema =
         schema
-            .withPropertyDescription("mcp", "Replaces the owner's MCP HTTP server map; {} clears it. At most 64 servers. IDs match [A-Za-z0-9][A-Za-z0-9_-]{0,63}; descriptions contain 1–240 characters. HTTP(S) URLs cannot contain credentials or fragments. Remote Streamable HTTP supports open connections and optional operator-managed Bearer profiles referenced by authProfile.")
+            .withPropertyDescription("mcp", "Replaces the owner's MCP HTTP server map. {} clears it. At most 64 servers. IDs match [A-Za-z0-9][A-Za-z0-9_-]{0,63}. Descriptions contain 1–240 characters. HTTP(S) URLs cannot contain credentials or fragments. For HTTPS use either authProfile for an operator-managed Bearer token or oauthProvider for delegated access to the configured endpoint. Omit both for open connections.")
             .withModelAliases("defaultModel")
             .withPropertyDescription("temperature", "Must be a finite JSON number.")
             .withNonBlankString("locale", "A recognized BCP 47 language tag.")

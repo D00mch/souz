@@ -38,7 +38,7 @@ internal fun newSkillOAuthTestSchema(prefix: String): String {
     return "${safePrefix}_$suffix"
 }
 
-internal fun skillOAuthTestDataSource(schema: String): HikariDataSource {
+internal fun skillOAuthTestDataSource(schema: String, migrate: Boolean = true): HikariDataSource {
     assumeTrue(
         runCatching { DockerClientFactory.instance().isDockerAvailable() }.getOrDefault(false),
         "Docker is required for Postgres Testcontainers tests.",
@@ -64,6 +64,6 @@ internal fun skillOAuthTestDataSource(schema: String): HikariDataSource {
         addDataSourceProperty("currentSchema", schema)
     }
     return HikariDataSource(hikariConfig).also { dataSource ->
-        SkillOAuthMigrations.migrate(dataSource, schema)
+        if (migrate) SkillOAuthMigrations.migrate(dataSource, schema)
     }
 }
