@@ -1,9 +1,6 @@
 package ru.souz.backend.e2e
 
 import io.ktor.client.request.get
-import io.ktor.client.request.patch
-import io.ktor.client.request.post
-import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import java.nio.file.Path
@@ -45,10 +42,8 @@ class BackendMcpE2eTest {
         backendE2eTest("e2e_mcp_check", providerClients = mcp.providerClients, configureApp = { it.copy(mcpProfiles = profiles()) }) {
             val saved = TARGETS.first()
             assertEquals(HttpStatusCode.OK, saveMcp(mapOf(saved.id to saved.settings)).status)
-            suspend fun check(target: Target, owner: String = OWNER): HttpResponse = client.post(BackendHttpRoutes.MCP_CHECK) {
-                trusted(owner)
-                jsonBody(json.writeValueAsString(mapOf("serverId" to target.id, "server" to target.settings)))
-            }
+            suspend fun check(target: Target, owner: String = OWNER) =
+                mcpCandidate(BackendHttpRoutes.MCP_CHECK, target.id, target.settings, owner)
             val results = linkedMapOf(
                 saved to "AVAILABLE",
                 Target("protected") to "AUTHORIZATION_REQUIRED",
@@ -273,14 +268,6 @@ class BackendMcpE2eTest {
         (TOKENS.values + HOME_ACCOUNT).forEach { assertFalse(text.contains(it)) }
     }
 
-    private suspend fun BackendE2eScope.saveMcp(
-        servers: Map<String, Map<String, String>>,
-        owner: String = OWNER,
-    ): HttpResponse = client.patch(BackendHttpRoutes.SETTINGS) {
-        trusted(owner)
-        jsonBody(json.writeValueAsString(mapOf("mcp" to servers)))
-    }
-
     private data class Target(val id: String, val profile: String? = null, val token: String? = null) {
         val skillId = McpToolCatalog.toolId(id, "get_homes")
         val settings = buildMap {
@@ -291,7 +278,7 @@ class BackendMcpE2eTest {
     }
 
     private companion object {
-        const val OWNER = "dce56be5-d2fb-4dcf-b4f3-a96b265ae9e3"
+        const val OWNER = MCP_TEST_OWNER
         const val ORIGIN = "https://mcp.example.test"
         const val HOME_ACCOUNT = "fixture-home-account"
         const val HOME_TOKEN_ENV = "FIXTURE_HOME_TOKEN"

@@ -1,7 +1,9 @@
 package ru.souz.http
 
 import io.ktor.client.HttpClient
+import io.ktor.client.HttpClientConfig
 import io.ktor.client.engine.okhttp.OkHttp
+import io.ktor.client.engine.okhttp.OkHttpConfig
 import java.io.IOException
 import java.net.Proxy
 import java.util.concurrent.TimeUnit
@@ -11,8 +13,12 @@ import okhttp3.Interceptor
 import okhttp3.Protocol
 
 /** Each trust domain owns its own pool, DNS policy and exact endpoint exceptions. */
-internal fun restrictedHttpClient(policy: NetworkPolicy): HttpClient = HttpClient(OkHttp) {
+internal fun restrictedHttpClient(
+    policy: NetworkPolicy,
+    configure: HttpClientConfig<OkHttpConfig>.() -> Unit = {},
+): HttpClient = HttpClient(OkHttp) {
     httpClientDefaults()
+    configure()
     followRedirects = false
     engine {
         config {

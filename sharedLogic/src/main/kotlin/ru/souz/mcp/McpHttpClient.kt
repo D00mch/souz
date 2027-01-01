@@ -11,4 +11,4 @@ fun mcpNetworkPolicy(): NetworkPolicy = NetworkPolicy(
 )
 
 fun createMcpHttpClient(policy: NetworkPolicy = mcpNetworkPolicy()): HttpClient =
-    restrictedHttpClient(policy)
+    restrictedHttpClient(policy) { install(McpOAuthPlugin) }

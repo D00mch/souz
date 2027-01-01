@@ -38,11 +38,23 @@ class UserSettingsService(
         userSettingsRepository.personality(userId),
     )
 
+    internal suspend fun authorizeMcpServer(userId: String, serverId: String, server: UserMcpServer): String {
+        val normalized = validatedMcpServer(serverId, server)
+        val grant = try {
+            mcpProfiles.oauthGrant(userId, serverId, normalized)
+        } catch (rejected: McpConnectionRejected) {
+            throw invalidV1Request(rejected.message)
+        }
+        return grant.authorizationUrl()
+    }
+
     internal suspend fun checkMcpServer(userId: String, serverId: String, server: UserMcpServer): McpConnectionCheck {
         val normalized = validatedMcpServer(serverId, server)
+        if (!normalized.enabled) return McpConnectionCheck.UNAVAILABLE
         val connection = try {
             mcpProfiles.connection(userId, serverId, normalized)
-        } catch (_: McpConnectionRejected) {
+        } catch (rejected: McpConnectionRejected) {
+            if (normalized.oauthProvider != null) throw invalidV1Request(rejected.message)
             return McpConnectionCheck.AUTHORIZATION_REQUIRED
         }
         return McpHttpSession.check(mcpHttpClient, requireNotNull(normalized.url), connection)

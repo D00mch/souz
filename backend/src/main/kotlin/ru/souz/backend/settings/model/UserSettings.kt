@@ -22,6 +22,8 @@ data class UserMcpServer(
     val description: String = "",
     @get:JsonInclude(JsonInclude.Include.NON_NULL)
     val authProfile: String? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val oauthProvider: String? = null,
 )
 
 data class UserSettings(

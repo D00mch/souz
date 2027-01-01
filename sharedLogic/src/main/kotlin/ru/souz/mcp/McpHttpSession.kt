@@ -2,19 +2,28 @@ package ru.souz.mcp
 
 import com.fasterxml.jackson.databind.JsonNode
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.HttpTimeoutCapability
 import io.ktor.client.plugins.ResponseException
+import io.ktor.client.plugins.api.SendingRequest
+import io.ktor.client.plugins.api.createClientPlugin
+import io.ktor.client.plugins.plugin
 import io.ktor.client.plugins.timeout
 import io.ktor.client.request.bearerAuth
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
+import io.ktor.util.AttributeKey
 import io.modelcontextprotocol.kotlin.sdk.client.Client
 import io.modelcontextprotocol.kotlin.sdk.client.StreamableHttpClientTransport
 import io.modelcontextprotocol.kotlin.sdk.client.StreamableHttpError
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
 import io.modelcontextprotocol.kotlin.sdk.types.Implementation
+import io.modelcontextprotocol.kotlin.sdk.types.InitializeResult
+import io.modelcontextprotocol.kotlin.sdk.types.JSONRPCResponse
+import io.modelcontextprotocol.kotlin.sdk.types.LATEST_PROTOCOL_VERSION
 import io.modelcontextprotocol.kotlin.sdk.types.ListToolsRequest
 import io.modelcontextprotocol.kotlin.sdk.types.McpJson
 import io.modelcontextprotocol.kotlin.sdk.types.PaginatedRequestParams
+import io.modelcontextprotocol.kotlin.sdk.types.SUPPORTED_PROTOCOL_VERSIONS
 import io.modelcontextprotocol.kotlin.sdk.types.ToolSchema
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CancellationException
@@ -43,6 +52,26 @@ class McpTimeoutException : Exception("MCP request timed out; the remote outcome
 
 enum class McpConnectionCheck {
     AVAILABLE, AUTHORIZATION_REQUIRED, ACCESS_DENIED, UNAVAILABLE,
+}
+
+private val oauthBinding = AttributeKey<McpOAuth>("McpOAuthBinding")
+private val bearerSyntax = Regex("[A-Za-z0-9._~+/-]+=*")
+
+/** The SDK's request builder is synchronous. Resolve the credential in Ktor for each actual send. */
+val McpOAuthPlugin = createClientPlugin("McpOAuth") {
+    on(SendingRequest) { request, _ ->
+        val oauth = request.attributes.getOrNull(oauthBinding) ?: return@on
+        require(NetworkPolicy.normalizedEndpoint(request.url.buildString()) == oauth.endpoint) {
+            "MCP authorization destination does not match the grant."
+        }
+        val deadline = requireNotNull(request.getCapabilityOrNull(HttpTimeoutCapability)?.requestTimeoutMillis)
+        val token = bounded(deadline) {
+            // The short session cleanup deadline must not interrupt refresh token rotation.
+            oauth.token(request.method != HttpMethod.Delete)?.takeIf(bearerSyntax::matches)
+                ?: throw McpConnectionRejected("MCP authorization is required.")
+        }
+        request.bearerAuth(token)
+    }
 }
 
 /** One execution's MCP session. The host owns the borrowed HTTP client. */
@@ -138,13 +167,14 @@ class McpHttpSession private constructor(
         private val logger = LoggerFactory.getLogger(McpHttpSession::class.java)
 
         suspend fun check(httpClient: HttpClient, url: String, connection: McpConnection): McpConnectionCheck = try {
-            connect(httpClient, url, timeoutMillis = 5_000, bearerToken = connection.bearerToken).close()
+            connect(httpClient, url, timeoutMillis = 5_000, connection = connection).close()
             McpConnectionCheck.AVAILABLE
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
             val statusCode = generateSequence<Throwable>(failure) { it.cause }.firstNotNullOfOrNull {
                 when (it) {
+                    is McpConnectionRejected -> HttpStatusCode.Unauthorized.value
                     is StreamableHttpError -> it.code
                     is ResponseException -> it.response.status.value
                     else -> null
@@ -161,27 +191,32 @@ class McpHttpSession private constructor(
             httpClient: HttpClient,
             url: String,
             timeoutMillis: Long = McpLimits.REQUEST_TIMEOUT_MS,
-            bearerToken: String? = null,
+            connection: McpConnection = McpConnection(),
         ): McpHttpSession {
             require(timeoutMillis > 0) { "MCP request timeout must be positive." }
-            val authenticatedEndpoint = bearerToken?.let {
-                NetworkPolicy.normalizedEndpoint(url).also { endpoint ->
-                    require(endpoint.startsWith("https://")) { "Authenticated MCP requests require HTTPS." }
-                }
+            val bearerToken = connection.bearerToken
+            val oauth = connection.oauth
+            val endpoint = if (oauth == null && bearerToken == null) url else NetworkPolicy.normalizedEndpoint(url).also {
+                require(it.startsWith("https://")) { "Authenticated MCP requests require HTTPS." }
+            }
+            if (oauth != null) {
+                require(endpoint == oauth.endpoint) { "MCP endpoint does not match the grant." }
+                httpClient.plugin(McpOAuthPlugin)
             }
             val deadline = timeoutMillis.coerceAtMost(McpLimits.REQUEST_TIMEOUT_MS)
             val client = Client(Implementation(name = "souz", version = "1.0"))
             val transport = StreamableHttpClientTransport(
                 httpClient,
-                authenticatedEndpoint ?: url,
+                endpoint,
                 maxInlineSseEventSize = MAX_RESPONSE_BYTES.toInt(),
                 requestBuilder = {
                     if (bearerToken != null) {
-                        require(NetworkPolicy.normalizedEndpoint(this.url.buildString()) == authenticatedEndpoint) {
+                        require(NetworkPolicy.normalizedEndpoint(this.url.buildString()) == endpoint) {
                             "MCP authorization destination does not match the session."
                         }
                         bearerAuth(bearerToken)
                     }
+                    if (oauth != null) attributes.put(oauthBinding, oauth)
                     val control = method == HttpMethod.Delete ||
                         headers["Mcp-Method"]?.startsWith("notifications/") == true
                     val requestDeadline = if (control) minOf(deadline, McpLimits.CONTROL_TIMEOUT_MS) else deadline
@@ -192,6 +227,15 @@ class McpHttpSession private constructor(
                     }
                 },
             )
+            // Some servers require the HTTP header even on the initial SDK handshake.
+            transport.protocolVersion = LATEST_PROTOCOL_VERSION
+            // The SDK validates the negotiated version but does not propagate it to HTTP.
+            transport.onMessage { message ->
+                val result = (message as? JSONRPCResponse)?.result
+                if (result is InitializeResult && result.protocolVersion in SUPPORTED_PROTOCOL_VERSIONS) {
+                    transport.protocolVersion = result.protocolVersion
+                }
+            }
             val session = McpHttpSession(client, transport, deadline)
             var connected = false
             try {

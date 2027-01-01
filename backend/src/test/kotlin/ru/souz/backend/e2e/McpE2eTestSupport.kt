@@ -6,6 +6,7 @@ import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.toByteArray
 import io.ktor.client.request.get
+import io.ktor.client.request.patch
 import io.ktor.client.request.post
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
@@ -18,6 +19,23 @@ import ru.souz.backend.http.BackendHttpRoutes
 import ru.souz.llms.http.ProviderHttpClients
 import ru.souz.llms.http.providerHttpClientDefaults
 import ru.souz.llms.restJsonMapper
+import ru.souz.mcp.McpOAuthPlugin
+
+internal const val MCP_TEST_OWNER = "dce56be5-d2fb-4dcf-b4f3-a96b265ae9e3"
+
+internal suspend fun BackendE2eScope.mcpCandidate(
+    path: String, id: String, server: Map<String, Any>, owner: String = MCP_TEST_OWNER,
+) = client.post(path) {
+    trusted(owner)
+    jsonBody(json.writeValueAsString(mapOf("serverId" to id, "server" to server)))
+}
+
+internal suspend fun BackendE2eScope.saveMcp(
+    servers: Map<String, Map<String, String>>, owner: String = MCP_TEST_OWNER,
+) = client.patch(BackendHttpRoutes.SETTINGS) {
+    trusted(owner)
+    jsonBody(json.writeValueAsString(mapOf("mcp" to servers)))
+}
 
 internal class McpE2eServer(
     listResult: String,
@@ -48,7 +66,10 @@ internal class McpE2eServer(
             """{"jsonrpc":"2.0","id":${rpc?.get("id")},"result":$result}""",
             headers = headersOf("Content-Type" to listOf("application/json"), "Mcp-Session-Id" to listOf(path)),
         )
-    }) { providerHttpClientDefaults() }
+    }) {
+        providerHttpClientDefaults()
+        install(McpOAuthPlugin)
+    }
 
     private val otherHttp = HttpClient(MockEngine { error("MCP requests must use their dedicated transport") })
     val providerClients = ProviderHttpClients(otherHttp, otherHttp, mcp = mcpHttp)

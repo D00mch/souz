@@ -12,6 +12,7 @@ import io.ktor.http.parseQueryString
 import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.writeFully
+import java.security.MessageDigest
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
@@ -24,6 +25,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.test.runTest
 import ru.souz.skilloauth.ApiCallReconnectRequired
@@ -35,18 +37,103 @@ import ru.souz.skilloauth.SkillOAuthValidationException
 
 class SkillOAuthFlowTest {
     private val crypto = SkillOAuthTokenCrypto(Base64.getEncoder().encodeToString(ByteArray(32)))
-    private val config = AuthorizationCodeOAuthConfig(
-        name = "test-provider",
-        authorizeEndpoint = "https://provider.example/authorize",
-        tokenEndpoint = "https://provider.example/token",
-        clientId = "client + &",
-        clientSecret = "secret + &",
-        redirectUri = "https://backend.example/oauth/callback",
-        allowedApiHosts = setOf("api.provider.example"),
-        extraAuthorizeParams = mapOf("access_type" to "offline"),
-        authorizationScheme = "OAuth",
-    )
+    private val config = testOAuthConfig(mapOf("access_type" to "offline"))
     private val request = ApiCallRequest("GET", "https://api.provider.example/resource")
+    private val mcpProvider = testOAuthConfig(mcp = OAuthProviderCatalog.entries.single { it.name == "vkusvill" }.mcp)
+
+    @Test
+    fun `MCP links reuse encrypted PKCE per connection and reject replay and Skill access`() = runTest {
+        val clock = MutableClock()
+        val name = mcpProvider.name
+        val endpoint = mcpProvider.mcp!!.endpoint
+        skillOAuthTestDataSource(newSkillOAuthTestSchema("oauth_mcp_only")).use { source ->
+            val pending = PostgresSkillOAuthPendingStateRepository(source)
+            val now = clock.instant()
+            pending.beginAuthorization("legacy", "user", "", name, emptyList(), now, now, now.plusSeconds(60))
+            val engine = MockEngine { respond("""{"access_token":"access","refresh_token":"refresh","expires_in":120}""") }
+            HttpClient(engine).use { http ->
+                val gateway = gateway(PostgresSkillOAuthCredentialRepository(source), pending, http, clock, mcpProvider)
+                assertEquals(CallbackResult.InvalidOrExpiredState, gateway.handleCallback("code", "legacy"))
+                val first = gateway.mcpGrant("user", name, "one", endpoint)!!
+                val other = gateway.mcpGrant("user", name, "two", endpoint)!!
+                val link = first.authorizationUrl()
+                val query = Url(link).parameters
+                val state = query["state"]!!
+                val denied = Url(other.authorizationUrl()).parameters
+                assertNotEquals(query["code_challenge"], denied["code_challenge"])
+                assertEquals(CallbackResult.Denied, gateway.handleCallback(null, denied["state"]!!))
+                assertEquals(CallbackResult.InvalidOrExpiredState, gateway.handleCallback("code", denied["state"]!!))
+                assertEquals(link, first.authorizationUrl())
+                assertEquals("S256", query["code_challenge_method"])
+                assertNull(query["code_verifier"])
+                assertEquals(setOf("purchase_history.read", "offline_access"), query["scope"]!!.split(" ").toSet())
+                val verifier = source.withConnection { connection ->
+                    val sql = "select pkce_verifier_encrypted from skill_oauth_pending_states where state = ?"
+                    connection.prepareStatement(sql).use {
+                        it.setString(1, state)
+                        it.executeQuery().use { rows ->
+                            check(rows.next())
+                            crypto.decrypt(rows.getString(1))
+                        }
+                    }
+                }
+                assertFalse(link.contains(verifier))
+                val digest = MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII))
+                assertEquals(Base64.getUrlEncoder().withoutPadding().encodeToString(digest), query["code_challenge"])
+                assertEquals(CallbackResult.Connected(name), gateway.handleCallback("code", state))
+                for (provider in listOf(name, "mcp:$name:one:$endpoint")) {
+                    assertFailsWith<SkillOAuthValidationException> { gateway.ensureAuthorized("user", provider, emptySet()) }
+                    assertFailsWith<SkillOAuthValidationException> { gateway.call("user", provider, emptySet(), request) }
+                }
+                val expired = Url(other.authorizationUrl()).parameters["state"]!!
+                clock.now = now.plusSeconds(601)
+                assertEquals(CallbackResult.InvalidOrExpiredState, gateway.handleCallback("code", expired))
+                val form = (engine.requestHistory.single().body as OutgoingContent.ByteArrayContent).bytes()
+                assertEquals(verifier, parseQueryString(form.decodeToString())["code_verifier"])
+            }
+        }
+    }
+
+    @Test
+    fun `MCP refresh keeps transient failures retryable and stops using revoked or reduced grants`() = runTest {
+        val clock = MutableClock()
+        val responses = ArrayDeque(listOf(
+            """{"access_token":"only-access","expires_in":120}""" to HttpStatusCode.OK,
+            """{"access_token":"access","refresh_token":"refresh","scope":"offline_access","expires_in":120}""" to HttpStatusCode.OK,
+            """{"access_token":"first","refresh_token":"r1","expires_in":120}""" to HttpStatusCode.OK,
+            """{"error":"server_error"}""" to HttpStatusCode.ServiceUnavailable,
+            """{"error":"invalid_grant"}""" to HttpStatusCode.BadRequest,
+            """{"access_token":"second","refresh_token":"r2","expires_in":120}""" to HttpStatusCode.OK,
+            """{"access_token":"reduced","refresh_token":"r3","scope":"offline_access","expires_in":120}""" to HttpStatusCode.OK,
+        ))
+        val engine = MockEngine { request ->
+            val form = parseQueryString((request.body as OutgoingContent.ByteArrayContent).bytes().decodeToString())
+            assertEquals(form["grant_type"] == "authorization_code", "code_verifier" in form)
+            assertNull(form["code_challenge"])
+            val (body, status) = responses.removeFirst()
+            respond(body, status)
+        }
+        skillOAuthTestDataSource(newSkillOAuthTestSchema("oauth_mcp_refresh")).use { source ->
+            HttpClient(engine).use { http ->
+                val credentials = PostgresSkillOAuthCredentialRepository(source)
+                val gateway = gateway(credentials, PostgresSkillOAuthPendingStateRepository(source), http, clock, mcpProvider)
+                val grant = gateway.mcpGrant("user", mcpProvider.name, "one", mcpProvider.mcp!!.endpoint)!!
+                suspend fun connect() = gateway.handleCallback("code", Url(grant.authorizationUrl()).parameters["state"]!!)
+                repeat(2) {
+                    assertIs<CallbackResult.ExchangeFailed>(connect())
+                    assertNull(grant.accessToken())
+                }
+                assertIs<CallbackResult.Connected>(connect())
+                clock.now = clock.now.plusSeconds(60)
+                assertFailsWith<SkillOAuthException> { grant.accessToken() }
+                repeat(2) { assertNull(grant.accessToken()) }
+                assertIs<CallbackResult.Connected>(connect())
+                clock.now = clock.now.plusSeconds(120)
+                repeat(2) { assertNull(grant.accessToken()) }
+                assertTrue(responses.isEmpty())
+            }
+        }
+    }
 
     @Test
     fun `optional response limit counts bytes and closes oversized unfinished streams`() = runTest {
@@ -187,7 +274,7 @@ class SkillOAuthFlowTest {
                         expiresAt = clock.instant(), generation = 1, createdAt = clock.instant(), updatedAt = clock.instant(),
                     ))!!
                     val gateway = gateway(credentials, PostgresSkillOAuthPendingStateRepository(dataSource), httpClient, clock)
-                    val message = "OAuth refresh for '${config.name}' failed ($error): OAuth token request failed: $error provider failure."
+                    val message = "OAuth refresh for '${config.name}' failed ($error): OAuth token request failed: $error."
                     if (error == "invalid_grant") {
                         val outcome = assertIs<ApiCallReconnectRequired>(gateway.call("user", config.name, setOf("read"), request))
                         assertEquals("$message Open this link to reconnect, then retry: ${outcome.authorizationUrl}", outcome.message)
@@ -199,6 +286,7 @@ class SkillOAuthFlowTest {
                             gateway.call("user", config.name, setOf("read"), request)
                         }
                         assertEquals(message, failure.message)
+                        assertFalse(failure is ReconnectRequiredException)
                         assertFalse(failure is SkillOAuthValidationException)
                         assertEquals(original, credentials.find("user", config.name))
                         assertEquals(AuthorizationState.Connected, gateway.ensureAuthorized("user", config.name, setOf("read"), false))
@@ -211,8 +299,8 @@ class SkillOAuthFlowTest {
     @Test
     fun `failed code exchange consumes the link without storing credentials`() = runTest {
         for ((body, reason) in listOf(
-            """{"error":"invalid_grant","error_description":"bad code"}""" to "OAuth token request failed: invalid_grant bad code",
-            "{}" to "OAuth token request failed: unknown_error ",
+            """{"error":"invalid_grant","error_description":"bad code"}""" to "OAuth token request failed: invalid_grant",
+            "{}" to "OAuth token request failed: unknown_error",
         )) {
             skillOAuthTestDataSource(newSkillOAuthTestSchema("oauth_failed_exchange")).use { dataSource ->
                 HttpClient(MockEngine { respond(body, HttpStatusCode.BadRequest) }).use { httpClient ->
@@ -234,8 +322,9 @@ class SkillOAuthFlowTest {
         pending: SkillOAuthPendingStateRepository,
         httpClient: HttpClient,
         clock: Clock,
+        provider: AuthorizationCodeOAuthConfig = config,
     ) = SkillOAuthGatewayImpl(credentials, pending, crypto,
-        mapOf(config.name to AuthorizationCodeOAuthClient(config, httpClient)), httpClient, clock)
+        mapOf(provider.name to AuthorizationCodeOAuthClient(provider, httpClient)), httpClient, clock)
 
     private class MutableClock(var now: Instant = Instant.parse("2026-01-01T00:00:00Z")) : Clock() {
         override fun instant(): Instant = now

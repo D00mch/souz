@@ -40,6 +40,9 @@ import io.ktor.websocket.close
 import io.ktor.websocket.readText
 import java.sql.Connection
 import java.time.Clock
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
 import java.util.UUID
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -73,6 +76,7 @@ import ru.souz.jobs.impl.PostgresJobService
 import ru.souz.backend.storage.postgres.PostgresHistoryMemoryRepository
 import ru.souz.backend.agent.runtime.BackendConversationTurnRunner
 import ru.souz.backend.app.BackendAppConfig
+import ru.souz.backend.app.BackendDiTags
 import ru.souz.backend.app.BackendLlmLimits
 import ru.souz.backend.app.BackendApplicationScope
 import ru.souz.backend.app.BackendRuntimeResources
@@ -97,10 +101,19 @@ import ru.souz.llms.LLMChatAPI
 import ru.souz.llms.LlmProvider
 import ru.souz.llms.LLMModel
 import ru.souz.memory.ConversationMemoryRuntime
+import ru.souz.skilloauth.impl.OAuthProviderClient
+import ru.souz.skilloauth.impl.SkillOAuthGatewayImpl
 import kotlin.time.Duration.Companion.milliseconds
 
 internal const val E2E_PROXY_TOKEN = "proxy-secret"
 internal const val E2E_POLICY_PROMPT = "Follow the E2E operator policy."
+
+internal class ShiftedClock : Clock() {
+    @Volatile var shift: java.time.Duration = java.time.Duration.ZERO
+    override fun instant(): Instant = Instant.now().plus(shift)
+    override fun getZone(): ZoneId = ZoneOffset.UTC
+    override fun withZone(zone: ZoneId): Clock = this
+}
 internal val E2E_MODEL: LLMModel = LLMModel.QwenMax
 
 internal fun historyFrame(chatId: String, requestId: String, role: String, text: String): String =
@@ -159,6 +172,7 @@ internal fun backendE2eTest(
     llmLimits: BackendLlmLimits = BackendLlmLimits(),
     sandboxFactory: ((SettingsProvider) -> RuntimeSandboxFactory)? = null,
     skillOAuth: Boolean = false,
+    oauthProvider: OAuthProviderClient? = null,
     attachments: AttachmentStorageConfig? = null,
     complexityClassifier: TaskComplexityClassifier? = null,
     skillClassifier: SkillClassifier = SkillClassifier { _, _ -> emptySet() },
@@ -169,6 +183,7 @@ internal fun backendE2eTest(
         schema = schema,
         featureFlags = featureFlags,
         skillOAuth = skillOAuth,
+        oauthProvider = oauthProvider,
         llm = llm,
         turnRunnerOverride = turnRunnerOverride,
         startBackgroundServices = startBackgroundServices,
@@ -372,6 +387,7 @@ internal class BackendE2eBackend(
     private val schema: String,
     private val featureFlags: BackendFeatureFlags,
     private val skillOAuth: Boolean = false,
+    private val oauthProvider: OAuthProviderClient? = null,
     llm: E2eLlmApi,
     turnRunnerOverride: BackendConversationTurnRunner?,
     startBackgroundServices: Boolean,
@@ -422,6 +438,11 @@ internal class BackendE2eBackend(
         )
         bindSingleton<SkillClassifier>(overrides = true) { skillClassifier }
         bindSingleton<Clock>(overrides = true) { clock }
+        if (oauthProvider != null) {
+            bindSingleton<SkillOAuthGatewayImpl>(tag = BackendDiTags.HOST_OAUTH, overrides = true) {
+                SkillOAuthGatewayImpl(instance(), instance(), instance(), mapOf(oauthProvider.name to oauthProvider), clock = clock)
+            }
+        }
         bindSingleton<PostgresJobService>(overrides = true) {
             PostgresJobService(instance<HikariDataSource>(), pollIntervalMillis = 50)
                 .also { it.bindMetrics(instance<BackendMetrics>().registry) }
@@ -535,6 +556,7 @@ internal class BackendE2eBackend(
             schema = schema,
             featureFlags = featureFlags,
             skillOAuth = skillOAuth,
+            oauthProvider = oauthProvider,
             llm = llm,
             turnRunnerOverride = null,
             startBackgroundServices = false,

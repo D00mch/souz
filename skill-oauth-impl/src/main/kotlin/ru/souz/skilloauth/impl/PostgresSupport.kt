@@ -11,23 +11,23 @@ import javax.sql.DataSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal suspend fun <T> DataSource.withConnection(block: (Connection) -> T): T =
+internal suspend fun <T> DataSource.withConnection(block: suspend (Connection) -> T): T =
     withContext(Dispatchers.IO) {
-        connection.use(block)
+        connection.use { block(it) }
     }
 
-internal suspend fun <T> DataSource.withTransaction(block: (Connection) -> T): T =
+internal suspend fun <T> DataSource.withTransaction(block: suspend (Connection) -> T): T =
     withConnection { connection ->
         val previousAutoCommit = connection.autoCommit
         connection.autoCommit = false
+        var committed = false
         try {
             val result = block(connection)
             connection.commit()
+            committed = true
             result
-        } catch (t: Throwable) {
-            runCatching { connection.rollback() }
-            throw t
         } finally {
+            if (!committed) connection.rollback()
             connection.autoCommit = previousAutoCommit
         }
     }

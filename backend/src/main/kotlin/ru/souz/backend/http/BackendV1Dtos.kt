@@ -63,6 +63,8 @@ data class BackendV1McpServerDto(
     val url: String? = null,
     @get:JsonInclude(JsonInclude.Include.NON_NULL)
     val authProfile: String? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val oauthProvider: String? = null,
 )
 
 internal data class BackendV1OnboardingCompleteRequest(
@@ -267,7 +269,9 @@ internal fun ResolvedUserSettings.toDto(): BackendV1SettingsDto = with(effective
         interfaceLanguage = interfaceLanguage,
         requestTimeoutMillis = requestTimeoutMillis,
         useFewShotExamples = useFewShotExamples,
-        mcp = mcp.mapValues { (_, server) -> BackendV1McpServerDto(server.enabled, server.description, server.url, server.authProfile) },
+        mcp = mcp.mapValues { (_, server) ->
+            BackendV1McpServerDto(server.enabled, server.description, server.url, server.authProfile, server.oauthProvider)
+        },
     )
 }
 

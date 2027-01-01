@@ -51,7 +51,10 @@ internal class McpTestServer(
         }
         respond(response.toString(), headers = headersOf("Content-Type" to listOf("application/json"),
             "Mcp-Session-Id" to listOf("fixture")))
-    }) { providerHttpClientDefaults() }
+    }) {
+        providerHttpClientDefaults()
+        install(McpOAuthPlugin)
+    }
 
     suspend fun recorded(method: String? = null): List<JsonNode> = mutex.withLock {
         requests.filter { method == null || it.path("method").asText() == method }

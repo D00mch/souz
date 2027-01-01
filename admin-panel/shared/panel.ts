@@ -4,6 +4,7 @@ export const tester = z.object({id:z.string(), label:z.string()});
 export type Tester = z.infer<typeof tester>;
 const mcpServer = z.object({
   enabled:z.boolean(), description:z.string(), url:z.string().nullish(), authProfile:z.string().nullish(),
+  oauthProvider:z.string().nullish(),
 });
 export const options = z.object({locale:z.string(), timeZone:z.string()});
 export const settings = options.extend({

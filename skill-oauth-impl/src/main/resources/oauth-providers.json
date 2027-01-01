@@ -1,5 +1,15 @@
 [
   {
+    "name": "vkusvill",
+    "authorizeEndpoint": "https://oauth.vkusvill.ru/oauth2/auth",
+    "tokenEndpoint": "https://oauth.vkusvill.ru/oauth2/token",
+    "allowedApiHosts": [],
+    "mcp": {
+      "endpoint": "https://mcp.vkusvill.ru/mcp",
+      "scopes": ["purchase_history.read", "offline_access"]
+    }
+  },
+  {
     "name": "yandex",
     "authorizeEndpoint": "https://oauth.yandex.ru/authorize",
     "tokenEndpoint": "https://oauth.yandex.ru/token",

@@ -24,6 +24,28 @@ import kotlin.test.assertTrue
 @Timeout(15)
 class McpToolCatalogTest {
     @Test
+    fun `a cached session never calls anonymously or replays failures`() = runBlocking {
+        var token: String? = "initial"
+        val server = McpTestServer { rpc ->
+            if (rpc.path("method").asText() != "tools/list") error("Ambiguous failure")
+            mcpTools(1)
+        }
+        val connection = McpConnection(oauth = McpOAuth(MCP_TEST_URL) { token })
+        server.withCatalog("orders", connectionFor = { connection }) { catalog ->
+            val id = catalog.load("orders").single().skillId
+            val tool = catalog.catalog.toolsByCategory.values.first { id in it }.getValue(id)
+            token = null
+            assertEquals("mcp_auth_unavailable", tool.callJson().at("/error/code").asText())
+            assertTrue(server.recorded("tools/call").isEmpty())
+            token = "rotated"
+            val failure = tool.callJson()
+            assertEquals("mcp_request_failed", failure.at("/error/code").asText())
+            assertFalse(failure.toString().contains("rotated"))
+            assertEquals(1, server.recorded("tools/call").size)
+        }
+    }
+
+    @Test
     fun `loaded tools share discovery schemas and remain scoped to their owner and execution`() = runBlocking {
         val schema = restJsonMapper.readTree("""{"type":"object","properties":{"value":{"anyOf":[{"type":"integer"},{"type":"null"}]},"options":{"type":"object","additionalProperties":false}},"required":["value"],"${'$'}defs":{"value":{"type":"integer"}}}""")
         val server = McpTestServer { request ->

@@ -16,6 +16,7 @@ import io.ktor.http.content.TextContent
 import io.ktor.http.charset
 import io.ktor.utils.io.readAvailable
 import java.io.ByteArrayOutputStream
+import java.security.MessageDigest
 import java.security.SecureRandom
 import java.time.Clock
 import java.util.Base64
@@ -43,6 +44,39 @@ class SkillOAuthGatewayImpl(
 
     override fun close() {
         runCatching { httpClient.close() }
+    }
+
+    /** Host-only binding. Looking it up neither starts consent nor reads credentials. */
+    fun mcpGrant(userId: String, provider: String, serverId: String, endpoint: String): McpOAuthGrant? {
+        val client = providers[provider] ?: return null
+        val resource = client.mcp ?: return null
+        if (endpoint != resource.endpoint || !endpoint.startsWith("https://") ||
+            serverId.isBlank() || ':' in serverId || ':' in provider
+        ) return null
+        return McpOAuthGrant(userId, "mcp:$provider:$serverId:$endpoint", client, resource.scopes)
+    }
+
+    inner class McpOAuthGrant internal constructor(
+        private val userId: String,
+        private val key: String,
+        private val client: OAuthProviderClient,
+        private val scopes: Set<String>,
+    ) {
+        suspend fun authorizationUrl(): String = startAuthorization(userId, key, client, scopes)
+
+        suspend fun accessToken(allowRefresh: Boolean = true): String? {
+            val credential = credentialRepository.find(userId, key) ?: return null
+            if (credential.refreshTokenEncrypted == null || !credential.grantedScopes.containsAll(scopes)) return null
+            if (!allowRefresh) {
+                if (credential.expiresAt?.isAfter(clock.instant()) == false) return null
+                return crypto.decrypt(credential.accessTokenEncrypted)
+            }
+            return try {
+                ensureFreshAccessToken(credential, client, scopes)
+            } catch (_: ReconnectRequiredException) {
+                null
+            }
+        }
     }
 
     override suspend fun ensureAuthorized(
@@ -88,7 +122,7 @@ class SkillOAuthGatewayImpl(
         }
         requireAllowedApiUrl(providerClient, request.url)
         val accessToken = try {
-            ensureFreshAccessToken(credential, providerClient)
+            ensureFreshAccessToken(credential, providerClient, requiredScopes)
         } catch (e: ReconnectRequiredException) {
             return reconnect(e.message ?: "OAuth token refresh failed.")
         }
@@ -129,8 +163,7 @@ class SkillOAuthGatewayImpl(
     ): String {
         val now = clock.instant()
         val pending = pendingStateRepository.beginAuthorization(
-            state = Base64.getUrlEncoder().withoutPadding()
-                .encodeToString(ByteArray(STATE_BYTES).also(secureRandom::nextBytes)),
+            state = randomValue(),
             userId = userId,
             // Retained schema audit column; the public contract shares credentials across skills.
             skillId = "",
@@ -140,9 +173,14 @@ class SkillOAuthGatewayImpl(
             activeSince = now.minusSeconds(PENDING_STATE_TTL_SECONDS),
             expiresAt = now.plusSeconds(PENDING_STATE_TTL_SECONDS),
             reuseExisting = !force,
+            pkceVerifierEncrypted = providerClient.mcp?.let { crypto.encrypt(randomValue()) },
         )
         // The repository atomically reuses a covering link or widens and supersedes it.
-        return providerClient.buildAuthorizeUrl(state = pending.state, scopes = pending.requestedScopes)
+        val challenge = pending.pkceVerifierEncrypted?.let {
+            val verifier = crypto.decrypt(it).toByteArray(Charsets.US_ASCII)
+            urlEncoder.encodeToString(MessageDigest.getInstance("SHA-256").digest(verifier))
+        }
+        return providerClient.buildAuthorizeUrl(pending.state, pending.requestedScopes, challenge)
     }
 
     private fun requireAllowedApiUrl(providerClient: OAuthProviderClient, rawUrl: String) {
@@ -163,32 +201,51 @@ class SkillOAuthGatewayImpl(
     }
 
     /** Provider-triggered callback, kept outside the tool-facing [SkillOAuthGateway] contract. */
-    internal suspend fun handleCallback(code: String, state: String): CallbackResult {
+    internal suspend fun handleCallback(code: String?, state: String): CallbackResult {
         val pending = pendingStateRepository.consume(state, clock.instant())
             ?: return CallbackResult.InvalidOrExpiredState
-        val providerClient = providers[pending.provider]
-            ?: return CallbackResult.ExchangeFailed("Unknown OAuth provider: ${pending.provider}")
+        if (code.isNullOrBlank()) return CallbackResult.Denied
+        val providerClient = callbackProvider(pending)
+            ?: return CallbackResult.InvalidOrExpiredState
         val tokenResult = try {
-            providerClient.exchangeCode(code)
+            providerClient.exchangeCode(code, pending.pkceVerifierEncrypted?.let(crypto::decrypt))
         } catch (e: SkillOAuthException) {
             return CallbackResult.ExchangeFailed(e.message ?: "OAuth token exchange failed.")
         }
+        val granted = tokenResult.scopes.ifEmpty { pending.requestedScopes }
+        val mcp = providerClient.mcp
+        if (mcp != null && (!granted.containsAll(mcp.scopes) || tokenResult.refreshToken == null)) {
+            return CallbackResult.ExchangeFailed("The provider did not grant the required access and refresh permissions.")
+        }
         val now = clock.instant()
         // A newer callback's generation wins even if this exchange completes later.
-        credentialRepository.upsert(
+        val stored = credentialRepository.upsert(
             SkillOAuthCredential(
                 userId = pending.userId,
                 provider = pending.provider,
                 accessTokenEncrypted = crypto.encrypt(tokenResult.accessToken),
                 refreshTokenEncrypted = tokenResult.refreshToken?.let(crypto::encrypt),
-                grantedScopes = tokenResult.scopes.ifEmpty { pending.requestedScopes },
+                grantedScopes = granted,
                 expiresAt = tokenResult.expiresInSeconds?.let { now.plusSeconds(it) },
                 generation = pending.generation,
                 createdAt = now,
                 updatedAt = now,
             )
         )
-        return CallbackResult.Connected(pending.provider)
+        if (mcp != null && stored == null) return CallbackResult.InvalidOrExpiredState
+        return CallbackResult.Connected(providerClient.name)
+    }
+
+    private fun callbackProvider(pending: SkillOAuthPendingState): OAuthProviderClient? {
+        if (!pending.provider.startsWith("mcp:")) {
+            return providers[pending.provider]?.takeIf { it.mcp == null && pending.pkceVerifierEncrypted == null }
+        }
+        // Only the last component (the exact resource URL) may contain colons.
+        val parts = pending.provider.split(':', limit = 4)
+        if (parts.size != 4 || pending.pkceVerifierEncrypted == null) return null
+        val (_, provider, serverId, endpoint) = parts
+        if (mcpGrant(pending.userId, provider, serverId, endpoint) == null) return null
+        return providers[provider]
     }
 
     /** Connection checks use actual expiry; only proactive refresh applies the safety margin. */
@@ -198,6 +255,7 @@ class SkillOAuthGatewayImpl(
     private suspend fun ensureFreshAccessToken(
         credential: SkillOAuthCredential,
         providerClient: OAuthProviderClient,
+        requiredScopes: Set<String>,
     ): String {
         val expiresAt = credential.expiresAt
         val refreshTokenEncrypted = credential.refreshTokenEncrypted
@@ -210,25 +268,17 @@ class SkillOAuthGatewayImpl(
             ?: throw ReconnectRequiredException(
                 "OAuth access token for '${credential.provider}' has expired and no refresh token is available."
             )
-        val refreshed = try {
-            providerClient.refresh(crypto.decrypt(refreshToken))
-        } catch (e: OAuthProviderErrorException) {
-            val reason = "OAuth refresh for '${credential.provider}' failed (${e.errorCode}): ${e.message}."
-            if (e.errorCode != "invalid_grant") throw SkillOAuthException(reason)
-
-            // Clear only a confirmed invalid grant, guarded by generation and revision.
-            val stored = credentialRepository.upsert(credential.copy(refreshTokenEncrypted = null))
-            if (stored == null) {
-                // Another refresh or authorization won the race; retry with the stored winner.
-                credentialRepository.find(credential.userId, credential.provider)?.let {
-                    return ensureFreshAccessToken(it, providerClient)
-                }
+        var revoked: String? = null
+        val stored = credentialRepository.refreshIfCurrent(credential) {
+            val refreshed = try {
+                providerClient.refresh(crypto.decrypt(refreshToken))
+            } catch (e: OAuthProviderErrorException) {
+                val reason = "OAuth refresh for '${providerClient.name}' failed (${e.errorCode}): ${e.message}."
+                if (e.errorCode != "invalid_grant") throw SkillOAuthException(reason)
+                revoked = reason
+                return@refreshIfCurrent credential.copy(refreshTokenEncrypted = null)
             }
-            throw ReconnectRequiredException(reason)
-        }
-        val now = clock.instant()
-        // A rejected stale write still leaves this call's freshly issued access token usable.
-        credentialRepository.upsert(
+            val now = clock.instant()
             credential.copy(
                 accessTokenEncrypted = crypto.encrypt(refreshed.accessToken),
                 refreshTokenEncrypted = refreshed.refreshToken?.let(crypto::encrypt)
@@ -237,20 +287,27 @@ class SkillOAuthGatewayImpl(
                 expiresAt = refreshed.expiresInSeconds?.let { now.plusSeconds(it) },
                 updatedAt = now,
             )
-        )
-        return refreshed.accessToken
+        }
+        if (stored == null || !stored.grantedScopes.containsAll(requiredScopes) ||
+            stored.expiresAt?.isAfter(clock.instant()) == false ||
+            (stored.refreshTokenEncrypted == null && (revoked != null || providerClient.mcp != null))
+        ) {
+            throw ReconnectRequiredException(revoked ?: "OAuth authorization required.")
+        }
+        return crypto.decrypt(stored.accessTokenEncrypted)
     }
 
     private fun requireProviderClient(provider: String): OAuthProviderClient =
-        providers[provider] ?: throw SkillOAuthValidationException(
-            "Unsupported OAuth provider: '$provider'. Configured providers: ${providers.keys.ifEmpty { setOf("none") }}"
-        )
+        providers[provider]?.takeIf { it.mcp == null && !provider.startsWith("mcp:") }
+            ?: throw SkillOAuthValidationException("Unsupported Skill OAuth provider: '$provider'.")
 
     private companion object {
         const val PENDING_STATE_TTL_SECONDS = 600L
         const val EXPIRY_SAFETY_MARGIN_SECONDS = 60L
         const val STATE_BYTES = 32
         val secureRandom = SecureRandom()
+        val urlEncoder: Base64.Encoder = Base64.getUrlEncoder().withoutPadding()
+        fun randomValue(): String = urlEncoder.encodeToString(ByteArray(STATE_BYTES).also(secureRandom::nextBytes))
     }
 }
 
@@ -270,5 +327,6 @@ private suspend fun HttpResponse.boundedBody(limit: Int): String {
 internal sealed interface CallbackResult {
     data class Connected(val provider: String) : CallbackResult
     data object InvalidOrExpiredState : CallbackResult
+    data object Denied : CallbackResult
     data class ExchangeFailed(val reason: String) : CallbackResult
 }

@@ -4,9 +4,36 @@ import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.test.runTest
 
 class PostgresSkillOAuthCredentialRepositoryTest {
+    @Test
+    fun `competing backends exchange a single-use token once and read the winner`() = runTest {
+        skillOAuthTestDataSource(newSkillOAuthTestSchema("single_use_refresh")).use { source ->
+            val repository = PostgresSkillOAuthCredentialRepository(source)
+            val now = Instant.parse("2026-01-01T00:00:00Z")
+            val snapshot = SkillOAuthCredential("owner", "provider", "old", "first", emptyList(), now, 1, 0, now, now)
+            repository.upsert(snapshot)
+            val exchanges = java.util.concurrent.ConcurrentLinkedQueue<String>()
+            val rotated = snapshot.copy(accessTokenEncrypted = "fresh", refreshTokenEncrypted = "second")
+            val results = List(8) {
+                async {
+                    PostgresSkillOAuthCredentialRepository(source).refreshIfCurrent(snapshot) {
+                        exchanges.add("exchange")
+                        rotated
+                    }
+                }
+            }.awaitAll()
+            assertEquals(1, exchanges.size)
+            assertEquals(listOf(rotated.copy(revision = 1)), results.distinct())
+            val newer = rotated.copy(generation = 2, accessTokenEncrypted = "new consent")
+            val winner = repository.upsert(newer)
+            assertEquals(winner, repository.refreshIfCurrent(results.first()!!) { error("Stale exchange") })
+        }
+    }
+
     @Test
     fun `find returns null when no credential exists`() = runTest {
         val schema = newSkillOAuthTestSchema("skill_oauth_credential_missing")

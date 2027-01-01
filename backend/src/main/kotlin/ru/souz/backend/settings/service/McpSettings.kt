@@ -39,6 +39,9 @@ internal fun validatedMcpServer(
     if (!McpServerConfig.ID_PATTERN.matches(id)) {
         throw invalidV1Request("MCP server IDs must contain 1 to 64 letters, digits, underscores or hyphens.")
     }
+    if (server.oauthProvider != null && server.authProfile != null) {
+        throw invalidV1Request("Specify either oauthProvider or authProfile for an MCP server.")
+    }
     val description = server.description.replace(WHITESPACE, " ").trim()
     if (description.isBlank() || description.length > McpServerConfig.MAX_DESCRIPTION_CHARS) {
         throw invalidV1Request("MCP server descriptions must contain 1 to ${McpServerConfig.MAX_DESCRIPTION_CHARS} characters.")

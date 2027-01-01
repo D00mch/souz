@@ -1,0 +1,1 @@
+alter table skill_oauth_pending_states add column pkce_verifier_encrypted text;

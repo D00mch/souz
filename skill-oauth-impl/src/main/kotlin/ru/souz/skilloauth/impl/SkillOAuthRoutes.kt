@@ -10,21 +10,17 @@ import io.ktor.server.routing.get
 /**
  * Installs the OAuth provider redirect callback. Deliberately takes plain parameters rather than
  * any `:backend`-internal dependency type, since `:skill-oauth-impl` must not depend on `:backend`.
- *
- * This is the only OAuth-related HTTP route: starting an authorization is an in-process suspend
- * call the tool invokes directly (via [SkillOAuthGatewayImpl.ensureAuthorized]) and returns the
- * authorize URL from, so there is nothing to expose as a "start" endpoint — the only inbound HTTP
- * hit is the provider's own redirect.
  */
 fun Route.installSkillOAuthRoutes(api: SkillOAuthGatewayImpl, callbackPath: String) {
     get(callbackPath) {
-        val code = call.request.queryParameters["code"]
+        val code = call.request.queryParameters["code"].takeUnless { "error" in call.request.queryParameters }
         val state = call.request.queryParameters["state"]
-        if (code.isNullOrBlank() || state.isNullOrBlank()) {
+        if (state.isNullOrBlank()) {
             call.respond(HttpStatusCode.BadRequest, "Missing code or state.")
             return@get
         }
         when (val result = api.handleCallback(code, state)) {
+            CallbackResult.Denied -> call.respond(HttpStatusCode.BadRequest, "Authorization was not granted.")
             is CallbackResult.Connected ->
                 call.respondText("Connected to ${result.provider}. You can close this tab and return to the conversation.")
 

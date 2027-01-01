@@ -12,4 +12,4 @@ The panel forwards model changes to the [owner-scoped connection API](../../back
 
 The panel owns [Polza search settings](../server/search-settings.ts). For an enabled thread, it handles `web.search` using the chat owner's search credentials and the query supplied by the agent. Only source excerpts or a safe error go back through the socket.
 
-MCP entries are saved in the selected Souz user's settings. A protected endpoint requires an authorization profile configured on the backend. The MCP connection check runs from Souz, so both connectivity and the allowlist are evaluated there. [MCP configuration](../../backend/docs/mcp.md)
+MCP entries are saved in the selected Souz user's settings. The panel supports operator-managed Bearer profiles and preserves existing OAuth bindings when replacing the server map. Start OAuth sign-in through the [backend API](../../backend/docs/mcp.md#delegated-oauth). Souz runs the connection check and evaluates the allowlist.

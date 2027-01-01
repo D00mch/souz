@@ -29,6 +29,12 @@ interface SkillOAuthCredentialRepository {
      */
     suspend fun upsert(credential: SkillOAuthCredential): SkillOAuthCredential?
 
+    /** Serialize single-use refreshes for this row. Return the winner if the snapshot is stale. */
+    suspend fun refreshIfCurrent(
+        snapshot: SkillOAuthCredential,
+        refresh: suspend () -> SkillOAuthCredential,
+    ): SkillOAuthCredential?
+
     suspend fun delete(userId: String, provider: String)
 }
 
@@ -42,6 +48,7 @@ data class SkillOAuthPendingState(
     /** Requested-scope tracking generation at creation, carried into the saved credential. */
     val generation: Long,
     val expiresAt: Instant,
+    val pkceVerifierEncrypted: String? = null,
 )
 
 interface SkillOAuthPendingStateRepository {
@@ -50,7 +57,7 @@ interface SkillOAuthPendingStateRepository {
      * - unions [scopes] with durable requested scopes, ignoring tracking older than [activeSince];
      * - increments the generation and replaces the pair's pending state with [state].
      *
-     * Reuse leaves state, expiry, generation, and tracking untouched. Durable scopes outlive consumed
+     * Reuse leaves state, verifier, expiry, generation, and tracking untouched. Durable scopes outlive consumed
      * states so an authorization starting during a code exchange still includes that flow's scopes.
      * The reuse decision and all writes share one transaction; separate reads allow retries to
      * invalidate an already-issued link or an older caller to overwrite a newer pending state.
@@ -65,6 +72,7 @@ interface SkillOAuthPendingStateRepository {
         activeSince: Instant,
         expiresAt: Instant,
         reuseExisting: Boolean = true,
+        pkceVerifierEncrypted: String? = null,
     ): SkillOAuthPendingState
 
     /**

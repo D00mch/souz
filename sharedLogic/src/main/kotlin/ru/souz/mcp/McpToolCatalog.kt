@@ -91,7 +91,7 @@ class McpToolCatalog(
         val server = requireNotNull(configured[serverId]) { "MCP server is unavailable." }
         val connection = connectionFor(server)
         val policy = connection.toolPolicy
-        val session = McpHttpSession.connect(httpClient, server.url, timeoutMillis, connection.bearerToken)
+        val session = McpHttpSession.connect(httpClient, server.url, timeoutMillis, connection)
         try {
             val definitions = session.listTools(
                 maxTools = McpLimits.TOOLS - loaded.values.sumOf { it.tools.size },
@@ -192,15 +192,18 @@ class McpToolCatalog(
         LLMRequest.Message(LLMMessageRole.function, operation(), name = name)
     } catch (cancelled: CancellationException) {
         throw cancelled
-    } catch (_: McpConnectionRejected) {
-        failure(name, "mcp_auth_unavailable", "The MCP authorization profile is missing, mismatched, or unavailable.")
     } catch (error: Exception) {
-        logger.warn("MCP request failed serverId={} toolName={} failure={}", serverId, name, error.javaClass.simpleName)
-        failure(
-            name,
-            if (error is McpTimeoutException) "mcp_timeout" else "mcp_request_failed",
-            "MCP request failed; the remote outcome may be unknown. Do not blindly repeat actions.",
-        )
+        // The SDK wraps failures from Ktor's send pipeline.
+        if (generateSequence<Throwable>(error) { it.cause }.any { it is McpConnectionRejected }) {
+            failure(name, "mcp_auth_unavailable", "MCP authorization is missing, mismatched, or unavailable.")
+        } else {
+            logger.warn("MCP request failed serverId={} toolName={} failure={}", serverId, name, error.javaClass.simpleName)
+            failure(
+                name,
+                if (error is McpTimeoutException) "mcp_timeout" else "mcp_request_failed",
+                "MCP request failed; the remote outcome may be unknown. Do not blindly repeat actions.",
+            )
+        }
     }
 
     companion object {

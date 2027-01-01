@@ -144,6 +144,7 @@ import ru.souz.backend.llm.resolveVisionRoute
 internal object BackendDiTags {
     const val LOG_OBJECT_MAPPER = "backendLogObjectMapper"
     const val MERGED_TOOL_CATALOG = "backendMergedToolCatalog"
+    const val HOST_OAUTH = "backendHostOAuth"
 }
 
 /** Backend Kodein module that wires HTTP services to the shared JVM runtime. */
@@ -169,6 +170,7 @@ fun backendDiModule(
     import(skillRuntimeToolsDiModule())
     val skillOAuthConfig = SkillOAuthBackendConfig.from(appConfig)
     import(skillOAuthBackendModule(skillOAuthConfig))
+    bindSingleton { appConfig.mcpProfiles.withOAuth(instanceOrNull(tag = BackendDiTags.HOST_OAUTH)) }
 
     bindSingleton { BackendApplicationScope() }
     bindSingleton { PluginFailureSignal() }
@@ -277,7 +279,7 @@ fun backendDiModule(
             },
             closeSkillOAuthClients = {
                 skillOAuthConfig?.providers?.values.orEmpty().filterIsInstance<AutoCloseable>().forEach { it.close() }
-                instanceOrNull<SkillOAuthGatewayImpl>()?.close()
+                instanceOrNull<SkillOAuthGatewayImpl>(tag = BackendDiTags.HOST_OAUTH)?.close()
             },
             closeDataSource = {
                 instance<HikariDataSource>().close()
@@ -352,7 +354,7 @@ fun backendDiModule(
         UserSettingsService(
             userSettingsRepository = instance(),
             effectiveSettingsResolver = instance(),
-            mcpProfiles = appConfig.mcpProfiles,
+            mcpProfiles = instance(),
             mcpHttpClient = instance<ProviderHttpClients>().mcp,
         )
     }
@@ -417,7 +419,7 @@ fun backendDiModule(
     bindSingleton {
         BackendConversationRuntimeFactory(
             userSettingsRepository = instance(),
-            mcpProfiles = appConfig.mcpProfiles,
+            mcpProfiles = instance(),
             personalitySync = instance(),
             llmConfig = instance(),
             skillClassifier = instance(),
@@ -603,7 +605,7 @@ fun backendDiModule(
             personalitySync = instance(),
             bootstrapService = instance(),
             metrics = instance(),
-            skillOAuthGatewayImpl = if (skillOAuthConfig != null) instance() else null,
+            skillOAuthGatewayImpl = instanceOrNull(tag = BackendDiTags.HOST_OAUTH),
             onboardingService = instance(),
             userSettingsService = instance(),
             providerKeyService = instance(),
